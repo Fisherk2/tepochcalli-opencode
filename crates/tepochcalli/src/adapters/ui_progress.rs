@@ -1,11 +1,11 @@
-//! Progreso honesto: los hitos salen de `Progress::done()` (acotado), el
-//! cronómetro del reloj y la ETA de la estimación que declara el llamador.
-//! `indicatif` solo se construye en la rama TTY; sin TTY se imprimen las mismas
-//! líneas como texto plano, sin ANSI ni spinner.
+//! Honest Progress: Milestones come from `Progress::done()` (bounded), the
+//! clock timer, and the ETA of the estimate declared by the caller. `indicatif`
+//! is only built on the TTY branch; Without TTY the same lines are printed as
+//! plain text, without ANSI or spinner.
 //!
-//! API verificada en indicatif 0.18.6: `ProgressBar`, `ProgressStyle::with_template`,
-//! `enable_steady_tick`, `set_position`/`set_message` y `abandon_with_message` —
-//! https://docs.rs/indicatif/0.18.6/indicatif/ y
+//! API verified in indicatif 0.18.6: `ProgressBar`, `ProgressStyle::with_template`,
+//! `enable_steady_tick`, `set_position`/`set_message` and `abandon_with_message` —
+//! https://docs.rs/indicatif/0.18.6/indicatif/ and
 //! https://docs.rs/indicatif/0.18.6/src/indicatif/progress_bar.rs.html
 
 use std::io::IsTerminal;
@@ -22,23 +22,24 @@ use crate::ports::{
     milestone_line, normalize_line, set_live_output, LiveOutput, Progress, ProgressSpec,
 };
 
-/// La barra muestra el hito y el mensaje; `{msg}` lleva la línea compartida
-/// con el modo texto. Sin `{percent}`: el avance es real, no una estimación.
+/// The bar shows the milestone and message; `{msg}` carries the line shared
+/// with text mode. Without `{percent}`: the progress is real, not an
+/// estimate.
 const TEMPLATE: &str = "{spinner} {wide_bar} {msg}";
 const POLL_INTERVAL: Duration = Duration::from_millis(200);
 const TICK_INTERVAL: Duration = Duration::from_millis(100);
 
-/// Línea banner de verbo de la guía (`▏▎▍▌▋▊▉… {verbo} …▊▋▌▍▎▏`):
-/// se pinta una vez con la cabecera de la operación, sobre la barra.
+/// Guide verb banner line (`▏▎▍▌▋▊▉… {verb} …▊▋▌▍▎▏`): it is painted
+/// once with the header of the operation, on the bar.
 #[must_use]
 pub fn banner_line(verb: &str) -> String {
     format!("▏▎▍▌▋▊▉▉▉▉▉▉▉▉ {verb} ▉▉▉▉▉▉▉▉▉▊▋▌▍▎▏")
 }
 
-/// Cabecera de la pantalla de hitos, igual en TTY y en texto plano: la
-/// Screen de operación completa del spec (marco, teclas, intro, scopes,
-/// aviso, logs) más la línea banner, que queda SOBRE la barra durante
-/// todo el trabajo y se repinta tras las gates.
+/// Header of the milestone screen, the same in TTY and in plain text:
+/// the complete operation screen of the spec (frame, keys, intro,
+/// scopes, warning, logs) plus the banner line, which remains ON the
+/// bar throughout the work and is repainted after the gates.
 #[must_use]
 pub fn stage_header(spec: &ProgressSpec) -> String {
     let mut out = spec.header.clone().unwrap_or_default();
@@ -51,10 +52,10 @@ pub fn stage_header(spec: &ProgressSpec) -> String {
     out
 }
 
-/// Línea de estado compartida: hitos reales, cronómetro y ETA declarada.
-/// `ETA 00:12` es el TOTAL que el llamador declaró en `spec.eta`, no el tiempo
-/// restante calculado por la librería. Sin declaración, `ETA —`: nunca un
-/// porcentaje ni una cifra inventada.
+/// Shared status line: current milestones, stopwatch and declared ETA. `ETA
+/// 00:12` is the TOTAL that the caller declared in `spec.eta`, not the
+/// remaining time calculated by the library. Without declaration, `ETA —`:
+/// never a percentage or a made-up figure.
 #[must_use]
 pub fn stage_line(spec: &ProgressSpec, done: usize, elapsed: Duration) -> String {
     let done = done.min(spec.steps);
@@ -79,32 +80,32 @@ fn format_clock(value: Duration) -> String {
 }
 
 fn has_tty() -> bool {
-    // Exigimos ambas: indicatif dibuja en stderr, pero los prompts comparten
-    // el TTY con stdout; si uno está redirigido, la sesión no es interactiva.
-    // `NO_COLOR` no entra aquí: desactiva color, no la barra de progreso.
-    // `is_dumb` (TERM ausente o `dumb`, p. ej. GitHub Actions) TAMBIÉN:
-    // indicatif esconde el target (`ProgressDrawTarget::term()`), así que el
-    // camino TTY no pintaría NADA — ni barra ni líneas; en dumb la sesión
-    // sigue siendo interactiva (clears y prompts), así que va al texto
-    // plano, que sí se lee.
+    // We require both: indicatif draws on stderr, but prompts share the TTY
+    // with stdout; if one is redirected, the session is not interactive.
+    // `NO_COLOR` does not fit here: it disables color, not the progress bar.
+    // `is_dumb` (TERM absent or `dumb`, e.g. GitHub Actions) ALSO: indicatif
+    // hides the target (`ProgressDrawTarget::term()`), so the TTY path
+    // wouldn't paint ANYTHING — neither slash nor lines; In dumb the session
+    // is still interactive (clears and prompts), so it goes to plain text,
+    // which is read.
     std::io::stdout().is_terminal()
         && std::io::stderr().is_terminal()
         && !dialoguer::console::is_dumb()
 }
 
-/// Envuelve `work` con la barra (TTY) o con líneas de texto (sin TTY).
-/// El token no se toca: sigue siendo el único disparador de cancelación.
-/// Fija la etapa del trail (S7) y emite la línea de arranque; al salir la
-/// restaura. Los hitos y el stderr no-tqdm viajan al trail como eventos
-/// (archivo + pantalla); el tqdm sigue siendo solo mensaje vivo.
+/// Wraps `work` with the slash (TTY) or with lines of text (non-TTY). The
+/// token is not touched: it is still the only cancellation trigger. Sets
+/// the trail stage (S7) and outputs the starting line; When he leaves he
+/// restores it. Milestone and non-tqdm stderr travel to the trail as
+/// events (file + screen); the tqdm is still just a living message.
 pub fn run_stages(spec: &ProgressSpec, cancel: &CancelToken, work: &mut dyn FnMut(&Progress)) {
     let _ = cancel;
-    // V-06/V-09/V-13/V-15/V-16: la vista de operación entra limpia, sin el
-    // log de la pantalla anterior (decisión del dueño 2026-12-03).
+    // V-06/V-09/V-13/V-15/V-16: the operation view enters clean, without
+    // the log of the previous screen (owner decision 2026-12-03).
     crate::adapters::ui_screen::clear_screen();
-    // Cabecera persistente incluida: se pinta UNA vez, antes de crear la
-    // barra. Las gates V-19/V-20 la repintan tras limpiar su pantalla
-    // (F9): por eso la salida viva conserva su texto.
+    // Persistent header included: painted ONCE, before creating the bar.
+    // The V-19/V-20 gates repaint it after cleaning their screen (F9):
+    // that is why the live output retains its text.
     let header = stage_header(spec);
     if !header.is_empty() {
         eprintln!("{header}");
@@ -120,14 +121,14 @@ pub fn run_stages(spec: &ProgressSpec, cancel: &CancelToken, work: &mut dyn FnMu
         spec.clone(),
         watcher.started,
     ))));
-    // El guard retira la salida viva también si el trabajo entra en pánico.
+    // The guard removes the live output also if the job panics.
     let _live = LiveGuard;
     crate::adapters::logging::trail_event(&format!("started: {}", spec.title));
     work(&progress);
     drop(watcher);
 }
 
-/// Retira la salida viva al salir de `run_stages` (también con pánico).
+/// Remove live output when exiting `run_stages` (also with panic).
 struct LiveGuard;
 
 impl Drop for LiveGuard {
@@ -136,26 +137,27 @@ impl Drop for LiveGuard {
     }
 }
 
-/// Salida viva de la pantalla: convierte el stderr del hijo en mensaje de la
-/// barra (tqdm) o en líneas de log, y cierra los sub-hitos con su tiempo.
+/// Live screen output: converts the child stderr into bar message (tqdm) or
+/// log lines, and closes the sub-milestones with their time.
 struct ActiveOutput {
     progress: Progress,
     bar: Option<ProgressBar>,
-    /// Sin TTY el dibujante imprime cada cambio: una línea tqdm por segundo
-    /// basta para ver el avance sin inundar el pipe.
+    /// Without TTY the artist prints each change: one tqdm line per second
+    /// is enough to see the progress without flooding the pipe.
     last_progress: Mutex<Option<Instant>>,
-    /// Pausa compartida con el watcher (F3): mientras dura una suspensión
-    /// (prompt o gate), el hilo observador no toca la barra.
+    /// Pause shared with the watcher (F3): while a suspension (prompt or
+    /// gate) lasts, the observer thread does not touch the bar.
     paused: Arc<AtomicBool>,
-    /// Anidamiento de suspensiones: una gate sostiene la suya sobre el
-    /// `with_suspended` del `select`; solo la externa reanuda.
+    /// Nesting of suspensions: a gate holds its own on the
+    /// `with_suspended` of the `select`; only the external one
+    /// resumes.
     suspend_depth: AtomicUsize,
-    /// Cabecera de la operación, para repintarla tras limpiar una gate.
+    /// Header of the operation, to repaint it after cleaning a gate.
     header: String,
-    /// Spec y arranque de la pantalla: al reanudar se compone el mensaje
-    /// vigente antes del `tick()` — sin esto, el tick redibuja el mensaje
-    /// interno que la barra tenía al suspenderse (contador y sufijo
-    /// obsoletos, p. ej. el «Fetching» de C2 tras la gate V-20).
+    /// Spec and screen startup: when resuming, the current message before
+    /// the `tick()` is composed — without this, the tick redraws the
+    /// internal message that the bar had when it was suspended (obsolete
+    /// counter and suffix, e.g. the "Fetching" of C2 after gate V-20).
     spec: ProgressSpec,
     started: Instant,
 }
@@ -181,12 +183,13 @@ impl ActiveOutput {
         }
     }
 
-    /// Fallback sin subscriber (o dentro del dispatch del trail): pinta
-    /// directo, redactado para que un `hf_` no llegue literal.
+    /// Fallback without subscriber (or within the trail dispatch):
+    /// looks direct, written so that an `hf_` does not arrive
+    /// literally.
     fn paint(&self, line: &str) {
         let clean = scrub_now(line);
         match &self.bar {
-            // `println` no rompe el redibujado de la barra (pinta encima).
+            // `println` does not break the bar redraw (paint over).
             Some(bar) => bar.println(&clean),
             None => eprintln!("{clean}"),
         }
@@ -194,9 +197,10 @@ impl ActiveOutput {
 }
 
 impl LiveOutput for ActiveOutput {
-    /// Línea de log (stderr que no es tqdm): al trail (archivo + pantalla
-    /// con `[HH:MM:SS.mmm LEVEL etapa]`); sin subscriber, o dentro del
-    /// dispatch del trail, se pinta directa para no perderla ni recursar.
+    /// Log line (stderr that is not tqdm): to trail (file + screen with
+    /// `[HH:MM:SS.mmm LEVEL stage]`); without a subscriber, or within the
+    /// trail dispatch, it is painted directly so as not to lose it or
+    /// recurse.
     fn log(&self, line: &str) {
         use crate::adapters::logging::{in_trail_dispatch, logging_active, trail_event};
         if logging_active() && !in_trail_dispatch() {
@@ -206,9 +210,9 @@ impl LiveOutput for ActiveOutput {
         self.paint(line);
     }
 
-    /// S2: la línea completa viaja al trail (el archivo la guarda entera y
-    /// la capa de pantalla la trunca al pintarla); sin subscriber, la
-    /// pantalla ve directamente la copia truncada.
+    /// S2: the complete line travels to the trail (the file saves it in
+    /// its entirety and the screen layer truncates it when painting it);
+    /// without a subscriber, the screen directly sees the truncated copy.
     fn log_full(&self, full: &str) {
         use crate::adapters::logging::{in_trail_dispatch, logging_active, trail_event};
         if logging_active() && !in_trail_dispatch() {
@@ -221,11 +225,11 @@ impl LiveOutput for ActiveOutput {
     }
 
     fn progress(&self, line: &str) {
-        // tqdm también puede arrastrar un `hf_`: la barra pasa por el mismo
-        // redactor que `log`/`milestone` antes de mostrarla. La línea viva
-        // viaja CRUDA a `set_live`; el dibujante la ANEXA como sufijo
-        // `· {live}` al mensaje compuesto (etapa · contador · reloj · ETA),
-        // nunca la pone en su lugar.
+        // tqdm can also drag a `hf_`: the bar goes through the same editor
+        // as `log`/`milestone` before being displayed. The live line
+        // travels RAW to `set_live`; the artist ANNEXES it as a suffix `·
+        // {live}` to the composite message (stage · counter · clock · ETA),
+        // he never puts it in its place.
         let line = scrub_now(line);
         let message = line;
         if self.bar.is_some() {
@@ -241,10 +245,10 @@ impl LiveOutput for ActiveOutput {
         }
     }
 
-    /// Pausa/redibuja la barra alrededor de un prompt o una gate: target
-    /// oculto y watcher en pausa mientras `dialoguer` dibuja sobre el
-    /// MISMO stderr. Anidable (F9): la gate sostiene su suspensión sobre
-    /// el `select`, así que solo al salir la más externa se repinta.
+    /// Pause/redraw the bar around a prompt or gate: target hidden and
+    /// watcher paused while `dialoguer` draws on the SAME stderr.
+    /// Nestable (F9): the gate holds its suspension on the `select`, so
+    /// only when the outermost one exits is it repainted.
     fn set_suspended(&self, suspended: bool) {
         if suspended {
             self.suspend_depth.fetch_add(1, Ordering::AcqRel);
@@ -259,13 +263,14 @@ impl LiveOutput for ActiveOutput {
             return;
         }
         if self.suspend_depth.fetch_sub(1, Ordering::AcqRel) > 1 {
-            return; // aún sostiene una suspensión externa (gate)
+            return; // still maintains an external suspension (gate)
         }
         self.paused.store(false, Ordering::Release);
         if let Some(bar) = &self.bar {
             bar.set_draw_target(ProgressDrawTarget::stderr());
-            // Mensaje vigente ANTES del tick: el interno de la barra es
-            // el de cuando se suspendió (sin esto reaparece obsoleto).
+            // Current message BEFORE the tick: the internal one of the
+            // bar is the one from when it was suspended (without this
+            // it reappears obsolete).
             let done = self.progress.done();
             bar.set_position(u64::try_from(done).unwrap_or(u64::MAX));
             bar.set_message(display_line(
@@ -278,24 +283,26 @@ impl LiveOutput for ActiveOutput {
         }
     }
 
-    /// Repinta la cabecera de la operación (con barra TTY) sobre la
-    /// pantalla recién limpiada por una gate; sin sesión interactiva no
-    /// hay clear que compensar y la cabecera sigue donde se pintó al
-    /// entrar. El predicado es el del clear, NO la barra: con `TERM`
-    /// `dumb` hay clear (TTY real) pero texto plano sin barra.
+    /// Repaints the operation header (with TTY bar) on the screen just
+    /// cleared by a gate; Without an interactive session there is no
+    /// clear to compensate and the header remains where it was painted
+    /// when entering. The predicate is that of the clear, NOT the
+    /// slash: with `TERM` `dumb` there is clear (real TTY) but plain
+    /// text without a slash.
     fn repaint_header(&self) {
         if crate::ports::clears_on_screen() {
             eprintln!("{}", scrub_now(&self.header));
         }
     }
 
-    /// Panel dentro de la operación: suspende la barra, pinta el bloque
-    /// (sin limpiar la pantalla) y la redibuja debajo. Sin barra, texto plano.
+    /// Panel inside operation: suspends the bar, paints the block (without
+    /// clearing the screen) and redraws it below. No bar, plain text.
     fn suspended_print(&self, text: &str) {
         let clean = scrub_now(text);
-        // Con la suspensión sostenida por una gate (F3/F9) la barra ya
-        // está oculta y el watcher en pausa: pintar directo, sin el
-        // `bar.suspend` que la redibujaría bajo el panel de la gate.
+        // With the suspension supported by a gate (F3/F9) the bar is
+        // already hidden and the watcher paused: paint directly,
+        // without the `bar.suspend` that would redraw it under the
+        // gate panel.
         if self.paused.load(Ordering::Acquire) {
             eprintln!("{clean}");
             return;
@@ -313,7 +320,8 @@ impl LiveOutput for ActiveOutput {
 
     fn stage(&self, label: Option<&str>) {
         self.progress.set_stage(label);
-        // Un sub-hito nuevo manda sobre la última línea tqdm del anterior.
+        // A new sub-milestone controls the last tqdm line of the previous
+        // one.
         self.progress.set_live(None);
     }
 
@@ -321,8 +329,9 @@ impl LiveOutput for ActiveOutput {
         self.progress.set_stage(None);
         self.progress.set_live(None);
         let text = milestone_line(label, elapsed);
-        // El hito viaja al trail etiquetado (una sola línea, también en el
-        // archivo); sin subscriber, o dentro del dispatch, pinta directa.
+        // The milestone travels to the tagged trail (single line, also in
+        // the file); without subscriber, or within the dispatch, paint
+        // directly.
         use crate::adapters::logging::{in_trail_dispatch, logging_active, trail_event};
         if logging_active() && !in_trail_dispatch() {
             trail_event(&text);
@@ -336,18 +345,20 @@ impl LiveOutput for ActiveOutput {
     }
 }
 
-/// Costura de la carrera final: producción no hace nada; el test bloquea aquí
-/// justo tras leer `0/N` para avanzar y señalar `stop` antes de la comprobación.
+/// End-race stitching: production does nothing; the test blocks here just after
+/// reading `0/N` to move forward and signal `stop` before the check.
 type CheckpointFn = Arc<dyn Fn() + Send + Sync>;
 
-/// Hilo que observa el contador mientras corre `work`. En TTY mueve la barra;
-/// sin TTY escribe solo cuando la línea cambia (hito o segundo transcurrido).
+/// Thread that watches the counter while `work` runs. In TTY it moves the
+/// bar; without TTY writes only when the line changes (milestone or elapsed
+/// second).
 struct Watcher {
     spec: ProgressSpec,
     progress: Progress,
     stop: Arc<AtomicBool>,
-    /// Pausa F3: la fija `ActiveOutput::set_suspended` y este hilo la
-    /// respeta — con la barra suspendida no hay `set_position`/`set_message`.
+    /// Pause F3: Fixed by `ActiveOutput::set_suspended` and this thread
+    /// respects it — with the bar suspended there is no
+    /// `set_position`/`set_message`.
     paused: Arc<AtomicBool>,
     handle: Option<JoinHandle<()>>,
     bar: Option<ProgressBar>,
@@ -370,10 +381,10 @@ impl Watcher {
         let paused = Arc::new(AtomicBool::new(false));
         let bar = tty.then(|| {
             let bar = ProgressBar::new(spec.steps as u64);
-            // Plantilla literal validada abajo; `default_bar` traería
-            // `{percent}`/`{eta}`, prohibidos por el contrato de C3.
-            let style =
-                ProgressStyle::with_template(TEMPLATE).expect("plantilla de progreso válida");
+            // Literal template validated below; `default_bar` would
+            // bring in `{percent}`/`{eta}`, prohibited by the C3
+            // contract.
+            let style = ProgressStyle::with_template(TEMPLATE).expect("valid progress template");
             bar.set_style(style);
             bar.enable_steady_tick(TICK_INTERVAL);
             bar
@@ -408,8 +419,8 @@ impl Watcher {
         }
     }
 
-    /// Cierra el observador y dibuja el estado FINAL, leído después del `join`:
-    /// la última lectura del hilo puede ser vieja si `work` avanzó al terminar.
+    /// Closes the observer and draws the FINAL state, read after `join`: the
+    /// thread's last read may be old if `work` advanced to finish.
     fn finish(&mut self) -> String {
         if self.finished {
             return stage_line(&self.spec, self.progress.done(), self.started.elapsed());
@@ -424,11 +435,12 @@ impl Watcher {
         match &self.bar {
             Some(bar) => {
                 bar.set_position(u64::try_from(done).unwrap_or(u64::MAX));
-                // `abandon_with_message` no fuerza el 100 %: deja la posición
-                // real, aunque el trabajo fallara a mitad de camino.
+                // `abandon_with_message` does not force 100%: it leaves the
+                // current position, even if the job failed midway.
                 bar.abandon_with_message(line.clone());
             }
-            // Sin barra, la misma línea final va como texto plano.
+            // Without a slash, the same final line goes as plain
+            // text.
             None => eprintln!("{line}"),
         }
         line
@@ -454,8 +466,9 @@ fn watch(
 ) {
     let mut last = String::new();
     loop {
-        // F3: suspendida, la barra no se toca (ni posición ni mensaje);
-        // el reloj se reanuda solo al leer la línea compuesta al volver.
+        // F3: suspended, the bar is not touched (neither position nor
+        // message); the clock resumes itself by reading the composed
+        // line upon return.
         if paused.load(Ordering::Acquire) {
             if stop.load(Ordering::Acquire) {
                 break;
@@ -483,9 +496,9 @@ fn watch(
     }
 }
 
-/// Mensaje compuesto de la barra: `[etapa ·] done/steps · elapsed · ETA [· live]`.
-/// La línea tqdm del hijo (`live`) se ANEXA como sufijo — nunca sustituye al
-/// mensaje: etapa, contador y reloj se leen durante toda la espera.
+/// Composite bar message: `[stage ·] done/steps · elapsed · ETA [· live]`. The
+/// tqdm line of the child (`live`) is APPENDED as a suffix — it never replaces the
+/// message: stage, counter, and clock are read throughout the wait.
 fn display_line(
     spec: &ProgressSpec,
     progress: &Progress,
@@ -525,14 +538,14 @@ mod tests {
 
     #[test]
     fn progress_la_plantilla_parsea_y_no_tiene_percent_ni_eta() {
-        let _style = ProgressStyle::with_template(TEMPLATE).expect("plantilla de progreso válida");
+        let _style = ProgressStyle::with_template(TEMPLATE).expect("valid progress template");
         assert!(
             !TEMPLATE.contains("{percent"),
-            "sin porcentaje inventado: {TEMPLATE}"
+            "no invented percentage: {TEMPLATE}"
         );
         assert!(
             !TEMPLATE.contains("{eta"),
-            "sin ETA calculada por la librería: {TEMPLATE}"
+            "no library-computed ETA: {TEMPLATE}"
         );
     }
 
@@ -554,9 +567,9 @@ mod tests {
         )
     }
 
-    /// Sin TTY `progress` cae en `set_live` (cruda, redactada); el dibujante
-    /// la ANEXA como sufijo al mensaje compuesto — nunca la pone en su lugar:
-    /// etapa, contador y reloj sobreviven a la línea tqdm del hijo.
+    /// With no TTY `progress` falls to `set_live` (raw, redacted); the drawer
+    /// APPENDS it as a suffix to the composed message — it never puts it in its place:
+    /// stage, counter and clock survive the child's tqdm line.
     #[test]
     fn progress_redacta_el_hf_del_hijo_antes_de_mostrarlo() {
         const TOKEN: &str = "hf_aBcDeF1234567890XyZ";
@@ -566,11 +579,13 @@ mod tests {
 
         output.progress(&format!("downloading {TOKEN} 43%"));
 
-        let live = progress.live().expect("sin barra la línea va a `set_live`");
-        assert_eq!(live, "downloading [redacted] 43%", "cruda y redactada");
+        let live = progress
+            .live()
+            .expect("with no bar the line goes to `set_live`");
+        assert_eq!(live, "downloading [redacted] 43%", "raw and redacted");
         assert!(
             !live.contains(TOKEN) && !live.contains("hf_"),
-            "el `hf_` no llega a la barra: {live}"
+            "the `hf_` never reaches the bar: {live}"
         );
         let spec = ProgressSpec {
             title: "t".to_string(),
@@ -583,13 +598,13 @@ mod tests {
         let line = display_line(&spec, &progress, 1, Duration::from_secs(65));
         assert_eq!(
             line, "D · 1/2 · elapsed 01:05 · ETA — · downloading [redacted] 43%",
-            "el tqdm es sufijo: la etapa no desaparece"
+            "tqdm is a suffix: the stage does not disappear"
         );
     }
 
-    /// F1/F3 (beta.13): al avanzar el hito de la descarga, su línea tqdm
-    /// no se anexa más a la barra compuesta (antes quedaba congelada
-    /// durante la etapa siguiente).
+    /// F1/F3 (beta.13): upon advancing the download milestone, its tqdm line
+    /// is no longer appended to the composed bar (before it froze
+    /// during the next stage).
     #[test]
     fn la_linea_compuesta_tras_avanzar_ya_no_lleva_el_tqdm_anterior() {
         let progress = Progress::new(3);
@@ -597,7 +612,7 @@ mod tests {
         output.progress("Fetching 20 files: 100% 20/20");
         assert!(
             progress.live().is_some(),
-            "con salida viva el tqdm llega a la barra"
+            "with live output tqdm reaches the bar"
         );
         progress.advance();
         let spec = ProgressSpec {
@@ -609,18 +624,21 @@ mod tests {
             banner: "",
         };
         let line = display_line(&spec, &progress, progress.done(), Duration::from_secs(65));
-        assert!(!line.contains("Fetching"), "sin sufijo congelado: {line}");
-        assert!(line.contains("1/3"), "el hito avanzado sí se lee: {line}");
+        assert!(!line.contains("Fetching"), "no frozen suffix: {line}");
+        assert!(
+            line.contains("1/3"),
+            "the advanced milestone is indeed read: {line}"
+        );
     }
 
-    /// La cabecera de operación es una Screen completa del puerto: marco,
-    /// teclas de operación, intro con scopes, aviso ESC con versión y
-    /// zona de logs — y el banner de verbo va en su propia línea.
+    /// The operation header is a complete Screen of the port: frame,
+    /// operation keys, intro with scopes, ESC notice with version and
+    /// logs zone — and the verb banner goes on its own line.
     #[test]
     fn operation_screen_lleva_marco_scopes_aviso_y_logs() {
         let warning = crate::ports::esc_rollback_warning("0.1.0-beta.12");
         let text = crate::ports::operation_screen(
-            "0.1.0-beta.16",
+            "0.1.0",
             Some("0.1.0-beta.12"),
             "not configured",
             "/vault",
@@ -642,10 +660,10 @@ mod tests {
         assert!(text.contains(&warning), "{text}");
         assert!(text.contains("version 0.1.0-beta.12"), "{text}");
         assert!(!text.contains("Logs del instalador"), "{text}");
-        assert!(!text.contains("== 🟢"), "sin envoltura de panel: {text}");
+        assert!(!text.contains("== 🟢"), "no panel wrapper: {text}");
         assert!(
             banner_line("Updating").starts_with("▏▎▍▌▋▊▉▉▉▉▉▉▉▉ Updating ▉▉▉▉▉▉▉▉▉▊▋▌▍▎▏"),
-            "banner literal de la guía"
+            "guide's literal banner"
         );
     }
 
@@ -674,7 +692,7 @@ mod tests {
         let mut watcher = Watcher::start_with(&spec, &progress, false, checkpoint);
         paused_rx
             .recv_timeout(Duration::from_secs(2))
-            .expect("el observador leyó 0/2 y se detuvo antes de mirar `stop`");
+            .expect("the observer read 0/2 and stopped before looking at `stop`");
         progress.advance();
         progress.advance();
         watcher.stop.store(true, Ordering::Release);
@@ -683,7 +701,7 @@ mod tests {
         let line = watcher.finish();
         assert!(
             line.starts_with("2/2 "),
-            "la línea final debe reflejar el trabajo, no la lectura vieja: {line}"
+            "the final line must reflect the work, not the old reading: {line}"
         );
     }
 

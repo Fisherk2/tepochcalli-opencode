@@ -1,47 +1,47 @@
-"""T6: criterio 4 de BACKLOG.md — la consulta COMPLETA < 2000 tokens, con tokenizador real.
+"""T6: BACKLOG.md criterion 4 — the FULL consultation < 2000 tokens, with a real tokenizer.
 
-Fuentes de verdad:
+Sources of truth:
 
-* docs/BACKLOG.md §1 / C4: «el consumo de tokens por
-  consulta es inferior a 2000 tokens (incluyendo contexto)».
-* specs/spec-mcp-server.md §Presupuesto de tokens — el techo **1600** del
-  payload es sobre el ESTIMADOR (`chars/4 + 25`), no sobre un tokenizador
-  real; ese invariante lo gradúa `test_mcp_budget_adversarial.py`.
-* tasks/plan.md §Task T6 + docs/TRD.md §6.1 fila 4 — la cifra que falta es la
-  del TOTAL e2e (query + payload + respuesta con citas) medida de verdad.
+* docs/BACKLOG.md §1 / C4: “token consumption per
+query is below 2000 tokens (including context)”.
+* specs/spec-mcp-server.md §Token budget — the payload's **1600** ceiling
+is over the ESTIMATOR (`chars/4 + 25`), not over a real tokenizer;
+that invariant is graded by `test_mcp_budget_adversarial.py`.
+* tasks/plan.md §Task T6 + docs/TRD.md §6.1 row 4 — the missing figure is the
+end-to-end TOTAL (query + payload + answer with citations) really measured.
 
-Qué mide este módulo y por qué así:
+What this module measures and why this way:
 
-* **Tokenizador de REFERENCIA `o200k_base` de `tiktoken`** (versión en el
-  JSON de evidencia). El harness del payload corre modelos servidos por el
-  gateway OpenCode Zen (`opencode/big-pickle`, `minimax-m3.1-flash-free`,
-  `glm-5.3-flash-free`…), cuyos tokenizadores no están en el repo ni se
-  distribuyen con nombre estable: se usa el de referencia DOCUMENTADO y se
-  declara (AC de T6). `o200k_base` es el encoding de la familia gpt-4o/gpt-5
-  (tiktoken `MODEL_TO_ENCODING`, https://github.com/openai/tiktoken) y es el
-  BPE moderno más exigente en material ES/CJK entre los públicos; `cl100k`
-  va publicado al lado en la evidencia para que la elección sea auditable.
-* **El payload es el del WIRE**: se serializa con `json_result` — el mismo
-  empaquetador del server que produce `content[0].text` — y NO se recuenta el
-  dict a mano.
-* **La respuesta es el ESQUELETO MÍNIMO que el payload exige**: una
-  afirmación por resultado devuelto, anclada en el formato prescrito por los
-  prompts (`source_path » heading (chars x–y)`, specs/spec-payload-agents.md
-  y specs/spec-payload-commands.md). Es una COTA INFERIOR de la respuesta
-  (la prosa adicional del agente no se cuenta aquí): el margen que queda
-  hasta 2000 se publica en tokens y lo convierte en frases extra
-  `test_the_guard_is_not_vacuous…`.
-* **Fixture adverso COMPARTIDO**, no duplicado: `adversarial_vault` es el
-  fixture de SESIÓN del conftest de `integration/` (unicode, CJK, emoji,
-  tablas, listas largas) y `_backend_on` viene de T7. El índice se construye
-  en subproceso UNA vez por sesión y lo consumen T7 y este módulo (P0-1:
-  antes cada módulo indexaba el mismo vault — dos pasadas de ~50 s; misma
-  premisa que T7, el environment global de cocoindex no admite dos vaults en
-  el proceso padre, por eso TODO indexado corre en subproceso).
-* **Nada de latencia** (regla anti-flake T3): aquí solo se cuentan tokens.
+* **REFERENCE tokenizer `o200k_base` of `tiktoken`** (version in the
+evidence JSON). The payload harness runs models served by the
+OpenCode Zen gateway (`opencode/big-pickle`, `minimax-m3.1-flash-free`,
+`glm-5.3-flash-free`…), whose tokenizers are not in the repo nor distributed
+under a stable name: the DOCUMENTED reference one is used and
+stated (T6 AC). `o200k_base` is the encoding of the gpt-4o/gpt-5 family
+(tiktoken `MODEL_TO_ENCODING`, https://github.com/openai/tiktoken) and is the
+most demanding modern public BPE on ES/CJK material; `cl100k`
+is published alongside in the evidence so the choice is auditable.
+* **The payload is the WIRE's**: serialized with `json_result` — the same
+server packager producing `content[0].text` — and the dict is NOT recounted by
+hand.
+* **The answer is the MINIMAL SKELETON the payload requires**: one
+claim per returned result, anchored in the format the prompts prescribe
+(`source_path » heading (chars x–y)`, specs/spec-payload-agents.md
+and specs/spec-payload-commands.md). It is a LOWER BOUND of the answer
+(the agent's additional prose is not counted here): the margin left
+even to 2000 is published in tokens and turned into extra sentences by
+`test_the_guard_is_not_vacuous…`.
+* **SHARED adversarial fixture**, not duplicated: `adversarial_vault` is the
+SESSION fixture of the `integration/` conftest (unicode, CJK, emoji,
+tables, long lists) and `_backend_on` comes from T7. The index is built
+in a subprocess ONCE per session and consumed by T7 and this module (P0-1:
+before, each module indexed the same vault — two ~50 s passes; same
+premise as T7, cocoindex's global environment admits no two vaults in
+the parent process, so ALL indexing runs in a subprocess).
+* **No latency** (T3 anti-flake rule): only tokens are counted here.
 
-Hallazgo que este módulo deja por escrito (medido, no estimado):
-`F-T6-1` — ver docs/acceptance/token-budget.md.
+Finding this module records (measured, not estimated):
+`F-T6-1` — see docs/acceptance/token-budget.md.
 """
 
 from __future__ import annotations
@@ -72,17 +72,17 @@ from test_mcp_search import IndexedVault, _backend_on, _search
 
 @pytest.fixture(scope="module")
 def backend(adversarial_vault: IndexedVault) -> Iterator[_VaultSearchBackend]:
-    """Backend real sobre el vault adverso COMPARTIDO de sesión — su `_backend_on` de T7.
+    """Real backend over the SHARED session adversarial vault — its `_backend_on` from T7.
 
-    El índice lo construye UNA vez por sesión el fixture `adversarial_vault`
-    del conftest de este directorio (P0-1): antes este módulo re-indexaba el
-    mismo vault adverso que T7 (~50 s duplicados).
+    The index is built ONCE per session by the `adversarial_vault` fixture
+    of this directory's conftest (P0-1): before, this module re-indexed the
+    same adversarial vault as T7 (~50 s duplicated).
     """
     yield from _backend_on(adversarial_vault)
 
 
 EVIDENCE_ENV = "TEPOCHCALLI_TOKEN_EVIDENCE"
-"""Ruta del JSON de evidencia; ausente ⇒ el test solo guarda (no escribe nada)."""
+"""Path of the evidence JSON; absent ⇒ the test only guards (writes nothing)."""
 
 CASES = [
     ("dorada_corta", GOLDEN_QUERY, 5, None),
@@ -93,13 +93,14 @@ CASES = [
     ("top_k_maximo", "métricas de cobertura", 20, None),
     ("error_query", "x" * 10_001, 5, None),
 ]
-"""Las caras del fixture adverso: `top_k=5` (AC), `top_k=20` (peor caso útil) y la query
-patológica (10 001 chars ⇒ `VALIDATION_ERROR`) — su texto TAMBIÉN se cuenta: una consulta
-rechazada por el tool no es una consulta gratis, es una consulta que el agente ya escribió."""
+"""Faces of the adversarial fixture: `top_k=5` (AC), `top_k=20` (useful worst case) and the
+pathological
+query (10 001 chars ⇒ `VALIDATION_ERROR`) — its text is ALSO counted: a query
+rejected by the tool is not a free query, it is a query the agent already wrote."""
 
 
 def _write_evidence(budgets: list[TokenBudget], probe: TokenBudget) -> None:
-    """Vuelca el desglose medido al JSON de evidencia si el env lo pide (AC de T6)."""
+    """Dump the measured breakdown to the evidence JSON if the env requests it (T6 AC)."""
     target = os.environ.get(EVIDENCE_ENV)
     if not target:
         return
@@ -124,15 +125,15 @@ def _write_evidence(budgets: list[TokenBudget], probe: TokenBudget) -> None:
 
 
 def test_every_adversarial_consultation_stays_under_2000_tokens(backend: object) -> None:
-    """AC criterio 4: query + payload del server + respuesta citada < 2000 en TODAS las caras.
+    """AC criterion 4: query + server payload + cited answer < 2000 in ALL faces.
 
-    Guarda VIVA (no un número en un documento): si el techo del server, el
-    chunker o el formato de cita engordan la consulta por encima de 2000, este
-    test se pone rojo con la tabla de desglose en el mensaje.
+    LIVE guard (not a number in a document): if the server ceiling, the
+    chunker or the citation format fatten the query above 2000, this
+    test turns red with the breakdown table in the message.
 
-    Y no es vacía: la MISMA medición con 2 frases por resultado (una más que el
-    esqueleto mínimo) pasa de la cota ⇒ el margen sobrante es exactamente la
-    prosa extra que el agente puede añadir.
+    And it is not vacuous: the SAME measurement with 2 sentences per result (one more than the
+    minimal skeleton) crosses the bound ⇒ the leftover margin is exactly the
+    extra prose the agent may add.
     """
     budgets = [
         measure(case, query, _search(backend, query, top_k, path_filter=path_filter))
@@ -149,22 +150,23 @@ def test_every_adversarial_consultation_stays_under_2000_tokens(backend: object)
     worst = max(budgets, key=lambda budget: budget.total_tokens)
 
     assert worst.total_tokens < QUERY_TOKEN_CEILING, (
-        f"{worst.case}: total {worst.total_tokens} ≥ {QUERY_TOKEN_CEILING} tokens "
-        f"({TOKENIZER_ENCODING} {TOKENIZER_VERSION})\n{table}"
+        f"{worst.case}: total {worst.total_tokens} ≥ "
+        f"{QUERY_TOKEN_CEILING} tokens ({TOKENIZER_ENCODING} {TOKENIZER_VERSION})\n"
+        f"{table}"
     )
     assert probe.total_tokens > QUERY_TOKEN_CEILING, (
-        f"guard vacío: 2 frases/resultado cuestan {probe.total_tokens} ≤ {QUERY_TOKEN_CEILING}"
-        f"\n{probe.line()}\n{table}"
+        f"vacuous guard: 2 sentences/result cost {probe.total_tokens} "
+        f"≤ {QUERY_TOKEN_CEILING}\n{probe.line()}\n{table}"
     )
 
 
 def test_error_payloads_are_counted_never_skipped(backend: object) -> None:
-    """Un payload de ERROR también es una consulta: se cuenta y se guarda igual.
+    """An ERROR payload is also a consultation: counted and guarded the same.
 
-    Elegir qué se cuenta es donde se maquilla un presupuesto. Aquí el error
-    (`VALIDATION_ERROR` de query >10 000 chars) entra con `results=0`, su
-    `error` declarado y **su query contada**: un texto que el agente ya
-    escribió no es gratis porque el tool lo rechace.
+    Choosing what is counted is where a budget gets dressed up. Here the error
+    (`VALIDATION_ERROR` of a >10 000-char query) enters with `results=0`, its
+    declared `error` and **its query counted**: text the agent already
+    wrote is not free because the tool rejects it.
     """
     budget = measure("error_query", "x" * 10_001, _search(backend, "x" * 10_001))
 
@@ -175,10 +177,10 @@ def test_error_payloads_are_counted_never_skipped(backend: object) -> None:
 
 
 def test_published_payload_figure_is_the_wire_text_of_the_real_handler(backend: object) -> None:
-    """La cifra (a) publicada es el `content[0].text` real, no una reconstrucción.
+    """Published figure (a) is the real `content[0].text`, not a reconstruction.
 
-    El desglose separa payload (wire) de query y de respuesta para que cada
-    número de docs/acceptance/token-budget.md tenga su origen en el código.
+    The breakdown separates payload (wire) from query and answer so that each
+    number of docs/acceptance/token-budget.md has its origin in code.
     """
     payload = _search(backend, GOLDEN_QUERY, 5)
     budget = measure("dorada_corta", GOLDEN_QUERY, payload)

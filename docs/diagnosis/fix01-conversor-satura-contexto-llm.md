@@ -1,6 +1,6 @@
-# Diagnosis: El conversor devuelve el documento completo al LLM y satura la ventana de contexto
+# Diagnosis: The converter returns the full document to the LLM and saturates the context window
 
-**Issue:** local (reporte del dueño, 2026-10-30) — sin issue remoto
+**Issue:** local (owner report, 2026-10-30) — no remote issue
 **Date:** 2026-10-30
 **Severity:** high
 **Status:** diagnosed
@@ -9,89 +9,89 @@
 
 ## Summary
 
-Al convertir un documento grande con la tool `convert_to_markdown` del MCP standalone
-`markitdown` (registrado y **habilitado** en el payload `opencode.json:111-116` para testing,
-commit `31cfe34`), el contenido íntegro del documento viaja por el wire como texto de la
-respuesta de la tool y queda en la ventana de contexto del agente; con documentos pequeños el
-agente lo re-escribe a mano sin daño visible, pero con documentos grandes (p. ej. 1000 páginas)
-el contexto se satura y la sesión degenera. El conversor es una **herramienta**: debe leer el
-documento, convertirlo y escribirlo a disco él mismo, devolviendo al LLM únicamente un resumen
-de la operación — nunca el contenido convertido. La regla ya está codificada como objetivo en
-las historias H1/H2 de [docs/BACKLOG.md](../BACKLOG.md) (anexo 2026-10-30) y en el diseño `add_source`
-(D-b), que hoy es el único camino que la cumple.
+When converting a large document with the `convert_to_markdown` tool of the standalone MCP
+`markitdown` (registered and **enabled** in the payload `opencode.json:111-116` for testing,
+commit `31cfe34`), the full content of the document travels over the wire as the text of the
+tool response and ends up in the agent's context window; with small documents the
+agent re-writes it by hand without visible harm, but with large documents (e.g. 1000 pages)
+the context saturates and the session degenerates. The converter is a **tool**: it must read the
+document, convert it and write it to disk itself, returning to the LLM only a summary
+of the operation — never the converted content. The rule is already codified as a goal in
+stories H1/H2 of [docs/BACKLOG.md](../BACKLOG.md) (annex 2026-10-30) and in the `add_source` design
+(D-b), which today is the only path that complies with it.
 
 ## Symptoms
 
-- Documento de 1 página: conversión funciona; el agente escribe el output a mano — costoso pero invisible.
-- Documento grande (reporte del dueño: «si le paso un documento de 1000 páginas se satura»): la ventana de contexto del LLM se llena con el markdown íntegro devuelto por la tool; el agente intenta re-escribirlo por partes o la sesión se degrada.
-- No hay error ni stack trace: el fallo es de presupuesto, no de excepción — viola directamente el criterio 4 de docs/BACKLOG.md (≤2000 tokens/consulta) y la disciplina de token-budget de [spec-mcp-server](../../specs/spec-mcp-server.md).
-- Contradicción de estado en el repo: [spec-markitdown.md:58](../../specs/spec-markitdown.md) declara el standalone «retirado» (2026-10-27), pero el payload lo tiene `disabled: false` (`31cfe34`, testing en vivo autorizado por el dueño, decisión revertir-vs-consolidar explícitamente pendiente).
+- 1-page document: conversion works; the agent writes the output by hand — costly but invisible.
+- Large document (owner report: «si le paso un documento de 1000 páginas se satura»): the LLM context window fills with the full markdown returned by the tool; the agent tries to re-write it in parts or the session degrades.
+- There is no error or stack trace: the failure is one of budget, not of exception — it directly violates criterion 4 of docs/BACKLOG.md (≤2000 tokens/query) and the token-budget discipline of [spec-mcp-server](../../specs/spec-mcp-server.md).
+- State contradiction in the repo: [spec-markitdown.md:58](../../specs/spec-markitdown.md) declares the standalone «retirado» (2026-10-27), but the payload has it `disabled: false` (`31cfe34`, live testing authorised by the owner, revert-vs-consolidate decision explicitly pending).
 
 ## Root Cause
 
-El contrato de la tool standalone devuelve el artefacto completo como contenido de respuesta:
-`convert_to_markdown(uri) -> markdown completo` vía `content[0].text`. El agente, sin otra vía
-prevista, es el encargado de materializar el archivo a disco — por lo que el contenido cruza el
-wire dos veces (LLM→contexto, LLM→escritura) y escala O(tamaño documento) en tokens.
+The contract of the standalone tool returns the complete artifact as response content:
+`convert_to_markdown(uri) -> markdown completo` via `content[0].text`. The agent, with no other
+planned path, is in charge of materialising the file to disk — so the content crosses the
+wire twice (LLM→context, LLM→writing) and scales O(document size) in tokens.
 
-> ¿Por qué el MVC de contratos no lo impide? → La misma clase de defecto se corrigió en Phase 2
-> para `search` (presupuesto 1600 tokens, truncado) y para `add_source` (conversión D-b
-> **en proceso**: el server convierte y escribe, y solo `{written_to, indexed}` cruza el wire —
-> spec-markitdown §65-74). El standalone sobrevivió como «testing» sin esa disciplina, y nada
-> en el wire o en el AGENTS.md del vault **prohíbe** a una tool devolver artefactos completos:
-> la regla «el conversor jamás devuelve contenido, solo el resumen» estaba en diseño (H2,
-> summary-only) pero sin enforcement ni redacción de contrato al día del conversor objetivo H1.
+> Why doesn't the contract MVC prevent it? → The same class of defect was fixed in Phase 2
+> for `search` (1600-token budget, truncated) and for `add_source` (D-b conversion
+> **in-process**: the server converts and writes, and only `{written_to, indexed}` crosses the wire —
+> spec-markitdown §65-74). The standalone survived as «testing» without that discipline, and nothing
+> on the wire or in the vault's AGENTS.md **prohibits** a tool from returning complete artifacts:
+> the rule «the converter never returns content, only the summary» was in design (H2,
+> summary-only) but without enforcement or contract wording as of the target converter H1.
 
 ## Impact
 
 | Dimension | Assessment |
 | ----------- | ------------ |
-| Users affected | all (cualquier conversión de documento grande) |
-| Functionality | degraded (sesión satura; no explota) |
-| Data integrity | at risk (escritura del .md a cargo del LLM: alucinación/truncamiento silencioso del contenido) |
-| Reproducibility | always (determinista por tamaño de documento) |
+| Users affected | all (any large-document conversion) |
+| Functionality | degraded (session saturates; it does not crash) |
+| Data integrity | at risk (writing of the .md in the LLM's hands: silent hallucination/truncation of the content) |
+| Reproducibility | always (deterministic by document size) |
 
-Criterios UH tocados: **4** (tokens/consulta) degradado en conversiones grandes; **7** (multi-formato) funciona pero sin presupuesto.
+UH criteria touched: **4** (tokens/query) degraded on large conversions; **7** (multi-format) works but without a budget.
 
 ## Environment
 
-- **Platform:** payload `obsidian-workspace/`, harness OpenCode V2
-- **Version:** commit `31cfe34` (2026-10-30) — entrada `markitdown` standalone habilitada para testing
-- **Configuration:** `opencode.json:111-116` — `command: [python -m markitdown_mcp]`, `disabled: false`; `anydoc` presente pero `disabled: true`
+- **Platform:** payload `obsidian-workspace/`, OpenCode V2 harness
+- **Version:** commit `31cfe34` (2026-10-30) — standalone `markitdown` entry enabled for testing
+- **Configuration:** `opencode.json:111-116` — `command: [python -m markitdown_mcp]`, `disabled: false`; `anydoc` present but `disabled: true`
 
 ## Proposed Solution
 
-(Caminos de fix — la implementación pertenece al plan de **Phase 3.5**; salidas en action `/plan`.)
+(Fix paths — implementation belongs to the **Phase 3.5** plan; outputs in action `/plan`.)
 
-1. **Cerrar la pugna revert-vs-consolidar** (abierta en `31cfe34`): retirar (o `disabled: true`) la entrada standalone `markitdown` del payload — el camino single-consumer de conversión es vía conversor objetivo H1 / `add_source` (D-b); el standalone es superficie de ataque sin cliente y sin presupuesto (análoga a la razón de su retirada original, spec-markitdown.md:58) + test `MANAGED_KEYS` inconsistente.
-2. **Aterrizar H1+H2 como el conversor de proyecto** (target de las historias anexadas): tools `convert_document(path[, output_path, format])`, `convert_base64`, `list_formats` con semántica de la skill `local-doc-to-markdown`; el MCP escribe a disco vía `output_path` (bulk incluido) y el wire solo junta un resumen `{written_to, source_uri, bytes/chars, preview ≤500, truncated}` (~200 tokens) — **regla de oro: ninguna tool del conversor devuelve el artefacto convertido al LLM**.
-3. **Enforzar la regla en contrato y tests:** el shape de respuesta del conversor (resumen-only) se fija en spec (ampliación de spec-markitdown + contract tests del estilo de `test_mcp_contract.py`; cualquier parcial o markdown íntegro por el wire ⇒ test rojo), y el fallback anydoc (motor Rust, para cuando el conversor de proyecto no cubra el formato) queda evaluate bajo la MISMA disciplina de devolución.
-4. **Ampliar a la skill `tepochcalli-mcp` (H4)** el workflow de decisión del agente: cuando el usuario pida «convierte X», el agente invoca la tool del MCP (que escribe a disco) y confirma con la ruta — jamás interpreta/re-emite el contenido; tabla de catálogo único de tools descrita en H4.
-5. **Atender también el lado del contenido en contexto de tercera vía:** documentos añadidos al vault como fuentes indexables pasan por `add_source` (ya resumen-only); ningún camino nuevo de conversión debe reabrir el wire.
+1. **Close the revert-vs-consolidate dispute** (open in `31cfe34`): remove (or `disabled: true`) the standalone `markitdown` entry from the payload — the single-consumer conversion path is via the target converter H1 / `add_source` (D-b); the standalone is attack surface with no client and no budget (analogous to the reason for its original removal, spec-markitdown.md:58) + inconsistent `MANAGED_KEYS` test.
+2. **Land H1+H2 as the project converter** (target of the annexed stories): tools `convert_document(path[, output_path, format])`, `convert_base64`, `list_formats` with the semantics of the `local-doc-to-markdown` skill; the MCP writes to disk via `output_path` (bulk included) and the wire only carries a summary `{written_to, source_uri, bytes/chars, preview ≤500, truncated}` (~200 tokens) — **golden rule: no converter tool ever returns the converted artifact to the LLM**.
+3. **Enforce the rule in contract and tests:** the converter's response shape (summary-only) is fixed in spec (extension of spec-markitdown + contract tests in the style of `test_mcp_contract.py`; any partial or full markdown over the wire ⇒ red test), and the anydoc fallback (Rust engine, for when the project converter does not cover the format) stays evaluated under the SAME return discipline.
+4. **Extend the `tepochcalli-mcp` skill (H4)** with the agent's decision workflow: when the user asks «convierte X», the agent invokes the MCP tool (which writes to disk) and confirms with the path — it never interprets/re-emits the content; single-catalogue tool table described in H4.
+5. **Also address the content-in-context side by a third route:** documents added to the vault as indexable sources go through `add_source` (already summary-only); no new conversion path must reopen the wire.
 
 ## Workarounds
 
-> ⚠️ **WORKAROUND** (hasta Phase 3.5)
-> Para materiales destinados a indexación usar `add_source` del server `tepochcalli-rag` (conversión en proceso, escribe a disco, resumen en el wire).
-> Para conversiones cuyo destino no sea `00-resources/`: evitar pasar documentos grandes por el standalone `markitdown` de testing; usar la skill `local-doc-to-markdown` fuera de la sesión del agente (conversión local, contenido nunca entra en contexto).
+> ⚠️ **WORKAROUND** (until Phase 3.5)
+> For material intended for indexing use `add_source` from the `tepochcalli-rag` server (in-process conversion, writes to disk, summary on the wire).
+> For conversions whose destination is not `00-resources/`: avoid passing large documents through the standalone `markitdown` testing entry; use the `local-doc-to-markdown` skill outside the agent session (local conversion, content never enters the context).
 
 ## Recurrences
 
 | Date | Similar Issue | Variation |
 | --- | --- | --- |
-| 2026-10-30 | Este diagnóstico (standalone `markitdown` testing) | Saturación por devolución de artefacto completo |
-| 2026-10-27 | Retirada del standalone markitdown (review Phase 2, spec-markitdown.md:58) | Misma raíz (superficie sin cliente) detectada por review, no por síntoma |
+| 2026-10-30 | This diagnosis (standalone `markitdown` testing) | Saturation from returning the complete artifact |
+| 2026-10-27 | Removal of the standalone markitdown (Phase 2 review, spec-markitdown.md:58) | Same root (surface with no client) detected by review, not by symptom |
 
-_Patrón 2/3: si la skill anydoc-fallback se integra sin devolución resumen, cierra la terna — sugerir un contract test transversal tipo «ninguna tool devuelve artefacto >N bytes»._
+_Pattern 2/3: if the anydoc-fallback skill is integrated without summary return, it closes the trio — suggest a cross-cutting contract test of the «no tool returns artifact >N bytes» type._
 
 ## References
 
-- Anexo H1–H4 (conversor + skill + summary-only): [docs/BACKLOG.md](../BACKLOG.md) §Historias de conversión
-- Contrato de conversión en proceso (D-b, el camino que ya cumple la regla): [specs/spec-markitdown.md](../../specs/spec-markitdown.md) §Conversión en proceso
-- Retirada original del standalone + config payload: [spec-markitdown.md:58](../../specs/spec-markitdown.md)
-- Entry del payload habilitada para testing (contradicción con la spec): `obsidian-workspace/opencode.json:111-116`, commit `31cfe34`
-- Presupuesto de tokens y disciplinas del wire: [specs/spec-mcp-server.md](../../specs/spec-mcp-server.md)
-- Depure de peso del venv (relacionada, el peso sobra si se retira el standalone): TD-12 en [docs/TECH_DEBT.md](../TECH_DEBT.md)
+- Annex H1–H4 (converter + skill + summary-only): [docs/BACKLOG.md](../BACKLOG.md) §Historias de conversión
+- In-process conversion contract (D-b, the path that already complies with the rule): [specs/spec-markitdown.md](../../specs/spec-markitdown.md) §Proposed Solution
+- Original removal of the standalone + payload config: [spec-markitdown.md:58](../../specs/spec-markitdown.md)
+- Payload entry enabled for testing (contradiction with the spec): `obsidian-workspace/opencode.json:111-116`, commit `31cfe34`
+- Token budget and wire disciplines: [specs/spec-mcp-server.md](../../specs/spec-mcp-server.md)
+- Venv weight cleanup (related, the weight is surplus if the standalone is removed): TD-12 in [docs/TECH_DEBT.md](../TECH_DEBT.md)
 
 ---
 

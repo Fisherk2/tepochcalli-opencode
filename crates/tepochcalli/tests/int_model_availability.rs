@@ -1,7 +1,7 @@
 //! On-demand availability check for the documented suggested model (gap 5 of
 //! the Phase 6.5 audit): the HuggingFace URLs the docs suggest must not be a
-//! broken link. El catálogo de modelos se retiró (ADR-020, enmienda
-//! 2026-12-03): este modelo es el ejemplo documentado, no una fila del menú.
+//! broken link. The model catalog was retired (ADR-020, amendment
+//! 2026-12-03): this model is the documented example, not a menu row.
 //!
 //! Real network traffic, so every test is `#[ignore]`d: the default suite
 //! (`just rust-test`, `just ci`) must never depend on the network — same
@@ -27,7 +27,7 @@ use std::time::Duration;
 const HF_API_BASE: &str = "https://huggingface.co/api/models/";
 /// Default model, org-qualified the way the download path resolves it.
 const DEFAULT_MODEL: &str = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2";
-/// Pinned revision de la metadata de HF cuando se escribió esta comprobación.
+/// Pinned revision of the HF metadata when this check was written.
 const DEFAULT_REVISION: &str = "e8f8c211226b894fcb81acc59f3b34ba3efd5f42";
 /// Per-request budget: short on purpose — a dead link or an absent network
 /// must fail fast with a clear message, never hang the run.

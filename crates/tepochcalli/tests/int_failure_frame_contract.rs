@@ -1,12 +1,12 @@
-//! Contrato del panel de fallo (T6): una sola emisión con causa tipada y
-//! contexto real por fallo de fase. Sigue el patrón de Códice
-//! `legacy-banner-single-source.test.ts`: CONTAR las emisiones del panel,
-//! nunca buscar un `contains` que podría satisfacerse con un panel informativo.
+//! Failure panel contract (T6): a single emission with a typed cause and
+//! real context per stage failure. Follows the Códice pattern
+//! `legacy-banner-single-source.test.ts`: COUNT panel emissions,
+//! never search for a `contains` satisfiable by an informational panel.
 //!
-//! Aquí se incluye la composición real de `cli/` (no una copia) para que el
-//! doble de `CommandRunner` alcance el gate de F6 sin red ni proceso hijo.
+//! Here the real `cli/` composition is included (not a copy) so the
+//! `CommandRunner` double reaches the F6 gate with no network nor child process.
 
-#![allow(dead_code)] // módulos incluidos: el test solo ejercita `install`.
+#![allow(dead_code)] // included modules: the test only exercises `install`.
 
 #[path = "../src/cli/cancel_aware.rs"]
 mod cancel_aware;
@@ -44,8 +44,8 @@ use tepochcalli::ports::{
     ProgressSpec, Ui, NO_DEFAULT,
 };
 
-/// `Ui` de conteo: guarda cada `panel(...)`, normalmente sin dibujar nada.
-/// `abort_on_select` fuerza el aborno tipado antes del gate (escenario B).
+/// Counting `Ui`: stores each `panel(...)`, usually drawing nothing.
+/// `abort_on_select` forces the typed abort before the gate (scenario B).
 struct CountingUi {
     panels: RefCell<Vec<(String, String)>>,
     abort_on_select: bool,
@@ -69,7 +69,7 @@ impl CountingUi {
         }
     }
 
-    /// Esc en I5: dispara el token compartido sin ejecutar el `sync`.
+    /// Esc in I5: fires the shared token without running `sync`.
     fn cancelling_at_i5() -> Self {
         Self {
             panels: RefCell::new(Vec::new()),
@@ -78,9 +78,9 @@ impl CountingUi {
         }
     }
 
-    /// Emisiones del PANEL DE FALLO, no los paneles informativos (p.ej. el
-    /// aviso de dispositivo): el contrato cuenta el panel, como Códice cuenta
-    /// el banner Legacy y no cualquier aviso.
+    /// FAILURE PANEL emissions, not informational panels (e.g. the
+    /// device notice): the contract counts the panel, as Códice counts
+    /// the Legacy banner and not any notice.
     fn failure_frames(&self) -> Vec<(String, String)> {
         self.panels
             .borrow()
@@ -105,8 +105,8 @@ impl Ui for CountingUi {
         if self.abort_on_select {
             return Err(WizardError::UserAborted);
         }
-        // `NO_DEFAULT` = sin preselección: este fake elige la primera fila, no
-        // la última (el centinela `usize::MAX` antes colapsaba a `ConfigureLater`).
+        // `NO_DEFAULT` = no preselection: this fake picks the first row, not
+        // the last one (the `usize::MAX` sentinel used to collapse to `ConfigureLater`).
         Ok(if default_index == NO_DEFAULT {
             0
         } else {
@@ -115,8 +115,8 @@ impl Ui for CountingUi {
     }
 
     fn input(&self, _prompt: &str, _default: Option<&str>) -> Result<String, WizardError> {
-        // V-11: el id tecleado. El catálogo no existe, así que el camino local
-        // empieza por esta respuesta.
+        // V-11: the typed id. The catalog does not exist, so the local path
+        // starts with this answer.
         Ok(MODEL.to_string())
     }
 
@@ -158,13 +158,13 @@ impl Ui for CountingUi {
     }
 }
 
-/// Id y SHA que el doble teclea y sirve (el snapshot del gate se materializa
-/// en `<models>/<id>@<sha>`).
+/// Id and SHA the double types and serves (the gate's snapshot materializes
+/// in `<models>/<id>@<sha>`).
 const MODEL: &str = "paraphrase-multilingual-MiniLM-L12-v2";
 const SHA: &str = "e8f8c211226b894fcb81acc59f3b34ba3efd5f42";
 
-/// Doble del gate: entrega el veredicto de plazo vencido con el stderr vivo
-/// que el adapter real pierde al matar al hijo (fix05 causa 1).
+/// Gate double: delivers the expired-deadline verdict with the live stderr
+/// the real adapter loses when killing the child (fix05 cause 1).
 struct TimeoutGate;
 
 impl CommandRunner for TimeoutGate {
@@ -175,7 +175,7 @@ impl CommandRunner for TimeoutGate {
         _cwd: &Path,
         _env: &[(&str, &str)],
     ) -> Result<CommandOutput, WizardError> {
-        panic!("el gate vencido no debe llegar al `run` sin plazo");
+        panic!("the expired gate must not reach the deadline-less `run`");
     }
 
     fn run_with_timeout(
@@ -194,8 +194,8 @@ impl CommandRunner for TimeoutGate {
     }
 }
 
-/// API de HF con la revisión pineable del `MODEL` tecleado: sin SHA-40 no hay
-/// pick local (ADR-020 §4.5), así que el doble sirve la metadata sin red.
+/// HF API with the pinnable revision of the typed `MODEL`: with no SHA-40 there is no
+/// local pick (ADR-020 §4.5), so the double serves the metadata with no network.
 struct HfMeta;
 
 impl HttpClient for HfMeta {
@@ -217,15 +217,15 @@ impl HttpClient for HfMeta {
     }
 }
 
-/// El gate solo corre si existe el intérprete del venv (F5 ya lo creó).
+/// The gate only runs if the venv interpreter exists (F5 already created it).
 fn fake_venv(vault: &Path) {
     let python = vault.join(".tepochcalli/venv/bin/python");
-    std::fs::create_dir_all(python.parent().expect("padre del intérprete")).expect("venv fixture");
-    std::fs::write(&python, b"fake-python").expect("intérprete fixture");
+    std::fs::create_dir_all(python.parent().expect("interpreter's parent")).expect("venv fixture");
+    std::fs::write(&python, b"fake-python").expect("fixture interpreter");
 }
 
-/// Extrae el valor de la línea `cause:` del frame para asertar sobre la causa
-/// tipada, no sobre la presencia de un texto cualquiera.
+/// Extracts the value of the frame's `cause:` line to assert on the typed
+/// cause, not on the presence of any text.
 fn cause_of(body: &str) -> &str {
     body.lines()
         .find_map(|line| line.strip_prefix("cause: "))
@@ -236,7 +236,7 @@ fn cause_of(body: &str) -> &str {
 fn int_failure_frame_contract_timeout_emite_un_solo_frame_con_la_causa_real() {
     let dir = tempfile::tempdir().expect("vault fixture");
     fake_venv(dir.path());
-    // Ninguna corrida anterior de esta hebra debe filtrar su stderr.
+    // No previous run of this thread may leak its stderr.
     let _ = take_timeout_stderr();
     let ui = CountingUi::normal();
     let vault = VaultPath::new(dir.path().to_str().expect("utf8 tmp")).expect("vault path");
@@ -250,17 +250,17 @@ fn int_failure_frame_contract_timeout_emite_un_solo_frame_con_la_causa_real() {
     };
 
     let err = run_install_gate(&deps, vault.as_path(), MODEL, None, "cpu", None)
-        .expect_err("el plazo vencido no degrada a salida 5");
+        .expect_err("the expired deadline does not degrade to exit 5");
 
     assert_eq!(err, WizardError::Timeout, "timeout tipado");
-    let carrier = take_timeout_stderr().expect("el stderr vivo viaja en el portador");
+    let carrier = take_timeout_stderr().expect("the live stderr travels in the carrier");
     assert!(
         carrier.contains("hf_xet: connection reset"),
-        "el stderr vivo del doble llega al portador: {carrier}"
+        "the double's live stderr reaches the carrier: {carrier}"
     );
     assert!(
         ui.failure_frames().is_empty(),
-        "el gate no emite panel: lo emite el llamante (I5)"
+        "the gate emits no panel: the caller emits it (I5)"
     );
 }
 
@@ -271,8 +271,8 @@ fn int_failure_frame_contract_cancelacion_emite_un_solo_frame_de_aborto() {
     let ui = CountingUi::aborting();
     let vault = VaultPath::new(dir.path().to_str().expect("utf8 tmp")).expect("vault path");
 
-    // Esc en la selección del plan (sin buzón, interactivo): I2 no tiene
-    // modelo decidido y aborta tipado antes del primer write.
+    // Esc in the plan selection (no mailbox, interactive): I2 has no decided
+    // model and aborts in a typed way before the first write.
     let code = install_phases::run_phases(
         &vault,
         &install_phases::PayloadArgs {
@@ -300,37 +300,41 @@ fn int_failure_frame_contract_cancelacion_emite_un_solo_frame_de_aborto() {
     assert_eq!(
         frames.len(),
         1,
-        "un solo frame de fallo; todos los paneles: {:?}",
+        "a single failure frame; all panels: {:?}",
         ui.all_panels()
     );
     let cause = cause_of(&frames[0].1);
-    assert!(!cause.is_empty(), "el frame lleva causa: {:?}", frames[0]);
+    assert!(
+        !cause.is_empty(),
+        "the frame carries a cause: {:?}",
+        frames[0]
+    );
     assert!(
         !cause.contains("install phase failed (compensated)"),
-        "una cancelación no se disfraza de fallo de fase: {cause}"
+        "a cancellation is not disguised as a stage failure: {cause}"
     );
     assert!(
         frames[0].1.contains("status: cancelled by the user"),
-        "el frame dice lo que ocurrió: {:?}",
+        "the frame says what happened: {:?}",
         frames[0]
     );
 }
 
-/// Demo B sin red: Esc en I5 (doble de UI) → panel de fallo → rollback
-/// medido → detección de reversión. El `sync` real NUNCA se ejecuta.
+/// Offline demo B: Esc in I5 (UI double) → failure panel → measured
+/// rollback → reversion detection. The real `sync` NEVER runs.
 #[test]
 fn int_failure_frame_contract_esc_en_i5_muestra_frame_y_revierte() {
     let dir = tempfile::tempdir().expect("vault fixture");
     let root = dir.path();
-    // La huella se toma ANTES del primer write, como el composition root.
-    let snapshot = InstallSnapshot::capture(root).expect("snapshot del vault fixture");
+    // The footprint is taken BEFORE the first write, as the composition root does.
+    let snapshot = InstallSnapshot::capture(root).expect("vault fixture snapshot");
     let runtime = root.join(".tepochcalli");
     fake_venv(root);
     std::fs::create_dir_all(runtime.join("bin")).expect("bin fixture");
     std::fs::write(runtime.join("bin/uv"), b"fake-uv").expect("uv fixture");
     std::fs::create_dir_all(&runtime).expect("config fixture");
     // `provider = local` + snapshot materializado mantienen I2/I3 resueltas
-    // (con `none` la I2 también se saltaría, pero el test mide el camino local).
+    // (with `none` I2 would also skip, but the test measures the local path).
     std::fs::write(
         runtime.join("tepochcalli.toml"),
         "[embedding]\nprovider = \"local\"\nmodel = \"paraphrase-multilingual-MiniLM-L12-v2\"\nrevision = \"e8f8c211226b894fcb81acc59f3b34ba3efd5f42\"\n",
@@ -341,20 +345,20 @@ fn int_failure_frame_contract_esc_en_i5_muestra_frame_y_revierte() {
         root.join(tepochcalli::INSTALL_STATE_PATH),
         "I1\nI2\nI3\nI4\n",
     )
-    .expect("marcadores de etapa");
-    // Snapshot materializado que la cancelación debe CONSERVAR (P2): el peso
-    // vive en un subdirectorio `<slug>@<sha>`, no suelto en `models/`.
+    .expect("stage markers");
+    // Materialized snapshot the cancellation must PRESERVE (P2): the weight
+    // lives in a `<slug>@<sha>` subdirectory, not loose in `models/`.
     let kept = runtime
         .join("models")
         .join("paraphrase-multilingual-MiniLM-L12-v2@e8f8c211226b894fcb81acc59f3b34ba3efd5f42");
     std::fs::create_dir_all(&kept).expect("snapshot fixture");
     std::fs::write(kept.join("config.json"), b"{}").expect("snapshot config");
     std::fs::write(kept.join("model.safetensors"), b"w").expect("snapshot weights");
-    // Suficiente volumen suelto para que el cierre paralelo sea MEDIBLE
-    // (>0 ms): los ficheros sueltos sí se purgan (no son snapshots).
+    // Enough loose volume for the parallel closing to be MEASURABLE
+    // (>0 ms): loose files do purge (they are not snapshots).
     for index in 0..2_000 {
         std::fs::write(runtime.join("models").join(format!("f{index}.bin")), b"x")
-            .expect("fichero sintético");
+            .expect("synthetic file");
     }
 
     let ui = CountingUi::cancelling_at_i5();
@@ -389,57 +393,60 @@ fn int_failure_frame_contract_esc_en_i5_muestra_frame_y_revierte() {
         String::from_utf8_lossy(&stderr)
     );
     let frames = ui.failure_frames();
-    assert_eq!(frames.len(), 1, "un solo frame por la cancelación");
+    assert_eq!(frames.len(), 1, "a single frame for the cancellation");
     assert!(
         !cause_of(&frames[0].1).contains("install phase failed (compensated)"),
-        "la cancelación no se disfraza de fallo de fase"
+        "the cancellation is not disguised as a stage failure"
     );
 
-    // (a) El contrato es el texto impreso por `Ui::panel`: título de fallo y
-    // causa real. Si el panel desaparece o se disfraza, estas guardas fallan.
+    // (a) The contract is the text printed by `Ui::panel`: failure title and
+    // real cause. If the panel disappears or is disguised, these guards fail.
     let panel = frames
         .first()
-        .expect("la cancelación emite un panel de fallo");
+        .expect("the cancellation emits a failure panel");
     assert!(
         panel.0.starts_with("install failed"),
-        "el panel nombra el fallo: {panel:?}"
+        "the panel names the failure: {panel:?}"
     );
     let cause = cause_of(&panel.1);
-    assert!(!cause.is_empty(), "el panel lleva causa real: {panel:?}");
+    assert!(
+        !cause.is_empty(),
+        "the panel carries a real cause: {panel:?}"
+    );
     assert!(
         panel.1.contains("status: cancelled by the user"),
-        "el panel dice lo que ocurrió: {panel:?}"
+        "the panel says what happened: {panel:?}"
     );
     assert!(
         !cause.contains("install phase failed (compensated)"),
-        "la cancelación no se disfraza de fallo de fase: {cause}"
+        "the cancellation is not disguised as a stage failure: {cause}"
     );
 
-    // (b) Rollback medido: sin restos del instalador; el snapshot completo
-    // se conserva (P2) y el venv se deshace. La rama «instalación revertida
-    // tras cancelar» sigue siendo la única honesta (la misma guarda que
+    // (b) Measured rollback: no installer residue; the complete snapshot
+    // is preserved (P2) and the venv is undone. The "installation reverted
+    // after cancelling" branch remains the only honest one (the same guard as
     // `announce_rollback` comprueba).
     let report = rollback_install(root, &snapshot);
-    assert!(report.elapsed_ms > 0, "el rollback mide su duración");
+    assert!(report.elapsed_ms > 0, "the rollback measures its duration");
     assert_eq!(report.leftovers, Vec::<String>::new(), "{report:?}");
     assert!(
         !vault.as_path().join(".tepochcalli/venv").exists(),
-        "el venv de I4 se deshizo"
+        "I4's venv was undone"
     );
     assert!(
         kept.join("config.json").is_file(),
-        "P2: el snapshot completo sobrevive a la cancelación"
+        "P2: the complete snapshot survives the cancellation"
     );
     assert!(
         report
             .preserved
             .iter()
             .any(|entry| entry.contains("complete snapshot conserved")),
-        "lo conservado se declara, no se esconde: {report:?}"
+        "what is preserved is declared, not hidden: {report:?}"
     );
     assert!(
         installed_version(root).is_none(),
-        "sin versión instalada ⇒ detección «revertida»"
+        "with no installed version ⇒ 'reverted' detection"
     );
     eprintln!(
         "T6 demo B: panel={:?} rollback_elapsed_ms={} code={code}",
@@ -447,8 +454,8 @@ fn int_failure_frame_contract_esc_en_i5_muestra_frame_y_revierte() {
     );
 }
 
-/// T18 (D69/2) en la capa del gate: un `ok:false` es un error tipado del
-/// caller (I5 falla la etapa), nunca una degradación silenciosa.
+/// T18 (D69/2) at the gate layer: an `ok:false` is a caller's typed error
+/// (I5 fails the stage), never a silent degradation.
 #[test]
 fn int_failure_frame_contract_gate_rechazado_falla_tipado_sin_escribir() {
     let dir = tempfile::tempdir().expect("vault fixture");
@@ -465,21 +472,17 @@ fn int_failure_frame_contract_gate_rechazado_falla_tipado_sin_escribir() {
     };
 
     let err = run_install_gate(&deps, vault.as_path(), MODEL, Some(SHA), "cpu", None)
-        .expect_err("un gate rechazado es un error tipado");
+        .expect_err("a rejected gate is a typed error");
 
-    assert_eq!(
-        err,
-        WizardError::ModelLoadFailed,
-        "el veredicto del gate manda"
-    );
+    assert_eq!(err, WizardError::ModelLoadFailed, "the gate verdict rules");
     assert!(
         !dir.path().join(".tepochcalli/tepochcalli.toml").exists(),
-        "el gate no escribe config: eso es trabajo de I3"
+        "the gate does not write config: that is I3's work"
     );
 }
 
-/// Doble del gate que rechaza con `ok:false`: el caller falla tipado (I5),
-/// nunca degrada a salida 5 ni propaga el código del gate como éxito.
+/// Gate double rejecting with `ok:false`: the caller fails in a typed way (I5),
+/// never degrades to exit 5 nor propagates the gate code as success.
 struct FailedGate;
 
 impl CommandRunner for FailedGate {
@@ -490,7 +493,7 @@ impl CommandRunner for FailedGate {
         _cwd: &Path,
         _env: &[(&str, &str)],
     ) -> Result<CommandOutput, WizardError> {
-        panic!("el gate usa el plazo del port");
+        panic!("the gate uses the port's deadline");
     }
 
     fn run_with_timeout(
@@ -514,8 +517,8 @@ impl CommandRunner for FailedGate {
     }
 }
 
-/// Doble del gate que termina bien: el snapshot que el flow habría materializado
-/// ya está en disco, así que no hay descarga HF real ni red.
+/// Gate double ending well: the snapshot the flow would have materialized
+/// is already on disk, so there is no real HF download nor network.
 struct OkGate;
 
 impl CommandRunner for OkGate {
@@ -526,7 +529,7 @@ impl CommandRunner for OkGate {
         _cwd: &Path,
         _env: &[(&str, &str)],
     ) -> Result<CommandOutput, WizardError> {
-        panic!("el gate usa el plazo del port");
+        panic!("the gate uses the port's deadline");
     }
 
     fn run_with_timeout(
@@ -537,8 +540,8 @@ impl CommandRunner for OkGate {
         _env: &[(&str, &str)],
         _timeout: Duration,
     ) -> Result<CommandOutput, WizardError> {
-        // El probe de metadatos corre ANTES del gate: el doble responde su
-        // contrato y deja el veredicto del gate para la misma ruta de siempre.
+        // The metadata probe runs BEFORE the gate: the double answers its
+        // contract and leaves the gate verdict to the usual path itself.
         let stdout = if args.contains(&PROBE_SUBCOMMAND) {
             "{\"ok\":true,\"custom_code\":false,\"py_files\":[],\"repo\":\"acme/embed\",\"revision\":\"1111111111111111111111111111111111111111\"}"
         } else {
@@ -560,9 +563,9 @@ fn int_failure_frame_contract_gate_con_doble_mide_dims_y_rss() {
         .path()
         .join(".tepochcalli/models")
         .join(format!("{MODEL}@{SHA}"));
-    std::fs::create_dir_all(&snapshot).expect("snapshot del doble");
-    std::fs::write(snapshot.join("config.json"), b"{}").expect("config del snapshot");
-    std::fs::write(snapshot.join("model.safetensors"), b"w").expect("pesos del snapshot");
+    std::fs::create_dir_all(&snapshot).expect("double's snapshot");
+    std::fs::write(snapshot.join("config.json"), b"{}").expect("snapshot config");
+    std::fs::write(snapshot.join("model.safetensors"), b"w").expect("snapshot weights");
 
     let ui = CountingUi::normal();
     let vault = VaultPath::new(dir.path().to_str().expect("utf8 tmp")).expect("vault path");

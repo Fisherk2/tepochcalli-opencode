@@ -1,14 +1,14 @@
 //! I1 (T8): merge the payload without overwrite, create `00-resources/`
 //! with 2 placeholders, write `.install-intent` (basis of I1 compensation
-//! in T14). Depends on `domain` + `ports`; `installer_venv.rs` hereda la
-//! excepción de composition root documentada en `int_architecture.rs`.
+//! in T14). Depends on `domain` + `ports`; `installer_venv.rs` inherits
+//! the root composition exception documented in `int_architecture.rs`.
 //!
-//! I4 (`uv` bootstrap + venv/deps) vive en `installer_venv.rs` y se
-//! re-exporta aquí para conservar los caminos públicos.
+//! I4 (`uv` bootstrap + venv/deps) lives in `installer_venv.rs` and
+//! is re-exported here to preserve public paths.
 //!
 //! The preamble prereqs live in `prereqs.rs` and the T14 resume state
 //! in `resume.rs`; both are re-exported here so the historical public
-//! paths (`application::installer::…`) stay valid.
+//! paths (`application::installer::…`) remain valid.
 
 use std::path::{Path, PathBuf};
 
@@ -82,11 +82,11 @@ pub const VENV_DIR_NAME: &str = "venv";
 /// Scratch dir prefix under the OS state root; each `install_uv` invocation
 /// appends pid+seq and removes its own stage on success and failure alike.
 pub const UV_STAGE_DIR: &str = ".uv-stage";
-/// Quirk uv 0.12.9: the project venv location is ONLY honored via env var
+/// Quirk uv 0.13.16: the project venv location is ONLY honored via env var
 /// (same quirk the repo's own Justfile + `ci.yml` work around).
 pub const UV_PROJECT_ENVIRONMENT: (&str, &str) = ("UV_PROJECT_ENVIRONMENT", "venv");
-/// ADR-026/N0: sin esto, un target en NTFS/fuseblk obliga a uv a copiar cada
-/// wheel (fallback de hardlink entre filesystems) y el sync se dispara.
+/// ADR-026/N0: without this, a target in NTFS/fuseblk forces uv to copy each
+/// wheel (hardlink fallback between filesystems) and the sync is triggered.
 pub const UV_LINK_MODE: (&str, &str) = ("UV_LINK_MODE", "copy");
 /// Managed CPython the installer boots (repo canonical: pyproject + workflow
 /// pin the 3.12 series).
@@ -138,10 +138,10 @@ pub fn venv_python(venv: &Path) -> PathBuf {
     })
 }
 
-/// `0o600` (usuario-privado) en unix; no-op donde no existen POSIX perms.
-/// Los artefactos que llevan modelo/clave en claro (`tepochcalli.toml`,
-/// sidecar meta y sus stages `.tmp`) no pueden heredar umask abierto
-/// (`0644` expondría la clave a grupo/otros).
+/// `0o600` (private-user) on unix; no-op where no POSIX perms exist.
+/// Artifacts that carry a clear model/key (`tepochcalli.toml`, sidecar
+/// meta and their stages `.tmp`) cannot inherit open umask (`0644` would
+/// expose the key to group/others).
 pub(super) fn set_user_private(path: &Path) -> Result<(), WizardError> {
     #[cfg(unix)]
     {
@@ -245,8 +245,8 @@ fn stage_and_publish(
 ) -> Result<Phase3Report, WizardError> {
     let merge = payload.materialize_report(staging)?;
     ensure_placeholders(staging)?;
-    // `publish` recorre el staging una vez: ese `collect_files` rechaza los
-    // symlinks (lo que hacía `staging::validate`) ANTES de cualquier `rename`.
+    // `publish` loops through staging once: that `collect_files` rejects
+    // symlinks (which `staging::validate` did) BEFORE any `rename`.
     let published = staging::publish(staging, vault, PublishMode::Merge, None)?;
     // Policy skips (`.obsidian/`, symlinks) were recorded under staging:
     // report them with their vault-relative destination.

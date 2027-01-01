@@ -6,7 +6,7 @@ use tepochcalli::domain::{
     WizardError,
 };
 use tepochcalli::embedder_rows;
-use tepochcalli::ports::{GpuInfo, GpuVendor, HostFacts};
+use tepochcalli::ports::{GpuInfo, GpuProbeOutcome, GpuVendor, HostFacts};
 
 #[test]
 fn stage_ordering_install_before_remove() {
@@ -103,13 +103,11 @@ fn e_star_mapping_table() {
 
 #[test]
 fn embedder_rows_are_the_v10_execution_modes() {
-    // ADR-020 (enmienda 2026-12-03): V-10 no ofrece modelos; la primera fila
-    // es CPU y CUDA solo aparece cuando la sonda vio GPU. S7: tras CUDA va
-    // la fila cuda:N (misma elección, con índice que teclear).
-    let facts = |gpu: bool| HostFacts {
-        ram_total_gb: Some(16.0),
-        ram_available_gb: Some(16.0),
-        gpus: if gpu {
+    // ADR-020 (amendment 2026-12-03): V-10 offers no models; the first row
+    // is CPU and CUDA only appears when the probe saw a GPU. S7: after CUDA goes
+    // the cuda:N row (same choice, with an index to type).
+    let facts = |gpu: bool| {
+        let gpus = if gpu {
             vec![GpuInfo {
                 name: "nvidia".to_string(),
                 vendor: GpuVendor::Nvidia,
@@ -118,7 +116,13 @@ fn embedder_rows_are_the_v10_execution_modes() {
             }]
         } else {
             Vec::new()
-        },
+        };
+        HostFacts {
+            ram_total_gb: Some(16.0),
+            ram_available_gb: Some(16.0),
+            gpu_probe_outcome: GpuProbeOutcome::from_probe(false, &gpus),
+            gpus,
+        }
     };
     let sin_gpu: Vec<EmbedderChoice> = embedder_rows(&facts(false))
         .into_iter()
@@ -152,13 +156,13 @@ fn embedder_rows_are_the_v10_execution_modes() {
         .collect();
     assert!(
         labels.iter().any(|label| label.starts_with("cuda:N")),
-        "la fila cuda:N es visible con GPU: {labels:?}"
+        "the cuda:N row is visible with a GPU: {labels:?}"
     );
 }
 
 // ---- H5 menu matrix (spec-installer-wizard.md §TUI full-screen) ----------
 
-/// Botón a botón, con las razones literales de la spec.
+/// Button by button, with the spec's literal reasons.
 #[test]
 fn h5_menu_matrix_matches_the_spec() {
     type Expected = [(MenuAction, bool, Option<&'static str>); 5];
@@ -259,7 +263,7 @@ fn ahead_state_shows_the_exact_uvx_refresh_command() {
         notice.contains("uvx --refresh tepochcalli"),
         "Ahead notice lacks the copyable command: {notice:?}"
     );
-    // Los demás estados no piden refrescar la caché.
+    // The other states do not ask to refresh the cache.
     for state in [
         InstalledState::NotInstalled,
         InstalledState::UpToDate,
@@ -278,14 +282,14 @@ fn installed_state_derives_from_the_two_versions() {
     assert_eq!(installed_state(Some("0.1.0"), "0.1.0"), UpToDate);
     assert_eq!(installed_state(Some("0.1.0-beta.1"), "0.1.0"), Outdated);
     assert_eq!(installed_state(Some("0.2.0"), "0.1.0"), Ahead);
-    // Versión instalada ilegible: Update sigue ofreciéndose para repararla.
+    // Unreadable installed version: Update keeps being offered to repair it.
     assert_eq!(installed_state(Some("garbage"), "0.1.0"), Outdated);
-    // Versión del wizard ilegible: conservador, nunca Install sobre un
+    // Unreadable wizard version: conservative, never Install over a
     // runtime existente.
     assert_eq!(installed_state(Some("0.1.0"), "garbage"), UpToDate);
 }
 
-// ---- Semver propio (sin dependencia nueva) ------------------------------
+// ---- Own semver (no new dependency) ------------------------------
 
 #[test]
 fn semver_orders_the_installed_against_the_wizard() {
@@ -312,7 +316,7 @@ fn semver_orders_the_installed_against_the_wizard() {
         assert_eq!(compare(pair[1], pair[0]), Some(Greater), "{pair:?}");
     }
 
-    // Numérico < alfanumérico cuando ambos existen.
+    // Numeric < alphanumeric when both exist.
     assert_eq!(compare("1.0.0-2", "1.0.0-alpha"), Some(Less));
 }
 

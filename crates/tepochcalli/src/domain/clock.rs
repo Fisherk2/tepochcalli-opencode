@@ -1,12 +1,14 @@
-//! Reloj UTC mínimo, sin dependencias de fecha (`chrono`/`time`).
+//! Minimum UTC clock, without date dependencies
+//! (`chrono`/`time`).
 //!
-//! Un solo origen para el reloj del wizard: cada capa formatea lo suyo (el
-//! trail `HH:MM:SS.mmm`, el backup `YYYYMMDDTHHMMSSZ`). Nada de `LocalTime`
-//! (evita el `unsound_local_offset` del crate `time`).
+//! A single source for the wizard clock: each layer formats its own (the
+//! trail `HH:MM:SS.mmm`, the backup `YYYYMMDDTHHMMSSZ`). No `LocalTime`
+//! (avoid the `unsound_local_offset` from the `time` crate).
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
-/// Ahora en segundos Unix y milisegundos; `(0, 0)` si el reloj no está.
+/// Now in Unix seconds and milliseconds; `(0, 0)` if the clock is not
+/// present.
 #[must_use]
 pub fn unix_now() -> (u64, u32) {
     SystemTime::now()
@@ -15,20 +17,21 @@ pub fn unix_now() -> (u64, u32) {
         .unwrap_or_default()
 }
 
-/// Segundos Unix → `(horas, minutos, segundos, milisegundos)` UTC del día.
+/// Unix Seconds → `(hours, minutes, seconds, milliseconds)` UTC of the
+/// day.
 #[must_use]
 pub fn hms_millis(unix_secs: u64, subsec_millis: u32) -> (u64, u64, u64, u32) {
     let day = unix_secs % 86_400;
     (day / 3_600, (day / 60) % 60, day % 60, subsec_millis % 1000)
 }
 
-/// Segundos Unix → `(año, mes, día)` gregorianos (algoritmo civil de Hinnant).
+/// Unix seconds → Gregorian `(year, month, day)` (Hinnant civil algorithm).
 #[must_use]
 pub fn civil_date(unix_secs: u64) -> (i64, u32, u32) {
     civil_from_days((unix_secs / 86_400) as i64)
 }
 
-/// Días Unix → (año, mes, día) gregorianos (algoritmo civil de Hinnant).
+/// Unix days → (year, month, day) Gregorian (Hinnant civil algorithm).
 fn civil_from_days(z: i64) -> (i64, u32, u32) {
     let z = z + 719_468;
     let era = z.div_euclid(146_097);
@@ -55,7 +58,7 @@ mod tests {
 
     #[test]
     fn la_fecha_civil_sigue_el_calendario_gregoriano() {
-        // 1970-01-01 y 2024-02-29 (bisiesto) medidos desde el epoch.
+        // 1970-01-01 and 2024-02-29 (leap) measured from the epoch.
         assert_eq!(civil_date(0), (1970, 1, 1));
         assert_eq!(civil_date(1_709_164_800), (2024, 2, 29));
     }
@@ -63,7 +66,7 @@ mod tests {
     #[test]
     fn el_reloj_nunca_paniquea() {
         let (secs, millis) = unix_now();
-        assert!(millis < 1000, "milisegundos fuera de rango: {millis}");
+        assert!(millis < 1000, "milliseconds out of range: {millis}");
         assert!(secs > 1_600_000_000, "epoch anterior a 2020: {secs}");
     }
 }

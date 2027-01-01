@@ -7,7 +7,7 @@
 //! I4 dependency gate (V-19), `uv` bootstrap and venv + I5 deps, `test-embed`
 //! gate, `index-meta.json` with `revision` and structural verification.
 //! verification with no Python; `config embedder` runs change C1–C3 /
-//! delete D1–D3 with accumulation (ADR-023 §4.5, no auto-GC); `reindex --confirm` rebuilds the index (T17), `update` stages and
+//! delete D1–D3 with accumulation (ADR-023 §4.5, no auto-GC); `update` stages and
 //! publishes the payload scopes with `rename` (ADR-022) and `remove` renames
 //! the managed entries into the staging dir before deleting it.
 //!
@@ -21,7 +21,7 @@ use std::process::ExitCode;
 
 use cli::{
     bare_config, print_help, print_version, run_config_embedder, run_home_cmd, run_install,
-    run_reindex_cmd, run_uninstall_cmd, run_update_cmd, unknown,
+    run_uninstall_cmd, run_update_cmd, unknown,
 };
 
 /// Pure dispatch over argv (sans program name); returns the exit code.
@@ -43,16 +43,7 @@ fn run(args: &[String], stdout: &mut dyn std::io::Write, stderr: &mut dyn std::i
         }
         "install" => run_install(it.collect(), stdout, stderr),
         "update" => run_update_cmd(it.collect(), stdout, stderr),
-        "reindex" => run_reindex_cmd(it.collect(), stdout, stderr),
         "remove" => run_uninstall_cmd(it.collect(), stdout, stderr),
-        "uninstall" | "desinstall" => {
-            let _ = writeln!(
-                stderr,
-                "WARNING: `{first}` is deprecated; use `tepochcalli remove`. \
-                 The `uninstall`/`desinstall` aliases expire in stable version 0.1.0."
-            );
-            run_uninstall_cmd(it.collect(), stdout, stderr)
-        }
         "config" => match it.next() {
             None => bare_config(stderr),
             Some("--help") => {
@@ -70,7 +61,7 @@ fn run(args: &[String], stdout: &mut dyn std::io::Write, stderr: &mut dyn std::i
             }
         },
         // Flags with no subcommand are the menu's own options
-        // (`tepochcalli --non-interactive --vault …`), never a usage error.
+        // (`uvx tepochcalli --non-interactive --vault …`), never a usage error.
         flag if flag.starts_with('-') => {
             run_home_cmd(args.iter().map(String::as_str).collect(), stdout, stderr)
         }
@@ -79,11 +70,11 @@ fn run(args: &[String], stdout: &mut dyn std::io::Write, stderr: &mut dyn std::i
 }
 
 fn main() -> ExitCode {
-    // S7: log por niveles desde el arranque (archivo + trail). El guard se
-    // suelta explícitamente antes de devolver el código: el `WorkerGuard`
-    // vuelca su buffer también en salidas ≠ 0 (flush documentado en
-    // `adapters::logging::LoggingGuard`). Devolver `ExitCode` —sin
-    // `process::exit`— deja UNA sola ruta de salida y ejecuta destructores.
+    // S7: log by levels since startup (file + trail). The guard is
+    // explicitly flushed before returning the code: `WorkerGuard` flushes
+    // its buffer also on outputs ≠ 0 (flush documented in
+    // `adapters::logging::LoggingGuard`). Returning `ExitCode`—without
+    // `process::exit`—leaves ONE exit path and executes destructors.
     let logging = tepochcalli::adapters::logging::init_logging();
     let args: Vec<String> = std::env::args().skip(1).collect();
     let code = run(&args, &mut std::io::stdout(), &mut std::io::stderr());

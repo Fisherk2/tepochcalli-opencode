@@ -1,70 +1,71 @@
-"""Test de arquitectura: el dominio del flow y del server nunca dependen de infraestructura.
+"""Architecture test: the flow and server domain never depend on infrastructure.
 
-CP-B, T9 (Phase 1) + extensión T2 al paquete `tepochcalli_mcp`.
+CP-B, T9 (Phase 1) + T2 extension to the `tepochcalli_mcp` package.
 
-Enuncia executablemente la regla hexagonal de ADR-005 («la dependencia apunta
-hacia dentro»): `tepochcalli_flow.citation`, `tepochcalli_flow.config` y
-`tepochcalli_flow.ports` son código de dominio puro y su cierre transitivo de
-imports **nunca** puede alcanzar
-la infraestructura del motor de indexación (`cocoindex`) ni del indexador
-vectorial (`lancedb`). El propio `tepochcalli_flow/__init__.py` también está bajo
-la regla —importar el paquete lo ejecuta—; el resto del paquete (`models`,
-`app`, `source`, `parsers`, `verify` y `adapters/`) ES infraestructura y sí puede
-importar el engine —
-este test no lo toca. T9 añade `ports` al conjunto protegido (el puerto de
-lectura que Phase 2 consume) y, en la dirección opuesta, afirma que el
-adaptador `adapters/lancedb_reader` SÍ alcanza `lancedb`: la frontera corre
-exactamente entre `ports.py` y `adapters/`, ni un módulo más allá.
+Executablely states ADR-005's hexagonal rule (“dependency points
+inward”): `tepochcalli_flow.citation`, `tepochcalli_flow.config` and
+`tepochcalli_flow.ports` are pure domain code and their transitive import closure
+**never** can reach the indexing engine's infrastructure (`cocoindex`) nor the vector
+indexer (`lancedb`). `tepochcalli_flow/__init__.py` itself is also under
+the rule —importing the package runs it—; the rest of the package (`models`,
+`app`, `source`, `parsers`, `verify` and `adapters/`) IS infrastructure and may
+import the engine — this test does not touch it. T9 adds `ports` to the protected set (the read
+port Phase 2 consumes) and, in the opposite direction, asserts that the
+`adapters/lancedb_reader` adapter DOES reach `lancedb`: the boundary runs
+exactly between `ports.py` and `adapters/`, not one module further.
 
-**Extensión T2 al paquete `tepochcalli_mcp`** (decisión registrada aquí, como
-Phase 1 registró la suya): el AC de T2 «el server no importa `cocoindex` ni
-`lancedb`» es inalcanzable al pie de la letra — algo tiene que construir el
-lector. La frontera se dibuja como en Phase 1:
+**T2 extension to the `tepochcalli_mcp` package** (decision recorded here, as
+Phase 1 recorded its own): T2's AC “the server does not import `cocoindex` nor
+`lancedb`” is unreachable literally — something must build the
+reader. The boundary is drawn as in Phase 1:
 
-* **Protegidos (banned roots + allowlist):** `tepochcalli_mcp` (`__init__`),
-  `errors`, `budget`, `paths` (dominio puro: ni `mcp` SDK ni engines) y
-  `tools`/`tools.search` (handlers: sin `cocoindex`/`lancedb`/`markitdown`/
-  `litellm` — el SDK `mcp.types` SÍ está permitido en `tools/__init__.py`,
-  que es donde el resultado se empaqueta en `CallToolResult`).
-* **Exento (composition root):** `tepochcalli_mcp.server`, análogo a Phase 1
-  donde `app`/`adapters/` son infraestructura: es el ÚNICO módulo del server
-  que puede importar el SDK, el flow con motor y `lancedb` — el test positivo
-  de abajo afirma que `server` SÍ alcanza `lancedb`, exactamente igual que el
-  `adapters` del flow.
+* **Protected (banned roots + allowlist):** `tepochcalli_mcp` (`__init__`),
+`errors`, `budget`, `paths` (pure domain: neither `mcp` SDK nor engines) and
+`tools`/`tools.search` (handlers: no `cocoindex`/`lancedb`/`markitdown`/
+`litellm` — the `mcp.types` SDK IS allowed in `tools/__init__.py`,
+which is where the result is packed into `CallToolResult`).
+* **Exempt (composition root):** `tepochcalli_mcp.server`, analogous to Phase 1
+where `app`/`adapters/` are infrastructure: it is the ONLY server module
+that may import the SDK, the flow with engine and `lancedb` — the positive test
+below asserts `server` DOES reach `lancedb`, exactly like the flow's
+`adapters`.
 
-Garantías que ofrece, y cómo:
+Guarantees offered, and how:
 
-* **Negativa (banned roots).** Un recorrido BFS sobre los imports resueltos con
-  `ast` (sin ejecutar ni importar los módulos analizados) sigue solo las aristas
-  «in-project» (`tepochcalli_flow.*` y `tepochcalli_mcp.*`, incluidas relativas
-  `from .x import ...`) y falla naming la cadena exacta del alias, p. ej.
-  `tepochcalli_flow.citation -> tepochcalli_flow.models -> cocoindex`.
-  Un grep directo sobre un solo archivo NO detectaría esa cadena: la violación
-  es transitive por diseño. `BANNED_INFRA_ROOTS` es una constante de módulo
-  extensible (T9 pudo añadir `litellm` sin reestructurar nada).
-* **Positiva (allowlist de dominio).** El mismo cierre transitivo de los
-  módulos de dominio debe importar ÚNICAMENTE stdlib
-  (`sys.stdlib_module_names`) + módulos in-project (`tepochcalli_flow.*` /
-  `tepochcalli_mcp.*`).
-  Decisión de allowlist documentada aquí: stdlib + in-project y nada más — así
-  un contribuidor futuro no puede colar numpy (ni ningún tercero) en el dominio
-  ni siquiera vía un helper in-project.
-* **Sanidad del propio walker.** Comprueba que el recorrido sí resuelve aristas
-  in-project reales (citation -> config; tools.search -> budget), para que un
-  fallo de resolución de paths no convierta los otros tests en vacíamente verdes.
-* **Límite declarado, no adversarial.** El walker solo ve `ast.Import` y
-  `ast.ImportFrom`: los imports dinámicos (`importlib.import_module("cocoindex")`,
-  `__import__(...)`) quedan FUERA del recorrido — este test no los detectaría.
+* **Negative (banned roots).** A BFS walk over the imports resolved with
+`ast` (without executing nor importing the analysed modules) follows only “in-project” edges
+(`tepochcalli_flow.*` and `tepochcalli_mcp.*`, including relative
+`from .x import ...`) and fails naming the alias's exact chain, e.g.
+`tepochcalli_flow.citation -> tepochcalli_flow.models -> cocoindex`.
+A direct grep over a single file would NOT detect that chain: the violation
+is transitive by design. `BANNED_INFRA_ROOTS` is an extensible module constant
+(T9 could add `litellm` without restructuring anything).
+* **Positive (domain allowlist).** The same transitive closure of the
+domain modules must import ONLY stdlib
+(`sys.stdlib_module_names`) + in-project modules (`tepochcalli_flow.*` /
+`tepochcalli_mcp.*`).
+Allowlist decision documented here: stdlib + in-project and nothing else — so
+a future contributor cannot sneak numpy (nor any third party) into the domain
+not even via an in-project helper.
+* **Sanity of the walker itself.** Checks the walk does resolve real
+in-project edges (citation -> config; tools.search -> budget), so that a
+path-resolution failure does not turn the other tests vacuously green.
+* **Stated limit, not adversarial.** The walker only sees `ast.Import` and
+`ast.ImportFrom`: dynamic imports (`importlib.import_module("cocoindex")`,
+`__import__(...)`) stay OUTSIDE the walk — this test would not detect them.
 
-Fuentes de verdad: ADR-005 (hexagonal), ADR-002 (sin demonios/red), los
-docstrings de `citation.py` y `config.py` («código de dominio: NO importa
-cocoindex ni lancedb») y tasks/todo.md → gate CP-B (T2 cierra la extensión al
+Sources of truth: ADR-005 (hexagonal), ADR-002 (no daemons/network), the
+docstrings of `citation.py` and `config.py` (“domain code: does NOT import
+cocoindex nor lancedb”) and tasks/todo.md → CP-B gate (T2 closes the extension to the
 server).
 """
 
 from __future__ import annotations
 
 import ast
+import json
+import os
+import subprocess
 import sys
 from collections import deque
 from pathlib import Path
@@ -74,36 +75,34 @@ import pytest
 import tepochcalli_flow
 import tepochcalli_mcp
 
-# --- constantes de la regla ----------------------------------------------------
-
 PACKAGE: Final = "tepochcalli_flow"
-"""Raíz del paquete in-project cuyo cierre transitivo se analiza."""
+"""In-project package root whose transitive closure is analysed."""
 
 MCP_PACKAGE: Final = "tepochcalli_mcp"
-"""Segundo paquete in-project: el server MCP (extensión T2)."""
+"""Second in-project package: the MCP server (T2 extension)."""
 
 _PACKAGE_DIRS: Final[dict[str, Path]] = {
     PACKAGE: Path(tepochcalli_flow.__file__).resolve().parent,
     MCP_PACKAGE: Path(tepochcalli_mcp.__file__).resolve().parent,
 }
-"""Directorios de ambos paquetes instalados (resueltos, no hardcodeados)."""
+"""Directories of both installed packages (resolved, not hardcoded)."""
 
 BANNED_INFRA_ROOTS: Final[frozenset[str]] = frozenset(
     {"cocoindex", "lancedb", "markitdown", "litellm"}
 )
-"""Raíces de import prohibidas para el dominio (ADR-005; T2 añade markitdown/litellm)."""
+"""Import roots forbidden to the domain (ADR-005; T2 adds markitdown/litellm)."""
 
 STDLIB_ROOTS: Final[frozenset[str]] = frozenset(sys.stdlib_module_names)
-"""Raíces permitidas por ser stdlib de CPython 3.12 (incluye `tomllib`, `__future__`)."""
+"""Roots allowed for being CPython 3.12 stdlib (includes `tomllib`, `__future__`)."""
 
 PERMITTED_DOMAIN_ROOTS: Final[frozenset[str]] = STDLIB_ROOTS | {PACKAGE}
-"""Allowlist del dominio del flow: stdlib + in-project, y nada más (docstring del módulo)."""
+"""Flow domain allowlist: stdlib + in-project, and nothing else (module docstring)."""
 
 MCP_PERMITTED_DOMAIN_ROOTS: Final[frozenset[str]] = STDLIB_ROOTS | {PACKAGE, MCP_PACKAGE}
-"""Allowlist del dominio puro del server: stdlib + los dos paquetes in-project.
+"""Pure server domain allowlist: stdlib + both in-project packages.
 
-`errors`/`budget`/`paths` pueden importar `tepochcalli_flow.ports`/`citation`
-—el puerto congelado ES su contrato— pero ni el SDK `mcp` ni engines (docstring).
+`errors`/`budget`/`paths` may import `tepochcalli_flow.ports`/`citation`
+—the frozen port IS their contract— but neither the `mcp` SDK nor engines (docstring).
 """
 
 DOMAIN_MODULES: Final[tuple[str, ...]] = (
@@ -113,15 +112,15 @@ DOMAIN_MODULES: Final[tuple[str, ...]] = (
     f"{PACKAGE}.ports",
     f"{PACKAGE}.layout",
 )
-"""Módulos de dominio bajo la regla: el `__init__` del paquete y los módulos puros.
+"""Domain modules under the rule: the package `__init__` and the pure modules.
 
-Importar `tepochcalli_flow.citation` EJECUTA `tepochcalli_flow/__init__.py` —el paquete
-entero forma parte del cierre transitivo en runtime—, así que el `__init__` se analiza
-igual que cualquier módulo de dominio. `ports.py` se añade en T9: es el PUERTO de lectura
-(ADR-005) y debe permanecer sin motor — si el engine entrara por él, Phase 2 perdería la
-garantía de que el contrato `search` sobrevive a un cambio de motor. El resto del paquete
-(`models`, `app`, `source`, `parsers`, `verify` y `adapters/`) ES infraestructura y sí
-puede importar el engine — este test no lo toca.
+Importing `tepochcalli_flow.citation` RUNS `tepochcalli_flow/__init__.py` —the whole package
+is part of the runtime transitive closure—, so `__init__` is analysed
+just like any domain module. `ports.py` is added at T9: it is the read PORT
+(ADR-005) and must stay engineless — if the engine entered through it, Phase 2 would lose the
+guarantee that the `search` contract survives an engine change. The rest of the package
+(`models`, `app`, `source`, `parsers`, `verify` and `adapters/`) IS infrastructure and may
+import the engine — this test does not touch it.
 """
 
 MCP_PURE_DOMAIN_MODULES: Final[tuple[str, ...]] = (
@@ -129,8 +128,9 @@ MCP_PURE_DOMAIN_MODULES: Final[tuple[str, ...]] = (
     f"{MCP_PACKAGE}.errors",
     f"{MCP_PACKAGE}.budget",
     f"{MCP_PACKAGE}.paths",
+    f"{MCP_PACKAGE}.refresh_state",
 )
-"""Dominio puro del server T2: banned roots + allowlist estricta (docstring)."""
+"""T2 server pure domain: banned roots + strict allowlist (docstring)."""
 
 MCP_TOOL_MODULES: Final[tuple[str, ...]] = (
     f"{MCP_PACKAGE}.tools",
@@ -143,51 +143,51 @@ MCP_TOOL_MODULES: Final[tuple[str, ...]] = (
     f"{MCP_PACKAGE}.tools.list_formats",
     f"{MCP_PACKAGE}.tools._convert_tail",
 )
-"""Handlers T2-T5: banned roots (engines), pero `mcp.types` permitido en `tools/__init__.py`.
+"""T2-T5 handlers: banned roots (engines), but `mcp.types` allowed in `tools/__init__.py`.
 
-Sin allowlist de terceros aquí a propósito: el empaquetado en `CallToolResult`
-es frontera del SDK y vive en `tools/__init__.py`; lo que NO puede entrar es
-el motor (`cocoindex`/`lancedb`) ni los conversores (`markitdown`/`litellm`).
-T4 añade `tools.rag_status` y REPARA el hueco de T3: `tools.index_refresh`
-existía pero no estaba en la parametrización (la sanity de abajo es la que
-impide que un módulo ausente pase vacío). T5 añade `tools.add_source`: su
-conversor (`convert.py`, con `markitdown`) se cablea desde el composition
-root vía costura — la desviación `TOOLS → CONV` del plan §5, documentada en
-el propio handler.
+No third-party allowlist here on purpose: packing into `CallToolResult`
+is an SDK boundary and lives in `tools/__init__.py`; what must NOT enter is
+the engine (`cocoindex`/`lancedb`) nor the converters (`markitdown`/`litellm`).
+T4 adds `tools.rag_status` and REPAIRS T3's gap: `tools.index_refresh`
+existed but was not in the parametrization (the sanity below is what
+prevents a missing module from passing empty). T5 adds `tools.add_source`: its
+converter (`convert.py`, with `markitdown`) is wired from the composition
+root via seam — plan §5's `TOOLS → CONV` deviation, documented in
+the handler itself.
 
-**Enmienda T6 a esta regla (documentada como Phase 1 documentó la suya):**
-`tepochcalli_mcp.embedder` ES la **fábrica de provider** del plan §5 — su
-import perezoso de `litellm`/`sentence_transformers` es el ÚNICO permitido
-dentro del paquete, y los handlers solo la usan por sus HECHOS
-(`mode`/`is_available`) y sus excepciones de dominio. El walker, partiendo de
-los handlers, **registra la arista hacia `embedder` pero NO traspasa su
-frontera** (`MCP_BOUNDARY_MODULES`): sin eso, `tools.search → embedder →
-litellm` parecería una violación de los handlers que no lo es. El CONTENIDO de
-la frontera se chequea con su propio test y banned-set adaptado (sin
-`litellm`; engines igualmente proscritos). `server` sigue exento entero.
+**T6 amendment to this rule (documented as Phase 1 documented its own):**
+`tepochcalli_mcp.embedder` IS plan §5's **provider factory** — its lazy
+import of `litellm`/`sentence_transformers` is the ONLY allowed one
+inside the package, and handlers only use its FACTS
+(`mode`/`is_available`) and domain exceptions. The walker, starting from
+the handlers, **records the edge towards `embedder` but does NOT cross its
+boundary** (`MCP_BOUNDARY_MODULES`): without that, `tools.search → embedder →
+litellm` would look like a handler violation that it is not. The boundary's CONTENT is
+checked with its own test and adapted banned-set (no
+`litellm`; engines likewise proscribed). `server` stays wholly exempt.
 """
 
 MCP_COMPOSITION_ROOT: Final = f"{MCP_PACKAGE}.server"
-"""Composition root del server: EXENTO de la regla (análogo a `app`/`adapters`)."""
+"""Server composition root: EXEMPT from the rule (analogous to `app`/`adapters`)."""
 
 MCP_PROVIDER_MODULE: Final = f"{MCP_PACKAGE}.embedder"
-"""La fábrica de provider (plan §5): frontera de infraestructura del paquete (T6).
+"""The provider factory (plan §5): the package's infrastructure boundary (T6).
 
-Su contenido se chequea CON su banned-set adaptado (abajo): `litellm` y
-`sentence_transformers` son SU oficio; los engines siguen proscritos.
+Its content is checked WITH its adapted banned-set (below): `litellm` and
+`sentence_transformers` are ITS job; engines stay proscribed.
 """
 
 MCP_BOUNDARY_MODULES: Final[frozenset[str]] = frozenset({MCP_PROVIDER_MODULE, MCP_COMPOSITION_ROOT})
-"""Fronteras que el walker REGISTRA pero NO traspasa desde dominio/handlers (T6).
+"""Boundaries the walker RECORDS but does NOT cross from domain/handlers (T6).
 
-Ver enmienda T6 del docstring: `embedder` importa `litellm` perezosamente y un
-recorrido que la traspasara marcaría a cada handler como violador del dialecto
-que él mismo consume. La sanidad de abajo afirma que la arista SÍ se resuelve
-(llega a `embedder`) y que NO se traspasa (no llega a `litellm`).
+See the T6 amendment of the docstring: `embedder` lazy-imports `litellm` and a
+walk crossing it would mark every handler a violator of the very dialect
+it consumes. The sanity below asserts the edge DOES resolve
+(it reaches `embedder`) and that it is NOT crossed (it does not reach `litellm`).
 """
 
 BANNED_PROVIDER_ROOTS: Final[frozenset[str]] = frozenset({"cocoindex", "lancedb", "markitdown"})
-"""Engines también prohibidos en la fábrica — `litellm`/`sentence_transformers` no (su oficio)."""
+"""Engines also forbidden in the factory — `litellm`/`sentence_transformers` not (their job)."""
 
 PERMITTED_PROVIDER_ROOTS: Final[frozenset[str]] = STDLIB_ROOTS | {
     PACKAGE,
@@ -196,25 +196,25 @@ PERMITTED_PROVIDER_ROOTS: Final[frozenset[str]] = STDLIB_ROOTS | {
     "litellm",
     "sentence_transformers",
 }
-"""Allowlist de la fábrica: stdlib + in-project + los providers de lectura/escritura.
+"""Factory allowlist: stdlib + in-project + the read/write providers.
 
-C6 W1: `model_store` (compartido con la fábrica para `snapshot_defect`) alcanza
-el cliente pineado `huggingface_hub` para el dry-run y la barra de progreso;
-es el mismo nivel de proveedor que `sentence_transformers`, no un engine de
-índice (los prohibidos siguen siendo `cocoindex`/`lancedb`/`markitdown`).
+C6 W1: `model_store` (shared with the factory for `snapshot_defect`) reaches
+the pinned `huggingface_hub` client for the dry-run and the progress bar;
+it is the same provider level as `sentence_transformers`, not an index
+engine (the forbidden ones stay `cocoindex`/`lancedb`/`markitdown`).
 """
 
 
-# --- motor AST (sin importar los módulos analizados) ---------------------------
+# --- AST engine (without importing the analysed modules) ---------------------------
 
 
 def _module_source(dotted: str) -> Path | None:
-    """Resuelve un nombre punteado in-project (cualquiera de los dos paquetes) a fuente.
+    """Resolve an in-project dotted name (either package) to source.
 
     `tepochcalli_flow.citation` -> `<flow>/citation.py`; `tepochcalli_mcp.tools`
-    -> `<mcp>/tools/__init__.py`; el propio paquete -> su `__init__.py`; cualquier
-    otro root (tercero, stdlib) -> None: el recorrido nunca intenta recursar
-    dentro de paquetes ajenos.
+    -> `<mcp>/tools/__init__.py`; the package itself -> its `__init__.py`; any
+    other root (third-party, stdlib) -> None: the walk never tries to recurse
+    inside foreign packages.
     """
     package_dir = _PACKAGE_DIRS.get(dotted.split(".")[0])
     if package_dir is None:
@@ -230,17 +230,17 @@ def _module_source(dotted: str) -> Path | None:
 
 
 def _resolve_from(current_module: str, node: ast.ImportFrom) -> str:
-    """Nombre absoluto base de un `from X import Y` (resuelve `level` relativo).
+    """Absolute base name of a `from X import Y` (resolves relative `level`).
 
-    `from .config import Config` en `tepochcalli_flow.citation` ->
+    `from .config import Config` in `tepochcalli_flow.citation` ->
     `tepochcalli_flow.config`; `from dataclasses import ...` -> `dataclasses`.
-    Un nivel que escaparía del paquete se recorta a raíz (imports ilegales que
-    Python rechazaría en runtime de todos modos).
+    A level escaping the package is clipped to the root (illegal imports that
+    Python would reject at runtime anyway).
     """
     if node.level == 0:
         return node.module or ""
     parts = current_module.split(".")
-    keep = (len(parts) - 1) - (node.level - 1)  # el layout del flow es plano
+    keep = (len(parts) - 1) - (node.level - 1)  # the flow layout is flat
     base = parts[: max(keep, 0)]
     if node.module:
         base = [*base, *node.module.split(".")]
@@ -248,12 +248,12 @@ def _resolve_from(current_module: str, node: ast.ImportFrom) -> str:
 
 
 def _import_targets(tree: ast.Module, current_module: str) -> set[str]:
-    """Nombres punteados que `tree` importa, con relativas resueltas a absolutas.
+    """Dotted names `tree` imports, with relatives resolved to absolutes.
 
-    `ast.walk` cubre imports anidados (try/TYPE_CHECKING/funciones): conservador
-    a propósito — un import condicional también es una dependencia. Para
-    `from pkg import sub` se emit tanto `pkg` como `pkg.sub` para que el walker
-    siga el submódulo in-project si existe.
+    `ast.walk` covers nested imports (try/TYPE_CHECKING/functions): conservative
+    on purpose — a conditional import is also a dependency. For
+    `from pkg import sub` both `pkg` and `pkg.sub` are emitted so the walker
+    follows the in-project submodule if it exists.
     """
     targets: set[str] = set()
     for node in ast.walk(tree):
@@ -268,12 +268,12 @@ def _import_targets(tree: ast.Module, current_module: str) -> set[str]:
 
 
 def _walk_imports(start: str) -> list[tuple[list[str], str]]:
-    """Cierre transitivo de imports de `start` siguiendo solo aristas in-project.
+    """Transitive import closure of `start` following only in-project edges.
 
-    BFS con `visited` (grafo cíclico seguro). Devuelve pares
-    `(cadena_de_módulos, import_alcanzado)` donde la cadena documenta el camino
-    completo desde el módulo de dominio hasta el módulo que hace el import —
-    el fallo se diagnostica con ` -> `.join(cadena + [import]), p. ej.
+    BFS with `visited` (cycle-safe graph). Returns pairs
+    `(module_chain, reached_import)` where the chain documents the complete path
+    from the domain module to the module doing the import —
+    the failure is diagnosed with ` -> `.join(chain + [import]), e.g.
     `tepochcalli_flow.citation -> tepochcalli_flow.models -> cocoindex`.
     """
     results: list[tuple[list[str], str]] = []
@@ -292,7 +292,7 @@ def _walk_imports(start: str) -> list[tuple[list[str], str]]:
         for target in sorted(_import_targets(tree, module)):
             if target.split(".")[0] in _PACKAGE_DIRS:
                 child = _module_source(target)
-                # Frontera T6: la arista SE REGISTRA pero no se traspasa (docstring).
+                # T6 boundary: the edge IS RECORDED but not crossed (docstring).
                 if child is not None and target not in MCP_BOUNDARY_MODULES:
                     queue.append([*chain, target])
             results.append((chain, target))
@@ -300,28 +300,24 @@ def _walk_imports(start: str) -> list[tuple[list[str], str]]:
 
 
 def _describe(chain: list[str], target: str) -> str:
-    """Cadena de dependencia legible para el mensaje de fallo."""
+    """Readable dependency chain for the failure message."""
     return " -> ".join([*chain, target])
-
-
-# --- tests ---------------------------------------------------------------------
 
 
 @pytest.mark.parametrize("module", DOMAIN_MODULES + MCP_PURE_DOMAIN_MODULES + MCP_TOOL_MODULES)
 def test_domain_modules_never_reach_banned_infrastructure(module: str) -> None:
-    """Ningún import alcanzable desde un módulo de dominio tiene raíz prohibida.
+    """No import reachable from a domain module has a banned root.
 
-    Transitive por construcción: si `citation` importara un helper in-project
-    que importa `cocoindex`, el BFS lo alcanzaría y reportaría la cadena entera.
-    Extiende en T2 al dominio y a los handlers de `tepochcalli_mcp`; el
-    composition root (`server.py`) queda FUERA por decisión documentada.
+    Transitive by construction: if `citation` imported an in-project helper
+    that imports `cocoindex`, the BFS would reach it and report the whole chain.
+    Extends at T2 to `tepochcalli_mcp`'s domain and handlers; the
+    composition root (`server.py`) stays OUT by documented decision.
     """
     for chain, target in _walk_imports(module):
         root = target.split(".")[0]
         assert root not in BANNED_INFRA_ROOTS, (
-            f"El módulo de dominio {module} alcanza infraestructura prohibida: "
-            f"{_describe(chain, target)} (raíces prohibidas: "
-            f"{', '.join(sorted(BANNED_INFRA_ROOTS))})"
+            f"The domain module {module} reaches banned infrastructure: "
+            f"{_describe(chain, target)} (banned roots: {', '.join(sorted(BANNED_INFRA_ROOTS))})"
         )
 
 
@@ -335,90 +331,90 @@ def test_domain_modules_never_reach_banned_infrastructure(module: str) -> None:
 def test_domain_transitive_imports_stay_stdlib_and_in_project(
     module: str, permitted: frozenset[str]
 ) -> None:
-    """El cierre transitivo del dominio solo importa stdlib + paquetes in-project.
+    """The domain's transitive closure only imports stdlib + in-project packages.
 
-    Allowlist cerrada (decisión documentada en el docstring del módulo): además
-    de las raíces prohibidas explícitas, ningún tercero — p. ej. numpy — puede
-    entrar al dominio ni siquiera a través de un módulo in-project. Para el
-    dominio puro del server la allowlist añade `tepochcalli_flow.*` (el puerto
-    congelado es SU contrato) pero sigue sin admitir el SDK `mcp`.
+    Closed allowlist (decision documented in the module docstring): in addition
+    to the explicit banned roots, no third party — e.g. numpy — may
+    enter the domain not even through an in-project module. For the
+    server's pure domain the allowlist adds `tepochcalli_flow.*` (the frozen port
+    IS its contract) but still admits no `mcp` SDK.
     """
     for chain, target in _walk_imports(module):
         root = target.split(".")[0]
         assert root in permitted, (
-            f"El módulo de dominio {module} importa un tercero no permitido: "
+            f"The domain module {module} imports a disallowed third party: "
             f"{_describe(chain, target)} (allowlist: {', '.join(sorted(permitted))})"
         )
 
 
 CONVERT_BANNED_ROOTS: Final[frozenset[str]] = frozenset({"cocoindex", "lancedb"})
-"""W-13 (a): engines proscritos TAMBIÉN para la costura del conversor.
+"""W-13 (a): engines proscribed ALSO for the converter seam.
 
-`tepochcalli_mcp.convert` ES infraestructura (importa `markitdown` EN PROCESO,
-su oficio — por eso no entra en `BANNED_INFRA_ROOTS`), pero la costura no toca
-motores de índice: no es un pretexto para alcanzar `cocoindex`/`lancedb`.
+`tepochcalli_mcp.convert` IS infrastructure (it imports `markitdown` IN PROCESS,
+its job — hence it does not enter `BANNED_INFRA_ROOTS`), but the seam touches no
+index engines: it is no pretext to reach `cocoindex`/`lancedb`.
 """
 
 
 @pytest.mark.parametrize("module", [f"{MCP_PACKAGE}.convert"])
 def test_converter_reaches_neither_engine(module: str) -> None:
-    """W-13 (a): `convert.py` (markitdown in-process) NO alcanza motores de índice.
+    """W-13 (a): `convert.py` (in-process markitdown) does NOT reach index engines.
 
-    Parametrización a parte de la de dominio porque `markitdown` es SU oficio:
-    la frontera invariante es `cocoindex`/`lancedb` — la costura del conversor
-    no es un pretexto para crear un índice.
+    Parametrization apart from the domain one because `markitdown` is ITS job:
+    the invariant boundary is `cocoindex`/`lancedb` — the converter seam
+    is no pretext to create an index.
     """
     for chain, target in _walk_imports(module):
         root = target.split(".")[0]
         assert root not in CONVERT_BANNED_ROOTS, (
-            f"La costura del conversor {module} alcanza un engine: {_describe(chain, target)}"
+            f"The converter seam {module} reaches an engine: {_describe(chain, target)}"
         )
 
 
 def test_converter_reach_is_markitdown_only() -> None:
-    """Sanidad del mismo test: `convert` SÍ importa `markitdown` (su oficio).
+    """Sanity of the same test: `convert` DOES import `markitdown` (its job).
 
-    Sin esta ancla, un `_module_source` roto volvería el test parametrizado de
-    arriba vacío-verde.
+    Without this anchor, a broken `_module_source` would turn the parametrized test
+    above vacuously green.
     """
     reached = {target for _chain, target in _walk_imports(f"{MCP_PACKAGE}.convert")}
-    assert "markitdown" in reached, "el conversor importa la librería EN PROCESO"
+    assert "markitdown" in reached, "the converter imports the library IN PROCESS"
 
 
 @pytest.mark.parametrize("module", MCP_TOOL_MODULES)
 def test_tool_handlers_allow_mcp_types_only_never_the_sdk_server(module: str) -> None:
-    """W-13 (b): en los handlers `mcp.types` sí (empaquetado); `mcp.server.*` JAMÁS.
+    """W-13 (b): in the handlers `mcp.types` yes (packing); `mcp.server.*` NEVER.
 
-    Los handlers construyen dicts; SOLO el composition root habla con el SDK.
-    El walker corrige imports en ambos sentidos: `import mcp.types` (permitido
-    en `tools/__init__.py`) no debe tapar un `mcp.server.*` colado más tarde.
+    Handlers build dicts; ONLY the composition root talks to the SDK.
+    The walker corrects imports both ways: `import mcp.types` (allowed
+    in `tools/__init__.py`) must not cover an `mcp.server.*` snuck in later.
     """
     for chain, target in _walk_imports(module):
         if target == "mcp" or target.startswith("mcp."):
             allowed = target == "mcp.types" or target.startswith("mcp.types.")
             assert allowed, (
-                f"El handler {module} alcanza el SDK fuera de `mcp.types`: "
-                f"{_describe(chain, target)} — el SDK del server vive solo en `server.py`"
+                f"The handler {module} reaches the SDK outside `mcp.types`: "
+                f"{_describe(chain, target)} — the server SDK lives only in `server.py`"
             )
 
 
 def test_walker_follows_in_project_import_edges_transitively() -> None:
-    """El walker sí resuelve aristas in-project: citation -> config es alcanzable.
+    """The walker does resolve in-project edges: citation -> config is reachable.
 
-    Guarda anti-falso-verde: si `_module_source` dejara de resolver paths, los
-    dos tests anteriores pasarían sin analizar nada; esta sanidad los ancla a la
-    realidad del layout del paquete.
+    Anti-false-green guard: if `_module_source` stopped resolving paths, the
+    two previous tests would pass without analysing anything; this sanity anchors them to the
+    package layout's reality.
     """
     reached = {target for _chain, target in _walk_imports(f"{PACKAGE}.citation")}
     assert f"{PACKAGE}.config" in reached
 
 
 def test_ports_reaches_config_but_never_the_engine() -> None:
-    """`ports.py` sí resuelve su arista in-project (config) — sanidad de walker.
+    """`ports.py` does resolve its in-project edge (config) — walker sanity.
 
-    Análoga a la de citation→config: si la resolución de paths de `ports`
-    fallara, el test parametrizado sobre `ports` pasaría vacío. Además afirma
-    que el puerto no importa `adapters`: la dependencia apunta hacia dentro.
+    Analogous to citation→config's: if `ports`' path resolution
+    failed, the parametrized test over `ports` would pass empty. It also asserts
+    the port imports no `adapters`: dependency points inward.
     """
     reached = {target for _chain, target in _walk_imports(f"{PACKAGE}.ports")}
     assert f"{PACKAGE}.config" in reached
@@ -426,30 +422,30 @@ def test_ports_reaches_config_but_never_the_engine() -> None:
 
 
 def test_lancedb_adapter_is_allowed_to_reach_lancedb() -> None:
-    """Dirección OPUESTA: `adapters/lancedb_reader` SÍ alcanza `lancedb` (infra).
+    """OPPOSITE direction: `adapters/lancedb_reader` DOES reach `lancedb` (infra).
 
-    Prueba el otro lado de la frontera de T9: si el walker no viera el import
-    del adaptador —p. ej. por una rotura en `_module_source`—, los tests
-    negativos sobre el dominio darían falsos positivos de seguridad. La
-    frontera exacta es ports.py (sin motor) ← adapters/ (con motor).
+    Proves the other side of T9's boundary: if the walker did not see the
+    adapter's import —e.g. through a break in `_module_source`—, the negative
+    tests over the domain would give security false negatives. The exact
+    boundary is ports.py (no engine) ← adapters/ (with engine).
     """
     reached = {target for _chain, target in _walk_imports(f"{PACKAGE}.adapters.lancedb_reader")}
     assert "lancedb" in reached, (
-        "el adaptador LanceDB debe importar lancedb: ES infraestructura (ADR-005)"
+        "the LanceDB adapter must import lancedb: it IS infrastructure (ADR-005)"
     )
-    assert f"{PACKAGE}.ports" in reached, "el adaptador implementa el puerto: lo importa"
+    assert f"{PACKAGE}.ports" in reached, "the adapter implements the port: it imports it"
 
 
 def test_walker_covers_the_second_package_transitively() -> None:
-    """Sanidad T2/T4: el walker resuelve aristas de `tepochcalli_mcp` (anti-falso-verde).
+    """T2/T4 sanity: the walker resolves `tepochcalli_mcp` edges (anti-false-green).
 
-    `tools.search` debe alcanzar `budget` y el puerto `tepochcalli_flow.ports`
-    por aristas reales; sin esta ancla, los tests parametrizados sobre el
-    segundo paquete pasarían vacíos si `_PACKAGE_DIRS` dejara de resolver.
-    T4 extiende la sanidad a los tools añadidos después: cada `tools.*` nuevo
-    tiene que resolver sus propias aristas in-project — si el módulo no existe
-    (o su path no resuelve), el recorrido sale VACÍO y este test FALLA en vez
-    de dejar pasar la parametrización sin analizar nada.
+    `tools.search` must reach `budget` and the `tepochcalli_flow.ports` port
+    through real edges; without this anchor, the parametrized tests over the
+    second package would pass empty if `_PACKAGE_DIRS` stopped resolving.
+    T4 extends the sanity to later-added tools: each new `tools.*`
+    must resolve its own in-project edges — if the module does not exist
+    (or its path does not resolve), the walk comes out EMPTY and this test FAILS instead
+    of letting the parametrization pass analysing nothing.
     """
     reached = {target for _chain, target in _walk_imports(f"{MCP_PACKAGE}.tools.search")}
     assert f"{MCP_PACKAGE}.budget" in reached
@@ -459,138 +455,367 @@ def test_walker_covers_the_second_package_transitively() -> None:
     reached_refresh = {
         target for _chain, target in _walk_imports(f"{MCP_PACKAGE}.tools.index_refresh")
     }
-    assert f"{MCP_PACKAGE}.errors" in reached_refresh, "index_refresh (T3) usa la guarda de errors"
+    assert f"{MCP_PACKAGE}.errors" in reached_refresh, "index_refresh (T3) uses the errors guard"
 
     reached_status = {target for _chain, target in _walk_imports(f"{MCP_PACKAGE}.tools.rag_status")}
     assert f"{MCP_PACKAGE}.embedder" in reached_status, (
-        "rag_status (T4) consume el mapeo mode/dims/provider de embedder"
+        "rag_status (T4) consumes embedder's mode/dims/provider mapping"
     )
     assert f"{PACKAGE}.config" in reached_status
 
     reached_add = {target for _chain, target in _walk_imports(f"{MCP_PACKAGE}.tools.add_source")}
-    assert f"{MCP_PACKAGE}.errors" in reached_add, "add_source (T5) usa la guarda y sus payloads"
-    assert f"{MCP_PACKAGE}.paths" in reached_add, "add_source (T5) delega validación/ slug en paths"
+    assert f"{MCP_PACKAGE}.errors" in reached_add, "add_source (T5) uses the guard and its payloads"
+    assert f"{MCP_PACKAGE}.paths" in reached_add, "add_source (T5) delegates validation to paths"
     assert f"{MCP_PACKAGE}.convert" not in reached_add, (
-        "desviación TOOLS→CONV: el handler NO importa convert.py (markitdown); va por costura"
+        "TOOLS→CONV deviation: handler does NOT import convert.py (markitdown); via seam"
     )
     assert "markitdown" not in {target.split(".")[0] for target in reached_add}, (
-        "add_source es dominio del server: el conversor se cablea desde el composition root"
+        "add_source is server domain: the converter is wired from the composition root"
     )
 
     reached_convert = {
         target for _chain, target in _walk_imports(f"{MCP_PACKAGE}.tools.convert_document")
     }
-    assert f"{MCP_PACKAGE}.summary" in reached_convert, "T9: el resumen vive en summary.py"
-    assert f"{MCP_PACKAGE}.writer" in reached_convert, "T9: la escritura es la compartida"
+    assert f"{MCP_PACKAGE}.summary" in reached_convert, "T9: the summary lives in summary.py"
+    assert f"{MCP_PACKAGE}.writer" in reached_convert, "T9: the writing is the shared one"
     assert "markitdown" not in {target.split(".")[0] for target in reached_convert}, (
-        "convert_document (T9) va por costura: tools/ NUNCA importa markitdown"
+        "convert_document (T9) goes via seam: tools/ NEVER imports markitdown"
     )
 
     reached_base64 = {
         target for _chain, target in _walk_imports(f"{MCP_PACKAGE}.tools.convert_base64")
     }
-    assert f"{MCP_PACKAGE}.summary" in reached_base64, "T10: el resumen vive en summary.py"
-    assert f"{MCP_PACKAGE}.writer" in reached_base64, "T10: la escritura es la compartida"
+    assert f"{MCP_PACKAGE}.summary" in reached_base64, "T10: the summary lives in summary.py"
+    assert f"{MCP_PACKAGE}.writer" in reached_base64, "T10: the writing is the shared one"
     assert f"{MCP_PACKAGE}.convert" not in reached_base64, (
-        "convert_base64 (T10) va por costura: tools/ NUNCA importa convert.py"
+        "convert_base64 (T10) goes via seam: tools/ NEVER imports convert.py"
     )
     assert "markitdown" not in {target.split(".")[0] for target in reached_base64}, (
-        "convert_base64 (T10) va por costura: tools/ NUNCA importa markitdown"
+        "convert_base64 (T10) goes via seam: tools/ NEVER imports markitdown"
     )
 
     reached_formats = {
         target for _chain, target in _walk_imports(f"{MCP_PACKAGE}.tools.list_formats")
     }
     assert f"{MCP_PACKAGE}.formats" in reached_formats, (
-        "list_formats (T11) lee el catálogo de formats.py: dato puro"
+        "list_formats (T11) reads formats.py's catalog: pure data"
     )
     assert "markitdown" not in {target.split(".")[0] for target in reached_formats}, (
-        "list_formats (T11) publica DATO: nunca importa el conversor"
+        "list_formats (T11) publishes DATA: it never imports the converter"
     )
 
 
 def test_mcp_composition_root_is_allowed_to_reach_lancedb() -> None:
-    """Dirección OPUESTA T2/T6: `server.py` SÍ alcanza `lancedb` y `cocoindex` (root exento).
+    """OPPOSITE direction T2/T6: `server.py` DOES reach `lancedb` and `cocoindex` (exempt root).
 
-    Mismo papel que `test_lancedb_adapter_is_allowed_to_reach_lancedb` en Phase 1:
-    prueba el otro lado de la frontera del server — si el walker no viera el
-    import del composition root, los tests negativos sobre `errors`/`budget`/
-    `paths`/`tools` darían falsos positivos. La frontera exacta es
-    `tools/`+dominio (sin motor) ← `server.py` (con motor y SDK). T5 añade el
-    otro lado de la costura: el composition root SÍ alcanza `markitdown` (vía
-    `convert.py`, importado dentro de `_convert_seam`) — si no lo alcanzara,
-    el wiring de `add_source` estaría roto. T6 añade `cocoindex`: la op del
-    embedder (`SentenceTransformerEmbedder`/`LiteLLMEmbedder`) se construye
-    SOLO aquí y se inyecta a `embedder.build_read_cut` (D59).
+    Same role as `test_lancedb_adapter_is_allowed_to_reach_lancedb` in Phase 1:
+    proves the other side of the server boundary — if the walker did not see the
+    composition root's import, the negative tests over `errors`/`budget`/
+    `paths`/`tools` would give false positives. The exact boundary is
+    `tools/`+domain (no engine) ← `server.py` (with engine and SDK). T5 adds the
+    other side of the seam: the composition root DOES reach `markitdown` (via
+    `convert.py`, imported inside `_convert_seam`) — if it did not reach it,
+    `add_source`'s wiring would be broken. T6 adds `cocoindex`: the embedder op
+    (`SentenceTransformerEmbedder`/`LiteLLMEmbedder`) is built
+    ONLY here and injected into `embedder.build_read_cut` (D59).
 
-    W2/A-02: desde la extracción, `lancedb`/`cocoindex` se alcanzan VÍA
-    `backend` (el walker sigue la arista `server → backend`): server ya no
-    importa el motor a pelo — SIEMPRE lo hace a través de su adaptador.
+    W2/A-02: since the extraction, `lancedb`/`cocoindex` are reached VIA
+    `backend` (the walker follows the `server → backend` edge): server no longer
+    imports the engine bare — it ALWAYS does so through its adapter.
     """
     reached = {target for _chain, target in _walk_imports(MCP_COMPOSITION_ROOT)}
     assert f"{MCP_PACKAGE}.backend" in reached, (
-        "el root importa su adaptador de lectura: lo construye e inyecta (W2)"
+        "the root imports its read adapter: it builds and injects it (W2)"
     )
-    assert "lancedb" in reached, "el tamaño del root y su backend importan lancedb"
-    assert "cocoindex" in reached, "el corte de lectura construye la op del embedder (T6/D59)"
-    assert f"{MCP_PACKAGE}.tools.search" in reached, "registra el handler de search: lo importa"
-    assert f"{PACKAGE}.config" in reached, "carga la config del vault: lo importa"
-    assert f"{MCP_PACKAGE}.convert" in reached, "cablea la costura de add_source: importa convert"
-    assert "markitdown" in reached, "convert.py importa markitdown: el root exento sí lo alcanza"
+    assert "lancedb" in reached, "the root's bulk and its backend import lancedb"
+    assert "cocoindex" in reached, "the read cut builds the embedder op (T6/D59)"
+    assert f"{MCP_PACKAGE}.tools.search" in reached, "registers the search handler: it imports it"
+    assert f"{PACKAGE}.config" in reached, "loads the vault config: it imports it"
+    assert f"{MCP_PACKAGE}.convert" in reached, "wires the add_source seam: it imports convert"
+    assert "markitdown" in reached, "convert.py imports markitdown: the exempt root does reach it"
 
 
 def test_backend_module_is_the_second_infra_adapter() -> None:
-    """W2/A-02: `backend` es el SEGUNDO adaptador del server — lancedb Y cocoindex.
+    """W2/A-02: `backend` is the server's SECOND infra adapter — lancedb AND cocoindex.
 
-    Estatus anotado (regla del review): `backend` alcanza los engines
-    LEGÍTIMAMENTE, como `adapters/lancedb_reader` en el flow — implementa el
-    puerto `ChunkReader` abriendo la tabla (`_open_table`) y construye la op de
-    lectura. POR ESO no entra en `MCP_PURE_DOMAIN_MODULES` ni en
-    `MCP_TOOL_MODULES` (los parametrizados con ban de engines): es el lado
-    infraestructura del server junto al composition root. La sanidad de abajo
-    garantiza que si deja de alcanzarlos, su contrato como adaptador se
-    reconsidera — no un fallo de walker (esa la dan los tests de `tools.search`).
-    markitdown queda FUERA: es el lado LECTURA; el conversor va por costura.
+    Annotated status (review rule): `backend` reaches the engines
+    LEGITIMATELY, like `adapters/lancedb_reader` in the flow — it implements the
+    `ChunkReader` port by opening the table (`_open_table`) and builds the read
+    op. HENCE it enters neither `MCP_PURE_DOMAIN_MODULES` nor
+    `MCP_TOOL_MODULES` (the engine-banned parametrized ones): it is the server's
+    infrastructure side next to the composition root. The sanity below
+    guarantees that if it stops reaching them, its adapter contract is
+    reconsidered — not a walker failure (that one is given by the `tools.search` tests).
+    markitdown stays OUT: it is the READ side; the converter goes via seam.
     """
     reached = {target for _chain, target in _walk_imports(f"{MCP_PACKAGE}.backend")}
-    assert "lancedb" in reached, "el adaptador abre la tabla: ES infraestructura (como adapters/)"
+    assert "lancedb" in reached, "the adapter opens the table: IS infrastructure (like adapters/)"
     assert any(target.split(".")[0] == "cocoindex" for target in reached), (
-        "el corte de lectura construye la op del embedder (T6/D59)"
+        "the read cut builds the embedder op (T6/D59)"
     )
-    assert f"{PACKAGE}.ports" in reached, "el backend implementa el puerto `ChunkReader`"
+    assert f"{PACKAGE}.ports" in reached, "the backend implements the `ChunkReader` port"
     assert "markitdown" not in {target.split(".")[0] for target in reached}, (
-        "backend es el lado LECTURA: nunca abre el conversor (markitdown)"
+        "backend is the READ side: it never opens the converter (markitdown)"
     )
 
 
 def test_embedder_module_stays_inside_its_allowlist() -> None:
-    """T6/D59: el módulo `embedder` no toca engines ni providers; su oficio es la estrategia.
+    """T6/D59: the `embedder` module touches neither engines nor providers; its job is strategy.
 
-    Desde T6 las ops (`SentenceTransformerEmbedder`/`LiteLLMEmbedder`) se
-    construyen en el composition root y se inyectan como factories: `embedder`
-    se queda con `mode`/`is_available`/`build_read_cut` y el dialecto `E_*`.
-    Los engines siguen proscritos aquí; `litellm`/`sentence_transformers`
-    siguen permitidos por si una versión futura vuelve a construir la op, pero
-    hoy no se importan (el test no exige alcanzarlos).
+    Since T6 the ops (`SentenceTransformerEmbedder`/`LiteLLMEmbedder`) are
+    built in the composition root and injected as factories: `embedder`
+    keeps `mode`/`is_available`/`build_read_cut` and the `E_*` dialect.
+    Engines stay proscribed here; `litellm`/`sentence_transformers`
+    stay allowed in case a future version builds the op again, but
+    today they are not imported (the test does not demand reaching them).
     """
     for chain, target in _walk_imports(MCP_PROVIDER_MODULE):
         root = target.split(".")[0]
         assert root not in BANNED_PROVIDER_ROOTS, (
-            f"la fábrica {MCP_PROVIDER_MODULE} alcanza un engine: {_describe(chain, target)}"
+            f"the factory {MCP_PROVIDER_MODULE} reaches an engine: {_describe(chain, target)}"
         )
         assert root in PERMITTED_PROVIDER_ROOTS, (
-            f"la fábrica {MCP_PROVIDER_MODULE} importa algo fuera de su allowlist: "
-            f"{_describe(chain, target)}"
+            f"the factory {MCP_PROVIDER_MODULE} imports something outside "
+            f"its allowlist: {_describe(chain, target)}"
         )
 
 
 def test_handlers_record_the_provider_boundary_without_crossing_it() -> None:
-    """Sanidad T6 de la frontera: `tools.search` LLEGA a `embedder` y NO a `litellm`.
+    """T6 sanity of the boundary: `tools.search` REACHES `embedder` and NOT `litellm`.
 
-    Si la arista dejara de resolverse, el banned test de `tools.*` pasaría sin
-    mirar la fábrica; si el walker traspasara la frontera, cada handler
-    «alcanzaría» `litellm` y la regla T2 original se volvería inaplicable a T6.
+    If the edge stopped resolving, the `tools.*` banned test would pass without
+    looking at the factory; if the walker crossed the boundary, every handler
+    “would reach” `litellm` and the original T2 rule would become inapplicable to T6.
     """
     reached = {target for _chain, target in _walk_imports(f"{MCP_PACKAGE}.tools.search")}
-    assert f"{MCP_PACKAGE}.embedder" in reached, "la arista a la fábrica SÍ se registra"
-    assert "litellm" not in reached, "la frontera NO se traspasa desde los handlers"
+    assert f"{MCP_PACKAGE}.embedder" in reached, "the edge to the factory IS recorded"
+    assert "litellm" not in reached, "the boundary is NOT crossed from the handlers"
+
+
+# --- beta.26 T08 (W5 structural): no module-level write-engine import ---------
+#
+# The BFS walker above is scope-blind by design (an import inside a
+# function counts). T08 adds the complementary scope-aware rule for the
+# WHOLE `tepochcalli_mcp/` package: the write engine may be reached only
+# LAZILY (inside a function — the litellm/none in-process refresh in
+# `server._refresh_once`, the read ops in `backend`), never at import
+# time, or merely starting the long-lived parent loads/retains it.
+# "Executed at import" = statements in the module body, recursing through
+# top-level `if`/`try`, never into `def`/`class` bodies; an
+# `if TYPE_CHECKING:` guard does not execute (`backend.py`'s lancedb
+# annotation is the precedent). This extends — does not relax — the
+# existing rules: `server` stays exempt from the transitive banned-roots
+# rule above, but NO module in the package may drag the engine at import.
+
+WRITE_ENGINE_MODULE: Final = f"{PACKAGE}.app"
+"""The write engine entry — only the refresh child `python -m tepochcalli_flow refresh` loads it."""
+
+MODULE_LEVEL_BANNED_ROOTS: Final[frozenset[str]] = frozenset({"cocoindex", "lancedb"})
+"""Engine roots banned at module level anywhere under `tepochcalli_mcp/` (T08)."""
+
+
+def _module_level_import_targets(tree: ast.Module, current_module: str) -> set[str]:
+    """Return the imports executed at import time (module body only; lazy scopes excluded).
+
+    Mirrors `_import_targets`' target expansion (both `pkg` and `pkg.sub`
+    for `from pkg import sub`) but walks only the module-body statements,
+    recursing through top-level `if` (except a `TYPE_CHECKING` guard, which
+    never runs) and `try` — never into function/class bodies, where the
+    package's legitimate lazy engine imports live.
+    """
+    targets: set[str] = set()
+    stack: list[ast.stmt] = list(tree.body)
+    while stack:
+        node = stack.pop()
+        if isinstance(node, ast.Import):
+            targets.update(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            base = _resolve_from(current_module, node)
+            if base:
+                targets.add(base)
+            targets.update(f"{base}.{alias.name}" if base else alias.name for alias in node.names)
+        elif isinstance(node, ast.If):
+            if not (isinstance(node.test, ast.Name) and node.test.id == "TYPE_CHECKING"):
+                stack.extend([*node.body, *node.orelse])
+        elif isinstance(node, (ast.Try, ast.TryStar)):
+            stack.extend([*node.body, *node.orelse, *node.finalbody])
+            for handler in node.handlers:
+                stack.extend(handler.body)
+        # FunctionDef/AsyncFunctionDef/ClassDef: lazy scope — do not descend.
+    return targets
+
+
+def _module_level_write_engine_violations(source: str, current_module: str) -> list[str]:
+    """Write-engine targets `source` imports at module level (empty = compliant)."""
+    violations: list[str] = []
+    for target in sorted(_module_level_import_targets(ast.parse(source), current_module)):
+        if (
+            target == WRITE_ENGINE_MODULE
+            or target.startswith(f"{WRITE_ENGINE_MODULE}.")
+            or target.split(".")[0] in MODULE_LEVEL_BANNED_ROOTS
+        ):
+            violations.append(target)
+    return violations
+
+
+def test_module_level_rule_rejects_a_top_level_write_engine_import() -> None:
+    """Sensitivity: the exact regression must fail (T08).
+
+    Regression caught: someone hoisting `from tepochcalli_flow.app import
+    refresh_blocking` (or `import cocoindex`/`lancedb`) to the top of
+    `server.py`/any MCP module — the parent would then load the write
+    engine at startup. Synthetic sources through the same checker; the
+    lazy (`def`-scoped) and `TYPE_CHECKING` forms stay legal.
+    """
+    assert _module_level_write_engine_violations(
+        "from tepochcalli_flow.app import refresh_blocking\n", MCP_COMPOSITION_ROOT
+    ) == [WRITE_ENGINE_MODULE, f"{WRITE_ENGINE_MODULE}.refresh_blocking"]
+    assert _module_level_write_engine_violations("import cocoindex\n", MCP_COMPOSITION_ROOT) == [
+        "cocoindex"
+    ]
+    assert _module_level_write_engine_violations("import lancedb\n", MCP_COMPOSITION_ROOT) == [
+        "lancedb"
+    ]
+    assert (
+        _module_level_write_engine_violations(
+            "def _f() -> None:\n    from tepochcalli_flow.app import refresh_blocking\n",
+            MCP_COMPOSITION_ROOT,
+        )
+        == []
+    ), "the lazy in-function import (the litellm/none seam) stays legal"
+    assert (
+        _module_level_write_engine_violations(
+            "if TYPE_CHECKING:\n    from lancedb.table import AsyncTable\n", MCP_COMPOSITION_ROOT
+        )
+        == []
+    ), "a TYPE_CHECKING annotation never executes at import (backend precedent)"
+
+
+@pytest.mark.parametrize("name", ("refresh_child", "refresh_rebuild", "__main__"))
+def test_extracted_refresh_modules_stay_engine_free_at_module_level(name: str) -> None:
+    """AR-01: promoted refresh modules import no write engine at module level."""
+    module = f"{MCP_PACKAGE}.{name}"
+    source = _module_source(module)
+    assert source is not None
+    assert not _module_level_write_engine_violations(source.read_text(encoding="utf-8"), module)
+
+
+def test_module_level_checker_distinguishes_lazy_imports_in_real_sources() -> None:
+    """Anti-vacuity on real files: lazy engine reaches exist but are not flagged.
+
+    `server` DOES reach `tepochcalli_flow.app` (scope-blind walk, inside
+    `_refresh_once`) and `backend` DOES reach `lancedb` (lazy +
+    TYPE_CHECKING) — if the scope-blind walk stopped seeing them, or the
+    module-level checker started flagging them, this test fails instead
+    of letting the package rule below pass blind.
+    """
+    server_path = _module_source(MCP_COMPOSITION_ROOT)
+    backend_path = _module_source(f"{MCP_PACKAGE}.backend")
+    assert server_path is not None and backend_path is not None
+    server_source = server_path.read_text(encoding="utf-8")
+    backend_source = backend_path.read_text(encoding="utf-8")
+    assert WRITE_ENGINE_MODULE in _import_targets(ast.parse(server_source), MCP_COMPOSITION_ROOT)
+    assert "lancedb" in _import_targets(ast.parse(backend_source), f"{MCP_PACKAGE}.backend")
+    assert _module_level_write_engine_violations(server_source, MCP_COMPOSITION_ROOT) == []
+    assert _module_level_write_engine_violations(backend_source, f"{MCP_PACKAGE}.backend") == []
+
+
+def test_mcp_package_never_imports_the_write_engine_at_module_level() -> None:
+    """T08: no executed-at-import write-engine import under `tepochcalli_mcp/`.
+
+    Regression caught: any module in the package (not only `server.py`)
+    gaining a top-level `tepochcalli_flow.app`/`cocoindex`/`lancedb`
+    import — merely importing the long-lived parent would then drag the
+    write embedder. Behavioural twin: the fresh-subprocess import pin in
+    `test_model_lifecycle_beta26.py`. `rglob` covers `tools/` too; the
+    sanity asserts the tree really contains the known modules.
+    """
+    mcp_dir = _PACKAGE_DIRS[MCP_PACKAGE]
+    sources = sorted(p for p in mcp_dir.rglob("*.py") if "__pycache__" not in p.parts)
+    filenames = {p.name for p in sources}
+    assert {"server.py", "backend.py", "refresh_child.py"} <= filenames, (
+        "sanity: the package tree resolved (an empty walk would pass vacuously)"
+    )
+    violations: list[str] = []
+    for path in sources:
+        parts = list(path.relative_to(mcp_dir).with_suffix("").parts)
+        if parts[-1] == "__init__":
+            parts.pop()
+        dotted = ".".join([MCP_PACKAGE, *parts]) if parts else MCP_PACKAGE
+        source = path.read_text(encoding="utf-8")
+        for target in _module_level_write_engine_violations(source, dotted):
+            violations.append(f"{path.relative_to(mcp_dir)}: {target}")
+    assert not violations, (
+        "module-level write-engine imports in tepochcalli_mcp/ (lazy function-level "
+        "imports only):\n" + "\n".join(violations)
+    )
+
+
+# --- S4b: MCP startup import purity (fresh subprocess, `sys.modules`) ----------
+#
+# The AST walker above is scope-blind and cannot prove runtime absence
+# (dynamic imports, transitive execution at import time). The behavioural
+# twin is the fresh-subprocess pin in `test_model_lifecycle_beta26.py`
+# (`test_importing_mcp_server_does_not_drag_the_write_engine`, cross-ref'd
+# in the T08 section): S4b extends that pin to the full first-open startup
+# chain — `huggingface_hub` must stay out of the MCP boot (it entered via
+# `embedder -> model_store` at module level), and `model_store` alone must
+# import hub-free until a download actually runs.
+
+
+def _fresh_import_loaded(module: str, watch: tuple[str, ...]) -> dict[str, bool]:
+    """Fresh interpreter: import `module`; report which `watch` roots got loaded."""
+    flow_dir = str(_PACKAGE_DIRS[PACKAGE].parent)
+    mcp_dir = str(_PACKAGE_DIRS[MCP_PACKAGE].parent)
+    pythonpath = os.pathsep.join(
+        part for part in (flow_dir, mcp_dir, os.environ.get("PYTHONPATH", "")) if part
+    )
+    env = {**os.environ, "PYTHONPATH": pythonpath}
+    code = (
+        f"import json, sys, {module}\n"
+        f"watch = {list(watch)!r}\n"
+        "print(json.dumps({name: name in sys.modules for name in watch}))\n"
+    )
+    proc = subprocess.run(
+        [sys.executable, "-c", code],
+        capture_output=True,
+        text=True,
+        env=env,
+        timeout=120,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr
+    loaded: dict[str, bool] = json.loads(proc.stdout.strip())
+    return loaded
+
+
+def test_mcp_startup_import_purity_server_loads_no_heavy_module() -> None:
+    """S4b: importing `tepochcalli_mcp.server` loads no hub/torch/engine.
+
+    Diagnosis Item 1: the first OpenCode open after an update paid a cold
+    import of the Hub client (via `embedder.py` → `model_store.py:54`)
+    before the first stdio frame. The startup chain must stay hub-free —
+    and the already-lazy torch/cocoindex/lancedb must stay out too.
+    """
+    loaded = _fresh_import_loaded(
+        MCP_COMPOSITION_ROOT,
+        (MCP_COMPOSITION_ROOT, "huggingface_hub", "torch", "cocoindex", "lancedb"),
+    )
+    assert loaded[MCP_COMPOSITION_ROOT] is True, "sanity: the import really happened"
+    for module in ("huggingface_hub", "torch", "cocoindex", "lancedb"):
+        assert loaded[module] is False, f"importing the MCP server dragged in {module}"
+
+
+def test_mcp_startup_import_purity_model_store_loads_no_hub() -> None:
+    """S4b: `tepochcalli_flow.model_store` alone imports hub-free.
+
+    `snapshot_defect` (the read-path predicate `embedder` consumes at MCP
+    startup) needs no Hub client; the `tqdm` progress classes are built
+    lazily by `_progress_class` on the download path only.
+    """
+    loaded = _fresh_import_loaded(
+        f"{PACKAGE}.model_store",
+        (f"{PACKAGE}.model_store", "huggingface_hub"),
+    )
+    assert loaded[f"{PACKAGE}.model_store"] is True, "sanity: the import really happened"
+    assert loaded["huggingface_hub"] is False, "importing model_store dragged in huggingface_hub"

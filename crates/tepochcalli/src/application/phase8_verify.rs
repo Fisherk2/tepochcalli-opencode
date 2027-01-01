@@ -38,12 +38,15 @@ fn check_mcp_entry(vault: &Path) -> Result<(), WizardError> {
                 "{OPENCODE_JSON}: {MANAGED_RAG}.command is not an array"
             ))
         })?;
-    let has_module = command
-        .iter()
-        .any(|arg| arg.as_str() == Some("tepochcalli_mcp"));
-    if !(command.iter().any(|arg| arg.as_str() == Some("-m")) && has_module) {
+    let flag_is = |index: usize, expected: &str| command[index].as_str() == Some(expected);
+    if command.len() < 4
+        || command[0].as_str() != Some(super::phase8::mcp_python_command())
+        || !flag_is(1, "-P")
+        || !flag_is(2, "-m")
+        || !flag_is(3, "tepochcalli_mcp")
+    {
         return Err(verify_failed(&format!(
-            "{OPENCODE_JSON}: {MANAGED_RAG}.command does not run `python -m tepochcalli_mcp`"
+            "{OPENCODE_JSON}: {MANAGED_RAG}.command does not run `python -P -m tepochcalli_mcp`"
         )));
     }
     if entry.get("cwd").and_then(|value| value.as_str()).is_none() {
@@ -106,8 +109,9 @@ fn check_interpreter(vault: &Path) -> Result<(), WizardError> {
 /// installs the payload project EDITABLE (`uv sync --frozen` without
 /// `--no-editable`): there is no physical package dir, only the editable
 /// dist-info (`top_level.txt`) and the `__editable__.*` finder whose
-/// `MAPPING` points at the `mcp/` source tree. Either layout proves the
-/// package; absence in both is a hard failure with the searched paths.
+/// `MAPPING` points at the `mcp/` source tree. Either layout provides
+/// the package; absence in both is a hard failure with the searched
+/// paths.
 fn check_package(vault: &Path) -> Result<(), WizardError> {
     const PACKAGE: &str = "tepochcalli_mcp";
     let venv = vault
@@ -212,6 +216,8 @@ fn finder_mapping_contains(body: &str, package: &str) -> bool {
 }
 
 /// The runtime config the registered server loads (`provider` is its anchor).
+/// TD-92: a local `cuda*` device over a CPU torch extra is also a failed
+/// verification — never a green install with a device the wheel cannot run.
 fn check_runtime_config(vault: &Path) -> Result<(), WizardError> {
     const CONFIG: &str = "tepochcalli.toml";
     let path = super::embedder_menu::config_path(vault);
@@ -221,11 +227,24 @@ fn check_runtime_config(vault: &Path) -> Result<(), WizardError> {
             super::installer::RUNTIME_DIR
         ))
     })?;
-    if config_value(&body, "provider").is_none() {
+    let Some(provider) = config_value(&body, "provider") else {
         return Err(verify_failed(&format!(
             "{}/{CONFIG}: no `provider` line",
             super::installer::RUNTIME_DIR
         )));
+    };
+    if provider == "local" {
+        let device = config_value(&body, "device");
+        let extra = super::installed_extra::effective_extra(vault);
+        if super::installed_extra::device_extra_incompatible(device.as_deref(), extra) {
+            return Err(verify_failed(&format!(
+                "{}/{CONFIG}: device `{}` requires a CUDA/ROCm torch build but the installed \
+                 torch is the `cpu` extra; {}",
+                super::installer::RUNTIME_DIR,
+                device.as_deref().unwrap_or_default(),
+                super::installed_extra::DEVICE_REMEDY
+            )));
+        }
     }
     Ok(())
 }
@@ -254,8 +273,8 @@ pub fn verify_installation(vault: &Path) -> Result<(), WizardError> {
 mod tests {
     use super::*;
 
-    /// Vault con los artefactos que I4/I3 dejan: intérprete, paquete en
-    /// `site-packages` y config del runtime.
+    /// Vault with the artifacts I4/I3 leave: interpreter, package in
+    /// `site-packages` and runtime config.
     fn installed_vault() -> tempfile::TempDir {
         let vault = tempfile::tempdir().expect("tempdir");
         let python = vault
@@ -279,6 +298,7 @@ mod tests {
         std::fs::write(config, "[embedding]\nprovider = \"none\"\n").expect("config");
         let entry = super::super::phase8::expected_rag_entry(
             super::super::phase8::merged_environment(None).expect("env"),
+            serde_json::json!({"execution": super::super::phase8::EXECUTION_TIMEOUT_MS}),
         );
         let doc = serde_json::json!({"mcp": {"servers": {MANAGED_RAG: entry}}});
         std::fs::write(
@@ -289,17 +309,16 @@ mod tests {
         vault
     }
 
-    /// Convierte la fixture física en el layout editable que deja
-    /// `uv sync --frozen`: sin dir físico del paquete; dist-info con
-    /// `top_level.txt`, `.pth` y finder cuyo `MAPPING` apunta al árbol
-    /// fuente. Con `lists_mcp` falso los artefactos existen pero nombran
-    /// solo a `tepochcalli_flow`.
+    /// Converts the physical fixture into the editable layout `uv sync --frozen` leaves:
+    /// with no physical package dir; dist-info with `top_level.txt`, `.pth` and a finder whose `MAPPING` points to the source
+    /// tree. With `lists_mcp` false the artifacts exist but name
+    /// only `tepochcalli_flow`.
     fn make_editable(vault: &Path, lists_mcp: bool) {
         let runtime = vault
             .join(super::super::installer::RUNTIME_DIR)
             .join(super::super::installer::VENV_DIR_NAME);
         let site = runtime.join("lib/python3.13/site-packages");
-        std::fs::remove_dir_all(site.join("tepochcalli_mcp")).expect("fuera el dir físico");
+        std::fs::remove_dir_all(site.join("tepochcalli_mcp")).expect("out the physical dir");
         let flow_src = vault
             .join(super::super::installer::RUNTIME_DIR)
             .join("flow/tepochcalli_flow");
@@ -333,7 +352,7 @@ mod tests {
 
     fn verify_error(vault: &Path) -> (WizardError, String) {
         let _ = crate::domain::error::take_phase_detail();
-        let err = super::verify_installation(vault).expect_err("la verificación falla");
+        let err = super::verify_installation(vault).expect_err("verification fails");
         let detail = crate::domain::error::take_phase_detail().expect("detalle");
         (err, detail.tail)
     }
@@ -341,8 +360,8 @@ mod tests {
     #[test]
     fn verify_installation_accepts_the_artifacts_the_installer_leaves() {
         let vault = installed_vault();
-        super::verify_installation(vault.path()).expect("todo presente ⇒ ok");
-        // El sidecar del índice es opcional y, si existe, debe ser legible.
+        super::verify_installation(vault.path()).expect("everything present ⇒ ok");
+        // The index sidecar is optional and, if it exists, must be readable.
         let meta = super::super::phase7::index_meta_path(vault.path());
         std::fs::create_dir_all(meta.parent().expect("db dir")).expect("db dir");
         std::fs::write(&meta, b"{\"model\":null,\"dims\":null}\n").expect("index-meta");
@@ -354,7 +373,7 @@ mod tests {
         let vault = installed_vault();
         make_editable(vault.path(), true);
         super::verify_installation(vault.path())
-            .expect("el layout editable (dist-info + finder) también verifica");
+            .expect("the editable layout (dist-info + finder) also verifies");
     }
 
     #[test]
@@ -373,31 +392,62 @@ mod tests {
             "entradas encontradas: {tail}"
         );
         assert!(tail.contains("__editable__"), "finder encontrado: {tail}");
-        assert!(tail.contains("expected"), "qué se esperaba: {tail}");
+        assert!(tail.contains("expected"), "what was expected: {tail}");
     }
 
-    /// `(nombre, daño del documento, fragmento del motivo)`.
+    /// `(name, document damage, reason fragment)`.
     type EntryCase = (&'static str, fn(&mut serde_json::Value), &'static str);
 
     #[test]
     fn verify_installation_rejects_an_entry_the_harness_cannot_start() {
-        let cases: [EntryCase; 5] = [
+        let cases: [EntryCase; 8] = [
             (
-                "sin entrada gestionada",
+                "no managed entry",
                 |doc| {
                     doc["mcp"]["servers"] = serde_json::json!({});
                 },
                 "no mcp.servers",
             ),
             (
-                "command sin `-m`",
+                "command with no `-m`",
                 |doc| {
                     doc["mcp"]["servers"][MANAGED_RAG]["command"] = serde_json::json!(["python"]);
                 },
                 "does not run",
             ),
             (
-                "sin cwd",
+                "command with no `-P`",
+                |doc| {
+                    doc["mcp"]["servers"][MANAGED_RAG]["command"] = serde_json::json!([
+                        super::super::phase8::mcp_python_command(),
+                        "-m",
+                        "tepochcalli_mcp"
+                    ]);
+                },
+                "python -P -m tepochcalli_mcp",
+            ),
+            (
+                "`-P` after the module is inert",
+                |doc| {
+                    doc["mcp"]["servers"][MANAGED_RAG]["command"] = serde_json::json!([
+                        super::super::phase8::mcp_python_command(),
+                        "-m",
+                        "tepochcalli_mcp",
+                        "-P"
+                    ]);
+                },
+                "python -P -m tepochcalli_mcp",
+            ),
+            (
+                "wrong interpreter",
+                |doc| {
+                    doc["mcp"]["servers"][MANAGED_RAG]["command"] =
+                        serde_json::json!(["python", "-P", "-m", "tepochcalli_mcp"]);
+                },
+                "does not run",
+            ),
+            (
+                "no cwd",
                 |doc| {
                     let entry = doc["mcp"]["servers"][MANAGED_RAG]
                         .as_object_mut()
@@ -407,14 +457,14 @@ mod tests {
                 ".cwd is missing",
             ),
             (
-                "sin TEPOCHCALLI_ROOT",
+                "no TEPOCHCALLI_ROOT",
                 |doc| {
                     doc["mcp"]["servers"][MANAGED_RAG]["environment"] = serde_json::json!({});
                 },
                 "lacks TEPOCHCALLI_ROOT",
             ),
             (
-                "sin MODEL_DIR",
+                "no MODEL_DIR",
                 |doc| {
                     doc["mcp"]["servers"][MANAGED_RAG]["environment"] =
                         serde_json::json!({"TEPOCHCALLI_ROOT": "."});
@@ -435,9 +485,57 @@ mod tests {
         }
     }
 
+    /// TD-92: verify is the last FS gate before success — a local `cuda*`
+    /// device over a CPU torch extra fails typed with the single remedy;
+    /// GPU extras (fake dist-info) and cpu devices pass untouched.
+    #[test]
+    fn verify_rejects_cuda_device_over_cpu_torch_only() {
+        fn with_toml_and_torch(toml: &str, dist_info: Option<&str>) -> tempfile::TempDir {
+            let vault = installed_vault();
+            std::fs::write(super::super::embedder_menu::config_path(vault.path()), toml)
+                .expect("config");
+            if let Some(dist) = dist_info {
+                let site = vault
+                    .path()
+                    .join(".tepochcalli/venv/lib/python3.13/site-packages");
+                std::fs::create_dir_all(site.join(dist)).expect("dist-info");
+            }
+            vault
+        }
+        let local = |device: &str| {
+            format!("[embedding]\nprovider = \"local\"\nmodel = \"m\"\ndevice = \"{device}\"\n")
+        };
+        // cuda* + cpu torch ⇒ typed failure naming the remedy.
+        let vault = with_toml_and_torch(&local("cuda"), Some("torch-2.14.1+cpu.dist-info"));
+        let (err, tail) = verify_error(vault.path());
+        assert_eq!(err, WizardError::PhaseFailed);
+        assert!(tail.contains("requires a CUDA/ROCm torch"), "{tail}");
+        assert!(
+            tail.contains("uvx tepochcalli config embedder"),
+            "single remedy: {tail}"
+        );
+        // cuda + capable fake GPU extras ⇒ pass.
+        for dist in [
+            "torch-2.14.1+cu130.dist-info",
+            "torch-2.14.1+rocm7.14.dist-info",
+        ] {
+            let vault = with_toml_and_torch(&local("cuda:1"), Some(dist));
+            super::verify_installation(vault.path()).expect("GPU extra verifies");
+        }
+        // cpu device over cpu torch (and no-device local) ⇒ pass.
+        let vault = with_toml_and_torch(&local("cpu"), Some("torch-2.14.1+cpu.dist-info"));
+        super::verify_installation(vault.path()).expect("cpu device verifies");
+        // Non-local provider: a stray device line is not a local load.
+        let vault = with_toml_and_torch(
+            "[embedding]\nprovider = \"none\"\ndevice = \"cuda\"\n",
+            Some("torch-2.14.1+cpu.dist-info"),
+        );
+        super::verify_installation(vault.path()).expect("provider none verifies");
+    }
+
     #[test]
     fn verify_installation_rejects_missing_artifacts() {
-        // Intérprete ausente.
+        // Absent interpreter.
         let vault = installed_vault();
         std::fs::remove_file(
             vault
@@ -449,7 +547,7 @@ mod tests {
         assert_eq!(err, WizardError::PhaseFailed);
         assert!(tail.contains("python: missing"), "{tail}");
 
-        // Paquete ausente (el intérprete sigue en su sitio).
+        // Absent package (the interpreter stays in place).
         let vault = installed_vault();
         let site = vault
             .path()
@@ -460,7 +558,7 @@ mod tests {
         let (_, tail) = verify_error(vault.path());
         assert!(tail.contains("tepochcalli_mcp not found"), "{tail}");
 
-        // Config del runtime ausente.
+        // Absent runtime config.
         let vault = installed_vault();
         std::fs::remove_file(super::super::embedder_menu::config_path(vault.path()))
             .expect("remove config");

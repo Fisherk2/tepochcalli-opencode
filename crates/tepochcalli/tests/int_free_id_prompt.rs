@@ -1,11 +1,11 @@
-//! Gap 2 del auditor Phase 6.12: el prompt de id libre de AMBOS flujos (F6 y
-//! cambio C1–C3) solo SUGIERE el ejemplo de Granite 311m como texto — nunca
-//! vive en un slot `default` del input ni `selected` del menú (ADR-020 §4.1:
-//! sin default ni preselección de modelo).
+//! Gap 2 of the Phase 6.12 auditor: the free-id prompt of BOTH flows (F6 and
+//! the C1–C3 change) only SUGGESTS the Granite 311m example as text — it never
+//! lives in an `input` `default` slot nor a menu `selected` (ADR-020 §4.1:
+//! no model default nor preselection).
 //!
-//! Sin hijo y sin red: `tempfile` real, fakes compartidos (`TapUi`,
-//! `FakeProc`/`RecordingProc`, `FakeHttp` con `sha` no-hex que corta el flujo
-//! justo después del prompt).
+//! No child and no network: real `tempfile`, shared fakes (`TapUi`,
+//! `FakeProc`/`RecordingProc`, `FakeHttp` with a non-hex `sha` cutting the flow
+//! right after the prompt).
 
 mod common;
 
@@ -16,11 +16,11 @@ use tepochcalli::application::{run_embedder_change, ChangeDeps, ChangeOptions};
 use tepochcalli::domain::{CancelToken, WizardError};
 use tepochcalli::ports::{CommandRunner, Ui, NO_DEFAULT};
 
-/// El ejemplo que ADR-020 permite SUGERIR en el prompt (nunca preseleccionar).
+/// The example ADR-020 allows SUGGESTING in the prompt (never preselecting).
 const GRANITE_EXAMPLE: &str = "ibm-granite/granite-embedding-311m-multilingual-r2";
-/// Id tecleado por el test: cualquiera plausible sirve para llegar al prompt.
+/// Id typed by the test: any plausible one serves to reach the prompt.
 const FREE_ID: &str = "org/some-embed-model";
-/// Metadata HF que corta el flujo tras el prompt (gemelo del guard de sha).
+/// HF metadata cutting the flow after the prompt (twin of the sha guard).
 const SHA_MAIN: &str = "{\"sha\":\"main\"}";
 
 fn phase6_deps<'a>(
@@ -39,9 +39,9 @@ fn phase6_deps<'a>(
     }
 }
 
-/// Contrato del prompt de id libre en un flujo concreto: el ejemplo de
-/// Granite aparece SOLO como texto del prompt, el input va sin default y
-/// ninguna fila del menú del embedder queda preseleccionada.
+/// Free-id prompt contract in a concrete flow: the Granite example
+/// appears ONLY as prompt text, the input goes with no default and
+/// no row of the embedder menu is preselected.
 fn assert_free_id_prompt_contract(ui: &TapUi) {
     let events = ui.events();
 
@@ -55,16 +55,16 @@ fn assert_free_id_prompt_contract(ui: &TapUi) {
     assert_eq!(
         inputs.len(),
         1,
-        "un solo input de id libre, events: {events:?}"
+        "a single free-id input, events: {events:?}"
     );
     let (prompt, default) = inputs[0];
     assert!(
         prompt.contains(GRANITE_EXAMPLE),
-        "el prompt sugiere el ejemplo de Granite 311m, got: {prompt}"
+        "the prompt suggests the Granite 311m example, got: {prompt}"
     );
     assert_eq!(
         default, &None,
-        "el input no puede llevar un model id en el slot default, got: {default:?}"
+        "the input cannot carry a model id in the default slot, got: {default:?}"
     );
 
     let selects: Vec<(&Vec<String>, usize)> = events
@@ -78,36 +78,36 @@ fn assert_free_id_prompt_contract(ui: &TapUi) {
             _ => None,
         })
         .collect();
-    assert!(!selects.is_empty(), "el menú del embedder debe preguntarse");
+    assert!(!selects.is_empty(), "the embedder menu must be asked");
     for (options, default) in selects {
         assert_eq!(
             default, NO_DEFAULT,
-            "sin fila preseleccionada en el menú, options: {options:?}"
+            "no preselected row in the menu, options: {options:?}"
         );
         assert!(
             options
                 .iter()
                 .all(|option| !option.contains(GRANITE_EXAMPLE) && !option.contains("311m")),
-            "Granite solo vive en el prompt, no como fila del menú: {options:?}"
+            "Granite only lives in the prompt, not as a menu row: {options:?}"
         );
     }
 }
 
-/// F6 (menú de instalación) y el cambio C1–C3 comparten el contrato del prompt:
-/// ejemplo en el texto, cero default en el input, cero preselección en el menú.
+/// F6 (install menu) and the C1–C3 change share the prompt contract:
+/// example in the text, zero default in the input, zero preselection in the menu.
 #[test]
 fn el_prompt_de_id_libre_sugiere_granite_sin_default_en_f6_y_cambio() {
-    // --- F6: fila CPU → id libre → rechazo por sha no-hex → menú → fin. ---
+    // --- F6: CPU row → free id → rejection by non-hex sha → menu → end. ---
     let ui = TapUi::new(vec![0, 2], vec![FREE_ID.to_string()]);
     let host = host_16gb();
     let proc = FakeProc::scripted([]);
     let http = http_serving(FREE_ID, SHA_MAIN);
     let vault = tempfile::tempdir().expect("vault fixture");
     run_phase6(&phase6_deps(&ui, &host, &proc, &http), vault.path())
-        .expect("rechazo + «configurar después» completa F6 sin spawn");
+        .expect("rejection + 'configure later' completes F6 with no spawn");
     assert_free_id_prompt_contract(&ui);
 
-    // --- Cambio C1–C3: mismo prompt, mismo contrato; el sha malo aborta. ---
+    // --- C1–C3 change: same prompt, same contract; the bad sha aborts. ---
     let vault = tempfile::tempdir().expect("vault fixture");
     let ui = TapUi::new(vec![0], vec![FREE_ID.to_string()]);
     let proc = RecordingProc::scripted([]);
@@ -122,11 +122,11 @@ fn el_prompt_de_id_libre_sugiere_granite_sin_default_en_f6_y_cambio() {
         non_interactive: true,
     };
     let err = run_embedder_change(&deps, vault.path(), &ChangeOptions { confirm: true })
-        .expect_err("un sha no-hex aborta el cambio tras el prompt");
+        .expect_err("a non-hex sha aborts the change after the prompt");
     assert_eq!(err, WizardError::ModelInvalid);
     assert!(
         proc.calls().is_empty(),
-        "cero spawns tras el prompt, argv: {:?}",
+        "zero spawns after the prompt, argv: {:?}",
         proc.calls()
     );
     assert_free_id_prompt_contract(&ui);

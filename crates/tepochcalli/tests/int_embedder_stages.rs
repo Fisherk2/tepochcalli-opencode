@@ -1,22 +1,21 @@
-//! S5: Change Embedder C1–C3 y Delete D1–D3 (ADR-023 §4.5, acumulación).
-//! Tier `int_`: FS real (`tempfile`), fakes de los ports (`RecordingProc`,
-//! `FakeHttp`, `TapUi`) y ni un spawn del binario; el HEAD materializado ⇒ cero
-//! llamadas al subprocess.
+//! S5: Change Embedder C1–C2 and Change milestones/gate (ADR-023 §4.5,
+//! accumulation). Tier `int_`: real FS (`tempfile`), port fakes (`RecordingProc`,
+//! `FakeHttp`, `TapUi`) and not a single binary spawn; the materialized HEAD ⇒ zero
+//! subprocess calls.
 
 mod common;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use common::hf::{hf_meta, http_serving};
 use common::{
     cmd_ok, gate_ok, host_16gb, FakeHost, FakeHttp, LogSink, ProgressTapUi, RecordingProc, TapUi,
 };
-use tepochcalli::application::embedder_menu::{preselect_choice, preselect_model};
+use tepochcalli::application::embedder_menu::preselect_model;
 use tepochcalli::application::{
-    format_gb, list_snapshots, run_embedder_change, ChangeDeps, ChangeOptions, ChangeOutcome,
+    list_snapshots, run_embedder_change, ChangeDeps, ChangeOptions, ChangeOutcome,
 };
-use tepochcalli::domain::{CancelToken, EmbedderChoice, Stage, WizardError};
+use tepochcalli::domain::{CancelToken, Stage, WizardError};
 use tepochcalli::ports::{CommandOutput, CommandRunner, Ui};
 
 const OLD_MODEL: &str = "paraphrase-multilingual-MiniLM-L12-v2";
@@ -25,10 +24,10 @@ const OLD_SHA: &str = "1111111111111111111111111111111111111111";
 const NEW_SHA: &str = "2222222222222222222222222222222222222222";
 
 fn tmp() -> tempfile::TempDir {
-    tempfile::tempdir().expect("tempdir para fixtures de S5")
+    tempfile::tempdir().expect("tempdir for S5 fixtures")
 }
 
-/// Vault con TOML local y snapshots `<slug>@<sha>` con pesos (el peso sale de la metadata).
+/// Vault with a local TOML and `<slug>@<sha>` snapshots with weights (the weight comes from the metadata).
 fn vault_with(model: &str, snapshots: &[(&str, &str, usize)]) -> tempfile::TempDir {
     let vault = tmp();
     let rt = vault.path().join(".tepochcalli");
@@ -74,8 +73,8 @@ fn confirmed() -> ChangeOptions {
     ChangeOptions { confirm: true }
 }
 
-/// C1 lista nombre, directorio y peso en GB con badge `update` (solo
-/// metadata, sin spawns); el panel marca el activo.
+/// C1 lists name, directory and weight in GB with the `update` badge (only
+/// metadata, no spawns); the panel marks the active one.
 #[test]
 fn c1_lists_snapshots_with_badges_without_spawning() {
     let vault = old_vault();
@@ -85,27 +84,25 @@ fn c1_lists_snapshots_with_badges_without_spawning() {
     assert_eq!(
         entries[0].name,
         format!("{OLD_MODEL}@{OLD_SHA}"),
-        "el snapshot es `<slug>@<sha>`"
+        "the snapshot is `<slug>@<sha>`"
     );
     assert_eq!(
         entries[0].dir,
         models.join(format!("{OLD_MODEL}@{OLD_SHA}"))
     );
     assert_eq!(
-        entries[0].bytes, 2_500_002,
-        "peso + config.json del fixture"
+        entries[0].bytes, 2_500_000,
+        "preferred-format weight only (ADR-036): config.json never counts"
     );
-    assert_eq!(format_gb(2_500_000), "0.00 GB");
-    assert_eq!(format_gb(1_500_000_000), "1.50 GB");
 }
 
-/// C2 acumula: el snapshot viejo sobrevive y el TOML apunta al nuevo (vía `--model` con revisión).
+/// C2 accumulates: the old snapshot survives and the TOML points to the new one (via `--model` with a revision).
 #[test]
 fn c2_accumulates_the_old_snapshot_and_updates_the_toml() {
     let vault = old_vault();
     preselect_model(vault.path(), NEW_MODEL, Some(NEW_SHA), None, &host_16gb());
     let ui = TapUi::new(vec![], vec![]);
-    // Sin red no hay metadata que servir: el pin explícito la hace innecesaria.
+    // With no network there is no metadata to serve: the explicit pin makes it unnecessary.
     let http = FakeHttp::new(HashMap::new());
     let proc = RecordingProc::scripted([cmd_ok("")]);
     let host = host_16gb();
@@ -117,7 +114,7 @@ fn c2_accumulates_the_old_snapshot_and_updates_the_toml() {
 
     let report = match outcome {
         ChangeOutcome::Changed(report) => report,
-        ChangeOutcome::Deleted(_) => panic!("un modelo nuevo es cambio, no borrado"),
+        ChangeOutcome::Deleted(_) => panic!("a new model is a change, not a deletion"),
     };
     assert_eq!(report.model, NEW_MODEL);
     assert_eq!(report.revision.as_deref(), Some(NEW_SHA));
@@ -126,87 +123,54 @@ fn c2_accumulates_the_old_snapshot_and_updates_the_toml() {
     assert_eq!(
         report.dest,
         Some(models.join(format!("{}@{NEW_SHA}", NEW_MODEL.replace('/', "__")))),
-        "el reporte nombra el snapshot descargado"
+        "the report names the downloaded snapshot"
     );
     assert!(
         models
             .join(format!("{OLD_MODEL}@{OLD_SHA}"))
             .join("model.safetensors")
             .is_file(),
-        "acumulación D-015: el snapshot viejo sobrevive, sin GC"
+        "accumulation D-015: the old snapshot survives, no GC"
     );
     let body = std::fs::read_to_string(vault.path().join(".tepochcalli/tepochcalli.toml"))
-        .expect("config escrita en C3");
+        .expect("config written in C3");
     assert!(
         body.contains(NEW_MODEL),
-        "C3 actualiza el modelo, got:\n{body}"
+        "C3 updates the model, got:\n{body}"
     );
-    assert!(body.contains(NEW_SHA), "C3 pinea la revisión, got:\n{body}");
+    assert!(body.contains(NEW_SHA), "C3 pins the revision, got:\n{body}");
     assert!(
         body.contains("device = \"cpu\""),
-        "C3 conserva el device, got:\n{body}"
+        "C3 preserves the device, got:\n{body}"
     );
-    // F7: aviso y scan viven en el log, no en paneles.
+    // F7: notice and scan live in the log, not in panels.
     let log = sink.text();
     assert!(
         log.contains("index_refresh"),
-        "el aviso por log: índice obsoleto hasta `index_refresh`, got:\n{log}"
+        "the log notice: stale index until `index_refresh`, got:\n{log}"
     );
     assert!(
         log.contains("[update]") && log.contains("(active)"),
-        "C1 lista por log con badge y marca del activo, got:\n{log}"
+        "C1 lists via log with badge and active mark, got:\n{log}"
     );
     let calls = proc.calls();
-    assert_eq!(calls.len(), 1, "una sola descarga, got: {calls:?}");
-    assert_eq!(calls[0].program, "uvx", "el `uvx` del host");
+    assert_eq!(calls.len(), 1, "a single download, got: {calls:?}");
+    assert_eq!(calls[0].program, "uvx", "the host's `uvx`");
     assert!(
         calls[0].args.iter().any(|arg| arg == NEW_MODEL),
-        "descarga el modelo nuevo, got: {:?}",
+        "downloads the new model, got: {:?}",
         calls[0].args
     );
 }
 
-/// C3 solo reescribe `[embedding]`: un `[chunking]` a mano (valores y
-/// comentario incluidos) sobrevive verbatim al cambio de embedder.
-#[test]
-fn c3_preserves_a_handwritten_chunking_section_verbatim() {
-    let vault = old_vault();
-    let toml = vault.path().join(".tepochcalli/tepochcalli.toml");
-    let mut before = std::fs::read_to_string(&toml).expect("toml fixture");
-    before.push_str("\n[chunking]\nmax_chunk_size = 1024  # nota del dueño\noverlap = 128\n");
-    std::fs::write(&toml, &before).expect("toml con chunking a mano");
-
-    preselect_model(vault.path(), NEW_MODEL, Some(NEW_SHA), None, &host_16gb());
-    let ui = TapUi::new(vec![], vec![]);
-    let http = FakeHttp::new(HashMap::new());
-    let proc = RecordingProc::scripted([cmd_ok("")]);
-    let host = host_16gb();
-    let deps = deps(&ui, &host, &proc, &http);
-    run_embedder_change(&deps, vault.path(), &confirmed()).expect("cambio");
-
-    let body = std::fs::read_to_string(&toml).expect("config escrita en C3");
-    assert!(
-        body.contains(NEW_MODEL),
-        "C3 apunta al modelo nuevo, got:\n{body}"
-    );
-    assert!(
-        body.contains("[chunking]\nmax_chunk_size = 1024  # nota del dueño\noverlap = 128\n"),
-        "el chunking a mano sobrevive verbatim, got:\n{body}"
-    );
-    assert!(
-        !body.contains("1536"),
-        "sin default pisando lo a mano, got:\n{body}"
-    );
-}
-
-/// Elegir el SHA que ya es HEAD ⇒ cero re-descarga (destino materializado, sin subprocess).
+/// Choosing the SHA that is already HEAD ⇒ zero re-download (materialized destination, no subprocess).
 #[test]
 fn head_already_materialized_means_zero_download() {
     let vault = vault_with(NEW_MODEL, &[(NEW_MODEL, NEW_SHA, 10)]);
     preselect_model(vault.path(), NEW_MODEL, Some(NEW_SHA), None, &host_16gb());
     let ui = TapUi::new(vec![], vec![]);
     let http = FakeHttp::new(HashMap::new());
-    // Guion vacío: cualquier spawn revienta el test.
+    // Empty script: any spawn blows up the test.
     let proc = RecordingProc::scripted([]);
     let host = host_16gb();
     let deps = deps(&ui, &host, &proc, &http);
@@ -218,12 +182,12 @@ fn head_already_materialized_means_zero_download() {
             assert!(!report.downloaded, "HEAD materializado ⇒ cero re-descarga");
             assert_eq!(report.revision.as_deref(), Some(NEW_SHA));
         }
-        ChangeOutcome::Deleted(_) => panic!("un modelo local es cambio, no borrado"),
+        ChangeOutcome::Deleted(_) => panic!("a local model is a change, not a deletion"),
     }
-    assert!(proc.calls().is_empty(), "reutilizar no spawnea");
+    assert!(proc.calls().is_empty(), "reusing does not spawn");
 }
 
-/// P0-1: un destino con solo `config.json` (descarga parcial, SIGKILL) NO se
+/// P0-1: a destination with only `config.json` (partial download, SIGKILL) is NOT
 /// reutiliza: C2 vuelve a descargar.
 #[test]
 fn partial_snapshot_with_only_config_downloads_again() {
@@ -247,20 +211,20 @@ fn partial_snapshot_with_only_config_downloads_again() {
         ChangeOutcome::Changed(report) => {
             assert!(
                 report.downloaded,
-                "solo config.json ⇒ no está materializado, se descarga"
+                "only config.json ⇒ it is not materialized, it downloads"
             );
         }
-        ChangeOutcome::Deleted(_) => panic!("un modelo local es cambio, no borrado"),
+        ChangeOutcome::Deleted(_) => panic!("a local model is a change, not a deletion"),
     }
     assert_eq!(
         proc.calls().len(),
         1,
-        "el parcial fuerza la descarga de C2: {:?}",
+        "the partial forces C2's download: {:?}",
         proc.calls()
     );
 }
 
-/// Sin `--confirm` el cambio explica y no muta nada (TOML byte-idéntico, sin snapshot, sin spawns).
+/// Without `--confirm` the change explains and mutates nothing (byte-identical TOML, no snapshot, no spawns).
 #[test]
 fn change_without_confirm_mutates_nothing() {
     let vault = old_vault();
@@ -275,13 +239,13 @@ fn change_without_confirm_mutates_nothing() {
 
     let sink = LogSink::install();
     let err = run_embedder_change(&deps, vault.path(), &ChangeOptions { confirm: false })
-        .expect_err("sin --confirm no hay cambio");
+        .expect_err("with no --confirm there is no change");
     LogSink::uninstall();
     assert_eq!(err, WizardError::UserAborted);
     assert_eq!(
         std::fs::read(vault.path().join(".tepochcalli/tepochcalli.toml")).expect("toml"),
         before,
-        "el TOML queda byte-idéntico"
+        "the TOML stays byte-identical"
     );
     assert_eq!(
         list_snapshots(&vault.path().join(".tepochcalli/models"))
@@ -292,278 +256,27 @@ fn change_without_confirm_mutates_nothing() {
             .into_iter()
             .map(|entry| entry.name)
             .collect::<Vec<_>>(),
-        "ningún snapshot nuevo"
+        "no new snapshot"
     );
-    assert!(proc.calls().is_empty(), "sin --confirm no hay descarga");
-    // F7: el aviso va por log (antes panel «Change warning»).
+    assert!(
+        proc.calls().is_empty(),
+        "with no --confirm there is no download"
+    );
+    // F7: the notice goes via log (formerly the "Change warning" panel).
     let log = sink.text();
     assert!(
         log.contains("--confirm"),
-        "el log nombra el flag, got:\n{log}"
+        "the log names the flag, got:\n{log}"
     );
     let titles: Vec<String> = ui.panels().into_iter().map(|(title, _)| title).collect();
     assert!(
         !titles.iter().any(|title| title == "Change warning"),
-        "sin panel titulado in-bar (F7): {titles:?}"
+        "no titled in-bar panel (F7): {titles:?}"
     );
 }
 
-/// Ruta con menú V-10/V-11: fila CPU + id tecleado, metadata por HTTP fake y descarga fake.
-#[test]
-fn change_through_the_menu_downloads_and_accumulates() {
-    let vault = old_vault();
-    let ui = TapUi::new(vec![0], vec![NEW_MODEL.to_string()]);
-    let http = http_serving(NEW_MODEL, &hf_meta(NEW_SHA));
-    let proc = RecordingProc::scripted([cmd_ok("")]);
-    let host = host_16gb();
-    let deps = deps(&ui, &host, &proc, &http);
-
-    let outcome = run_embedder_change(&deps, vault.path(), &confirmed()).expect("cambio");
-
-    match outcome {
-        ChangeOutcome::Changed(report) => {
-            assert_eq!(report.model, NEW_MODEL);
-            assert!(report.downloaded);
-        }
-        ChangeOutcome::Deleted(_) => panic!("la fila CPU es cambio, no borrado"),
-    }
-    assert!(
-        vault
-            .path()
-            .join(".tepochcalli/models")
-            .join(format!("{OLD_MODEL}@{OLD_SHA}"))
-            .is_dir(),
-        "el viejo sobrevive al cambio por menú"
-    );
-    let calls = proc.calls();
-    assert_eq!(calls.len(), 1, "una descarga, got: {calls:?}");
-    assert!(
-        calls[0]
-            .args
-            .windows(2)
-            .any(|pair| pair == ["--revision", NEW_SHA]),
-        "pineada al SHA de la metadata, got: {:?}",
-        calls[0].args
-    );
-}
-
-/// D1–D3 local: D2 borra el snapshot activo, D3 vacía la config y V-17 nombra lo eliminado,
-/// su ubicación, lo que queda y sugiere volver a Change Embedder.
-#[test]
-fn delete_removes_the_active_snapshot_and_clears_the_toml() {
-    let vault = vault_with(
-        OLD_MODEL,
-        &[(OLD_MODEL, OLD_SHA, 10), (NEW_MODEL, NEW_SHA, 10)],
-    );
-    preselect_choice(EmbedderChoice::ConfigureLater, &host_16gb());
-    let ui = TapUi::new(vec![], vec![]);
-    let http = FakeHttp::new(HashMap::new());
-    let proc = RecordingProc::scripted([]);
-    let host = host_16gb();
-    let deps = deps(&ui, &host, &proc, &http);
-
-    let sink = LogSink::install();
-    let outcome = run_embedder_change(&deps, vault.path(), &confirmed()).expect("borrado");
-    LogSink::uninstall();
-
-    let report = match outcome {
-        ChangeOutcome::Deleted(report) => report,
-        ChangeOutcome::Changed(_) => panic!("ConfigureLater es borrado"),
-    };
-    assert_eq!(report.deleted.len(), 1);
-    assert!(
-        report.deleted[0]
-            .to_string_lossy()
-            .contains(&format!("{OLD_MODEL}@{OLD_SHA}")),
-        "D2 borra el snapshot activo, got: {:?}",
-        report.deleted
-    );
-    assert!(
-        !vault
-            .path()
-            .join(".tepochcalli/models")
-            .join(format!("{OLD_MODEL}@{OLD_SHA}"))
-            .exists(),
-        "el snapshot activo desaparece"
-    );
-    assert!(
-        vault
-            .path()
-            .join(".tepochcalli/models")
-            .join(format!("{}@{NEW_SHA}", NEW_MODEL.replace('/', "__")))
-            .is_dir(),
-        "los demás snapshots sobreviven"
-    );
-    assert_eq!(
-        report.remaining,
-        vec![format!("{}@{NEW_SHA}", NEW_MODEL.replace('/', "__"))],
-        "V-17 coincide con D1 menos lo borrado"
-    );
-    // F7: el scan D1 va por log (antes panel titulado con el literal).
-    let log = sink.text();
-    assert!(
-        log.contains(OLD_MODEL) && log.contains(&NEW_MODEL.replace('/', "__")),
-        "D1 listó ambos snapshots por log, got:\n{log}"
-    );
-    assert!(
-        log.contains(&format!("{OLD_MODEL}@{OLD_SHA}")) && log.contains(".tepochcalli/models"),
-        "el scan nombra el snapshot eliminado y su ubicación, got:\n{log}"
-    );
-    let body = std::fs::read_to_string(vault.path().join(".tepochcalli/tepochcalli.toml"))
-        .expect("config tras D3");
-    assert!(
-        body.contains("provider = \"none\""),
-        "D3 vacía, got:\n{body}"
-    );
-    assert!(
-        !body.contains(OLD_MODEL),
-        "sin rastro del modelo, got:\n{body}"
-    );
-    // F7/F8: ni el scan titulado ni el panel de cierre internos existen;
-    // el cierre visible es el reporte + la línea stdout/V-17 del caller.
-    let titles: Vec<String> = ui.panels().into_iter().map(|(title, _)| title).collect();
-    assert!(
-        !titles.contains(&"Scanning installed models…".to_string()),
-        "D1 ya no es panel titulado, got: {titles:?}"
-    );
-    assert!(
-        !titles.contains(&"Delete complete".to_string()),
-        "sin panel de cierre interno (F8), got titles: {titles:?}"
-    );
-}
-
-/// P1: si el `none` no se puede escribir, D2 no corre y el snapshot sobrevive.
-#[test]
-fn failed_none_write_leaves_the_snapshot_intact() {
-    let vault = old_vault();
-    // Un `.tmp` que es directorio hace fallar `write_private` sin tocar el TOML.
-    std::fs::create_dir_all(vault.path().join(".tepochcalli/tepochcalli.toml.tmp"))
-        .expect("tmp blocker");
-    preselect_choice(EmbedderChoice::ConfigureLater, &host_16gb());
-    let ui = TapUi::new(vec![], vec![]);
-    let http = FakeHttp::new(HashMap::new());
-    let proc = RecordingProc::scripted([]);
-    let host = host_16gb();
-    let deps = deps(&ui, &host, &proc, &http);
-
-    let err = run_embedder_change(&deps, vault.path(), &confirmed())
-        .expect_err("escribir `none` falla antes de borrar");
-    assert_eq!(err, WizardError::PermissionDenied);
-    assert!(
-        vault
-            .path()
-            .join(".tepochcalli/models")
-            .join(format!("{OLD_MODEL}@{OLD_SHA}"))
-            .is_dir(),
-        "sin `none` escrito, D2 no borra el snapshot"
-    );
-}
-
-/// P1: si D2 falla, la config ya dice `none` (coherente) y el snapshot queda.
-#[cfg(unix)]
-#[test]
-fn failed_delete_leaves_the_config_at_none() {
-    use std::os::unix::fs::PermissionsExt as _;
-
-    let vault = old_vault();
-    let models = vault.path().join(".tepochcalli/models");
-    let original = std::fs::metadata(&models).expect("models metadata");
-    let mut readonly = original.permissions();
-    readonly.set_mode(0o500);
-    std::fs::set_permissions(&models, readonly).expect("models readonly");
-    preselect_choice(EmbedderChoice::ConfigureLater, &host_16gb());
-    let ui = TapUi::new(vec![], vec![]);
-    let http = FakeHttp::new(HashMap::new());
-    let proc = RecordingProc::scripted([]);
-    let host = host_16gb();
-    let deps = deps(&ui, &host, &proc, &http);
-
-    let err = run_embedder_change(&deps, vault.path(), &confirmed())
-        .expect_err("D2 no puede desvincular el snapshot");
-    std::fs::set_permissions(&models, original.permissions()).expect("restore models mode");
-
-    assert_eq!(err, WizardError::PermissionDenied);
-    let body = std::fs::read_to_string(vault.path().join(".tepochcalli/tepochcalli.toml"))
-        .expect("config tras D3");
-    assert!(
-        body.contains("provider = \"none\""),
-        "el `none` ya está escrito cuando D2 falla, got:\n{body}"
-    );
-    assert!(
-        models.join(format!("{OLD_MODEL}@{OLD_SHA}")).is_dir(),
-        "el snapshot huérfano queda listado"
-    );
-}
-
-/// D con API: no hay snapshot que borrar; D3 vacía ID, proveedor Y `api_key`.
-#[test]
-fn delete_with_api_clears_the_key_and_keeps_snapshots() {
-    let vault = old_vault();
-    std::fs::write(
-        vault.path().join(".tepochcalli/tepochcalli.toml"),
-        "[embedding]\nprovider = \"litellm\"\nmodel = \"openai/text-embedding-3-small\"\napi_key = \"sk-secreta\"\n",
-    )
-    .expect("config api fixture");
-    preselect_choice(EmbedderChoice::ConfigureLater, &host_16gb());
-    let ui = TapUi::new(vec![], vec![]);
-    let http = FakeHttp::new(HashMap::new());
-    let proc = RecordingProc::scripted([]);
-    let host = host_16gb();
-    let deps = deps(&ui, &host, &proc, &http);
-
-    let outcome = run_embedder_change(&deps, vault.path(), &confirmed()).expect("borrado api");
-
-    match outcome {
-        ChangeOutcome::Deleted(report) => assert!(report.deleted.is_empty()),
-        ChangeOutcome::Changed(_) => panic!("ConfigureLater es borrado"),
-    }
-    assert!(
-        vault
-            .path()
-            .join(".tepochcalli/models")
-            .join(format!("{OLD_MODEL}@{OLD_SHA}"))
-            .is_dir(),
-        "sin snapshot local no hay nada que borrar"
-    );
-    let body = std::fs::read_to_string(vault.path().join(".tepochcalli/tepochcalli.toml"))
-        .expect("config tras D3");
-    assert!(
-        !body.contains("sk-secreta"),
-        "la clave no sobrevive, got:\n{body}"
-    );
-    assert!(!body.contains("openai"), "el ID tampoco, got:\n{body}");
-    assert!(body.contains("provider = \"none\""), "got:\n{body}");
-}
-
-/// D sin instalación: fallo tipado sin escribir nada (ni siquiera la config).
-#[test]
-fn delete_without_installation_fails_without_writing() {
-    let vault = tmp();
-    preselect_choice(EmbedderChoice::ConfigureLater, &host_16gb());
-    let ui = TapUi::new(vec![], vec![]);
-    let http = FakeHttp::new(HashMap::new());
-    let proc = RecordingProc::scripted([]);
-    let host = host_16gb();
-    let deps = deps(&ui, &host, &proc, &http);
-
-    let err = run_embedder_change(&deps, vault.path(), &confirmed()).expect_err("nada que borrar");
-    assert_eq!(err, WizardError::PhaseFailed);
-    assert!(
-        !vault.path().join(".tepochcalli").exists(),
-        "un borrado fallido no siembra runtime"
-    );
-}
-
-/// C1 sobre un `MODEL_DIR` ausente: lista vacía, sin fallo (el cambio puede estrenarlo).
-#[test]
-fn c1_with_missing_models_dir_lists_empty() {
-    let vault = tmp();
-    let entries = list_snapshots(&vault.path().join(".tepochcalli/models"));
-    assert!(entries.is_empty(), "sin dir no hay snapshots");
-}
-
-/// C1→C2→C3: tres hitos (etapa `C`), los tres avanzan, y el log ordena
-/// scan C1 → aviso (previo a C2); sin cierre interno (F7/F8).
+/// C1→C2→C3: three milestones (stage `C`), all three advance, and the log orders
+/// scan C1 → notice (prior to C2); no internal closing (F7/F8).
 #[test]
 fn change_declares_three_milestones_and_orders_c1_before_c3() {
     let vault = old_vault();
@@ -579,42 +292,42 @@ fn change_declares_three_milestones_and_orders_c1_before_c3() {
     LogSink::uninstall();
     assert!(
         matches!(outcome, ChangeOutcome::Changed(_)),
-        "un modelo nuevo es cambio"
+        "a new model is a change"
     );
 
-    // Hitos: UNA pantalla de tres pasos, etapa C, barra llena al terminar.
+    // Milestones: ONE three-step screen, stage C, full bar upon finishing.
     {
         let specs = ui.specs();
-        assert_eq!(specs.len(), 1, "una sola pantalla de hitos");
+        assert_eq!(specs.len(), 1, "a single milestone screen");
         assert_eq!(specs[0].title, "Changing embedder");
         assert_eq!(specs[0].steps, 3, "C1 + C2 + C3");
         assert_eq!(specs[0].stage, Some("C"));
     }
-    assert_eq!(ui.done()[0], 3, "los tres hitos avanzan");
+    assert_eq!(ui.done()[0], 3, "the three milestones advance");
 
-    // Orden observable en el log: el scan C1 abre → aviso (previo a C2).
-    // Sin paneles titulados ni cierre interno (F7/F8).
+    // Observable order in the log: the C1 scan opens → notice (prior to C2).
+    // No titled panels nor internal closing (F7/F8).
     let log = sink.text();
     let c1 = log
         .find(&format!("{OLD_MODEL}@{OLD_SHA}"))
-        .expect("el scan C1 abre el log");
+        .expect("the C1 scan opens the log");
     let aviso = log
         .find(&format!("Changing to {NEW_MODEL}"))
-        .expect("el aviso previo a C2 va por log");
-    assert!(c1 < aviso, "C1 → aviso en el log:\n{log}");
+        .expect("the pre-C2 notice goes via log");
+    assert!(c1 < aviso, "C1 → notice in the log:\n{log}");
     let titles: Vec<String> = ui.panels().into_iter().map(|(title, _)| title).collect();
     for banned in [Stage::C1.ui_label(), "Change warning", "Change complete"] {
         assert!(
             !titles.iter().any(|title| title == banned),
-            "sin panel titulado {banned:?} (F7/F8): {titles:?}"
+            "no titled {banned:?} panel (F7/F8): {titles:?}"
         );
     }
 }
 
-/// Shortcut declarado en S5 (BACKLOG 2026-12-08): Change NO corre el gate
-/// `test-embed` — C2 descarga directa y un modelo corrupto lo detecta
-/// `index_refresh` en el harness. Aserción de ausencia al estilo de
-/// `e2e_maintenance::reindex_external_provider_writes_null_dims_without_gate`.
+/// Shortcut declared in S5 (BACKLOG 2026-12-08): Change does NOT run the
+/// `test-embed` gate — C2 downloads directly and a corrupt model is detected by
+/// `index_refresh` in the harness. Absence assertion: no child
+/// of the change is the `embed-check` gate.
 #[test]
 fn change_never_spawns_the_test_embed_gate() {
     let vault = old_vault();
@@ -628,24 +341,24 @@ fn change_never_spawns_the_test_embed_gate() {
     let outcome = run_embedder_change(&deps, vault.path(), &confirmed()).expect("cambio");
     assert!(
         matches!(outcome, ChangeOutcome::Changed(_)),
-        "un modelo nuevo es cambio"
+        "a new model is a change"
     );
 
-    // Solo la descarga de C2 (el `uvx` del host): ningún hijo es `embed-check`.
+    // Only C2's download (the host's `uvx`): no child is `embed-check`.
     let calls = proc.calls();
-    assert_eq!(calls.len(), 1, "solo la descarga de C2, got: {calls:?}");
-    assert_eq!(calls[0].program, "uvx", "el `uvx` del host, no el venv");
+    assert_eq!(calls.len(), 1, "only C2's download, got: {calls:?}");
+    assert_eq!(calls[0].program, "uvx", "the host's `uvx`, not the venv");
     assert!(
         calls
             .iter()
             .all(|call| call.args.iter().all(|arg| arg != "embed-check")),
-        "Change no invoca el gate test-embed (el corrupto lo detecta \
+        "Change does not invoke the test-embed gate (the corrupt one is detected by \
          index_refresh), got: {calls:?}"
     );
 }
 
-/// Proc fake que materializa el snapshot cuando llega la descarga `uvx`:
-/// el gate verificado exige el snapshot en disco tras su `ok`.
+/// Fake proc materializing the snapshot when the `uvx` download arrives:
+/// the verified gate requires the snapshot on disk after its `ok`.
 struct DownloadMaterializes {
     inner: RecordingProc,
     dest: PathBuf,
@@ -677,62 +390,13 @@ fn create_venv_python(vault: &Path) {
         } else {
             "bin/python"
         });
-    std::fs::create_dir_all(python.parent().expect("padre del intérprete")).expect("venv fixture");
-    std::fs::write(python, b"fake-python").expect("intérprete fixture");
+    std::fs::create_dir_all(python.parent().expect("interpreter's parent")).expect("venv fixture");
+    std::fs::write(python, b"fake-python").expect("fixture interpreter");
 }
 
-/// Beta.13 (A): el escaneo C1 solo lista snapshots pineados; el bookkeeping
-/// que HF deja en la raíz de `MODEL_DIR` (su `HF_HOME`) no es un snapshot.
-#[test]
-fn c1_scan_ignores_hf_home_bookkeeping_junk() {
-    let vault = old_vault();
-    let models = vault.path().join(".tepochcalli/models");
-    for junk in [
-        ".agent_harnesses.json",
-        ".check_for_update_done",
-        ".check_for_skill_update_done",
-    ] {
-        std::fs::write(models.join(junk), b"x").expect("junk fixture");
-    }
-    for junk_dir in ["xet", ".cache"] {
-        std::fs::create_dir_all(models.join(junk_dir)).expect("junk dir fixture");
-    }
-
-    let names: Vec<String> = list_snapshots(&models)
-        .into_iter()
-        .map(|entry| entry.name)
-        .collect();
-    assert_eq!(
-        names,
-        vec![format!("{OLD_MODEL}@{OLD_SHA}")],
-        "solo el snapshot pineado es inventario"
-    );
-
-    // Y el log del C1 en una corrida real tampoco lo nombra.
-    preselect_model(vault.path(), NEW_MODEL, Some(NEW_SHA), None, &host_16gb());
-    let ui = TapUi::new(vec![], vec![]);
-    let http = FakeHttp::new(HashMap::new());
-    let proc = RecordingProc::scripted([cmd_ok("")]);
-    let host = host_16gb();
-    let deps = deps(&ui, &host, &proc, &http);
-    let sink = LogSink::install();
-    let outcome = run_embedder_change(&deps, vault.path(), &confirmed()).expect("cambio");
-    LogSink::uninstall();
-    assert!(matches!(outcome, ChangeOutcome::Changed(_)));
-    let log = sink.text();
-    assert!(
-        log.contains(&format!("{OLD_MODEL}@{OLD_SHA}")),
-        "C1 lista el pineado:\n{log}"
-    );
-    assert!(
-        !log.contains(".agent_harnesses"),
-        "el bookkeeping de HF no se lista como snapshot:\n{log}"
-    );
-}
-
-/// Beta.13 (A): con V-20 aceptado, C2 descarga UNA vez (uvx) y el gate
-/// `embed-check` corre offline contra el snapshot local; el probe de
-/// consentimiento sigue online. El TOML se escribe tras el gate ok.
+/// Beta.13 (A): with V-20 accepted, C2 downloads ONCE (uvx) and the `embed-check`
+/// gate runs offline against the local snapshot; the consent probe
+/// stays online. The TOML is written after the ok gate.
 #[test]
 fn c2_gate_child_runs_offline_after_snapshot_download() {
     let vault = old_vault();
@@ -742,7 +406,7 @@ fn c2_gate_child_runs_offline_after_snapshot_download() {
         .join(".tepochcalli/models")
         .join(format!("{}@{NEW_SHA}", NEW_MODEL.replace('/', "__")));
     preselect_model(vault.path(), NEW_MODEL, Some(NEW_SHA), None, &host_16gb());
-    let ui = TapUi::new(vec![1], vec![]); // V-20: «Probar Modelo Embebido»
+    let ui = TapUi::new(vec![1], vec![]); // V-20: "Test Embedded Model"
     let http = FakeHttp::new(HashMap::new());
     let recording = RecordingProc::scripted([cmd_ok(""), gate_ok(NEW_MODEL, 384, 650_000_000u64)]);
     let proc = DownloadMaterializes {
@@ -760,37 +424,37 @@ fn c2_gate_child_runs_offline_after_snapshot_download() {
         non_interactive: false,
     };
 
-    let outcome = run_embedder_change(&deps, vault.path(), &confirmed()).expect("cambio con gate");
+    let outcome = run_embedder_change(&deps, vault.path(), &confirmed()).expect("change with gate");
     match outcome {
         ChangeOutcome::Changed(report) => {
             assert!(report.downloaded, "destino nuevo ⇒ descarga C2");
         }
-        ChangeOutcome::Deleted(_) => panic!("un modelo nuevo es cambio, no borrado"),
+        ChangeOutcome::Deleted(_) => panic!("a new model is a change, not a deletion"),
     }
 
     let calls = proc.inner.calls();
     let uvx_calls = calls.iter().filter(|call| call.program == "uvx").count();
-    assert_eq!(uvx_calls, 1, "exactamente una descarga uvx, got: {calls:?}");
+    assert_eq!(uvx_calls, 1, "exactly one uvx download, got: {calls:?}");
     let gate = calls
         .iter()
         .find(|call| call.args.iter().any(|arg| arg == "embed-check"))
-        .expect("el gate corre tras V-20 aceptado");
+        .expect("the gate runs after V-20 accepted");
     for pair in [("HF_HUB_OFFLINE", "1"), ("TRANSFORMERS_OFFLINE", "1")] {
         assert!(
             gate.env.contains(&(pair.0.to_string(), pair.1.to_string())),
-            "el hijo del gate lleva {pair:?}: {:?}",
+            "the gate child carries {pair:?}: {:?}",
             gate.env
         );
     }
     let probes = proc.inner.probe_calls();
-    assert_eq!(probes.len(), 1, "el probe de consentimiento corre igual");
+    assert_eq!(probes.len(), 1, "the consent probe runs the same");
     assert!(
         !probes[0].env.iter().any(|(key, _)| key == "HF_HUB_OFFLINE"),
-        "el probe sigue online (metadata custom_code): {:?}",
+        "the probe stays online (custom_code metadata): {:?}",
         probes[0].env
     );
     let body = std::fs::read_to_string(vault.path().join(".tepochcalli/tepochcalli.toml"))
-        .expect("config escrita en C3 tras el gate");
-    assert!(body.contains(NEW_MODEL), "C3 escribe el modelo:\n{body}");
-    assert!(body.contains(NEW_SHA), "C3 pinea la revisión:\n{body}");
+        .expect("config written in C3 after the gate");
+    assert!(body.contains(NEW_MODEL), "C3 writes the model:\n{body}");
+    assert!(body.contains(NEW_SHA), "C3 pins the revision:\n{body}");
 }

@@ -1,37 +1,36 @@
-"""Handler de `convert_base64`: bytes en contexto → `.md` en disco → resumen (T10).
+"""`convert_base64` handler: in-context bytes → `.md` on disk → summary (T10).
 
-Mismo contrato que `convert_document` (ADR-009), pero la entrada son **bytes en
-base64** que el agente ya tiene en contexto: no hay ruta que validar como
-entrada, solo la pista de tipo y el destino. El cuerpo NUNCA cruza el wire: se
-escribe a disco y la respuesta es el resumen de 5 claves de `summary.py`.
-Convertir ≠ indexar (D49).
+Same contract as `convert_document` (ADR-009), but the input is **base64
+bytes** the agent already has in context: there is no path to validate as
+input, only the type hint and the destination. The body NEVER crosses the wire: it is
+written to disk and the response is the 5-key summary of `summary.py`.
+Converting ≠ indexing (D49).
 
-Contrato y precedencia, en orden:
+Contract and precedence, in order:
 
-1. **Pista de tipo obligatoria** (D38) — `format` o la extensión de `filename`;
-   sin pista (o con una fuera del catálogo) ⇒ `VALIDATION_ERROR`. Adivinar el
-   extractor convertiría bytes opacos en markdown plausible pero falso; el
-   error nombra `list_formats` para que el agente corrija la llamada.
-2. **Decodificación** — `base64.b64decode(..., validate=True)`; corrupto ⇒
-   `VALIDATION_ERROR` (nunca `INTERNAL`: es un argumento mal formado, D39).
-3. **Identidad** (D38) — `source_uri` = `filename` si vino; sin él,
-   `base64:<sha256-8>` de los bytes decodificados. La entrada tal como llegó,
-   nunca inventada.
-4. **Frontera B′** (D31) — `output_path` con `validate_destination`; omitido ⇒
+1. **Mandatory type hint** (D38) — `format` or the `filename` extension;
+   with no hint (or one outside the catalog) ⇒ `VALIDATION_ERROR`. Guessing the
+   extractor would turn opaque bytes into plausible but false markdown; the
+   error names `list_formats` so the agent corrects the call.
+2. **Decoding** — `base64.b64decode(..., validate=True)`; corrupt ⇒
+   `VALIDATION_ERROR` (never `INTERNAL`: it is a malformed argument, D39).
+3. **Identity** (D38) — `source_uri` = `filename` if given; without it,
+   `base64:<sha256-8>` of the decoded bytes. The input as it arrived,
+   never invented.
+4. **B′ boundary** (D31) — `output_path` with `validate_destination`; omitted ⇒
    `00-resources/<slug>.md`.
-5. **Conversión** — costura inyectada por el composition root (`tools/` no
-   importa markitdown). Markdown vacío ⇒ `SOURCE_UNREACHABLE` con `GUIDE_OCR` y
-   **sin** escribir parciales.
-6. **Escritura + resumen** — `writer.write_atomic` (idempotencia D66) y
-   `summary.build_summary` leído del fichero escrito.
+5. **Conversion** — seam injected by the composition root (`tools/` does not
+   import markitdown). Empty markdown ⇒ `SOURCE_UNREACHABLE` with `GUIDE_OCR` and
+   **without** writing partials.
+6. **Write + summary** — `writer.write_atomic` (D66 idempotence) and
+   `summary.build_summary` read from the written file.
 
-**OM-7:** los bytes son material **no confiado**: aquí solo se decodifican y se
-pasan al conversor; no se interpretan, ejecutan ni inyectan en ningún prompt.
+**OM-7:** the bytes are **untrusted** material: here they are only decoded and
+passed to the converter; they are not interpreted, executed nor injected into any prompt.
 """
 
 from __future__ import annotations
 
-import asyncio
 import base64
 import binascii
 import hashlib
@@ -46,11 +45,11 @@ from tepochcalli_mcp.tools._convert_tail import BytesConvert, destination_path, 
 logger = logging.getLogger(__name__)
 
 MAX_BASE64_CHARS: Final = 140_000_000
-"""Tope de `data` base64 (W-08): ~100 MB decodificados (4 chars → 3 bytes).
+"""Cap of base64 `data` (W-08): ~100 MB decoded (4 chars → 3 bytes).
 
-Los bytes viajan EN CONTEXTO del agente: sin tope, la decodificación sería un
-DoS de memoria en el proceso del vault. Documentos mayores van por `file:`
-(`convert_document`) — el disco nunca pasa por el wire.
+The bytes travel IN THE AGENT'S CONTEXT: with no cap, decoding would be a
+memory DoS in the vault process. Larger documents go via `file:`
+(`convert_document`) — disk never crosses the wire.
 """
 
 
@@ -64,12 +63,12 @@ async def convert_base64(
     vault_root: Callable[[], Path],
     convert: BytesConvert,
 ) -> dict[str, object]:
-    """Resumen de 5 claves del `.md` escrito — el cuerpo no viaja (D36).
+    """5-key summary of the written `.md` — the body does not travel (D36).
 
-    `convert` es la costura `convert_bytes(data, filename=…, extension=…,
-    source_uri=…)` del composition root; argumentos posicionales del contrato
-    MCP: `data`, `output_path?`, `format?`, `filename?`. La cola (fallos
-    tipados, vacío, escritura, resumen) vive en `tools/_convert_tail.py`.
+    `convert` is the `convert_bytes(data, filename=…, extension=…,
+    source_uri=…)` seam of the composition root; positional arguments of the
+    MCP contract: `data`, `output_path?`, `format?`, `filename?`. The tail (typed
+    failures, empty, write, summary) lives in `tools/_convert_tail.py`.
     """
     root = vault_root().resolve()
     try:
@@ -77,9 +76,9 @@ async def convert_base64(
         raw = _decode(data)
         digest = hashlib.sha256(raw).hexdigest()[:8]
         source_uri = filename or f"base64:{digest}"
-        # Sin `filename`, el slug sale de la MISMA identidad que `source_uri`
-        # (`base64-<sha256-8>`): reintentar escribe en el mismo destino y la
-        # idempotencia de D66 aplica.
+        # Without `filename`, the slug comes from the SAME identity as `source_uri`
+        # (`base64-<sha256-8>`): retrying writes to the same destination and
+        # D66 idempotence applies.
         slug = paths.slugify_uri(filename) if filename else f"base64-{digest}"
         target = paths.validate_destination(
             destination_path(output_path, slug, extension if format else ".md"),
@@ -88,8 +87,8 @@ async def convert_base64(
     except paths.VaultPathError as exc:
         return errors.validation_error(str(exc), exc.details)
     return await write_converted(
-        run_convert=lambda: asyncio.to_thread(
-            convert, raw, filename=filename, extension=extension, source_uri=source_uri
+        run_convert=lambda: convert(
+            raw, filename=filename, extension=extension, source_uri=source_uri
         ),
         target=target,
         source_uri=source_uri,
@@ -100,41 +99,41 @@ async def convert_base64(
 
 
 def _effective_extension(format: str | None, filename: str | None) -> str:
-    """Extensión que elige el extractor: `format`, o la del `filename` (D38).
+    """Extension the extractor chooses: `format`, or that of `filename` (D38).
 
-    Sin ninguna de las dos ⇒ `VaultPathError` que nombra `list_formats`: sin
-    pista markitdown no puede elegir convertidor (D38). Una pista fuera del
-    catálogo cae igual, con la lista del catálogo en `details` (D39).
+    With neither ⇒ `VaultPathError` naming `list_formats`: with no
+    hint markitdown cannot choose a converter (D38). A hint outside the
+    catalog falls the same way, with the catalog list in `details` (D39).
     """
     hint = formats.normalize_suffix(format or (Path(filename).suffix if filename else ""))
     if not hint:
         raise paths.VaultPathError(
-            "sin pista de tipo: pasa `format` o un `filename` con extensión "
-            "(consulta `list_formats` para el catálogo)",
+            "no type hint: pass `format` or a `filename` with an extension "
+            "(see `list_formats` for the catalog)",
             {"formats": list(formats.SUPPORTED_FORMATS)},
         )
     if not formats.is_supported(hint):
         raise paths.VaultPathError(
-            f"formato no soportado: {hint!r}", {"formats": list(formats.SUPPORTED_FORMATS)}
+            f"unsupported format: {hint!r}", {"formats": list(formats.SUPPORTED_FORMATS)}
         )
     return hint
 
 
 def _decode(data: str) -> bytes:
-    """Bytes del documento; base64 inválido o demasiado grande ⇒ `VaultPathError`.
+    """Document bytes; invalid or oversized base64 ⇒ `VaultPathError`.
 
-    W-08: el corte de tamaño es `VALIDATION_ERROR` nombando el tope — una
-    entrada de cientos de MB en contexto es una llamada mal formada, no un
-    fallo del server (D39), y decodificarla sería un auto-DoS.
+    W-08: the size cut is `VALIDATION_ERROR` naming the cap — an input of
+    hundreds of MB in context is a malformed call, not a server failure (D39),
+    and decoding it would be a self-DoS.
     """
     if len(data) > MAX_BASE64_CHARS:
         raise paths.VaultPathError(
-            f"base64 demasiado grande en `data`: {len(data)} chars superan el tope "
-            f"{MAX_BASE64_CHARS} (~100 MB decodificados); guarda el documento en el "
-            "vault (una raíz de `INDEXER_DIR`) y usa `convert_document`.",
+            f"base64 too large in `data`: {len(data)} chars exceed the "
+            f"{MAX_BASE64_CHARS} cap (~100 MB decoded); save the document in the "
+            "vault (an `INDEXER_DIR` root) and use `convert_document`.",
             {"field": "data", "chars": len(data), "limit_chars": MAX_BASE64_CHARS},
         )
     try:
         return base64.b64decode(data, validate=True)
     except (binascii.Error, ValueError) as exc:
-        raise paths.VaultPathError(f"base64 inválido en `data`: {exc}", {"field": "data"}) from None
+        raise paths.VaultPathError(f"invalid base64 in `data`: {exc}", {"field": "data"}) from None

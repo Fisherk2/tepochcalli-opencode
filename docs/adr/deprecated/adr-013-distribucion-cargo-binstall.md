@@ -1,170 +1,170 @@
-# ADR-013: Recomendar `cargo binstall` como canal de instalación del wizard
+# ADR-013: Recommend `cargo binstall` as the wizard's installation channel
 
 * **Status:** Accepted
 * **Date:** 2026-11-13
-* **Decision Makers:** Dueño del repo (decisión directa, 2026-11-13); Arquitecto (redacción)
-* **Consulted:** Documentación oficial de `cargo-binstall` (README/SUPPORT) y de cargo-dist (config reference, installers)
-* **Informed:** Usuarios finales (investigadores), CI de release, docs/APPFLOW.md §journey (d)
-* **Traceability:** [ADR-003](adr-003-distribucion-cargo-dist.md) (reemplazado en su **canal**, no en sus fundamentos), [spec-installer-wizard](../../specs/spec-installer-wizard.md), [docs/PRD.md](../../docs/PRD.md) F6, [docs/APPFLOW.md](../../docs/APPFLOW.md) §5, `crates/tepochcalli/dist.toml`
+* **Decision Makers:** Repo owner (direct decision, 2026-11-13); Architect (drafting)
+* **Consulted:** Official documentation of `cargo-binstall` (README/SUPPORT) and of cargo-dist (config reference, installers)
+* **Informed:** End users (researchers), release CI, docs/APPFLOW.md §journey (d)
+* **Traceability:** [ADR-003](adr-003-distribucion-cargo-dist.md) (replaced in its **channel**, not in its foundations), [spec-installer-wizard](../../specs/spec-installer-wizard.md), [docs/PRD.md](../../docs/PRD.md) F6, [docs/APPFLOW.md](../../docs/APPFLOW.md) §5, `crates/tepochcalli/dist.toml`
 
-> **Nota de alcance:** esta decisión la tomó el dueño del repo. **Reemplaza el canal de
-> ADR-003, no sus fundamentos**: cargo-dist sigue siendo el backend de release (matriz de
-> targets, artefactos, check-sums, `install.sh`/`install.ps1`) y ADR-004 (uv/venv) no cambia.
-> ADR-003 no se re-edita (es Accepted).
+> **Scope note:** this decision was taken by the repo owner. **It replaces ADR-003's channel,
+> not its foundations**: cargo-dist remains the release backend (target matrix,
+> artifacts, checksums, `install.sh`/`install.ps1`) and ADR-004 (uv/venv) does not change.
+> ADR-003 is not re-edited (it is Accepted).
 
 ## 1. Context and Problem Statement
 
-El canal que ADR-003 dejó como principal es un script (`curl -L …/install.sh | sh`) servido
-desde GitHub Releases. El dueño del repo considera ese camino un obstáculo real de adopción:
-el usuario objetivo (investigador sin perfil DevOps) **no debe tener que decidir qué
-ejecutar ni ver un `.sh`** antes de haber instalado nada. Al mismo tiempo, el dueño acepta
-explícitamente el coste de una dependencia adicional en el host —una toolchain de Rust— si
-con ella el camino de instalación se vuelve auditable y repetible.
+The channel ADR-003 left as the main one is a script (`curl -L …/install.sh | sh`) served
+from GitHub Releases. The repo owner considers that path a real adoption obstacle:
+the target user (a researcher with no DevOps profile) **must not have to decide what
+to execute nor see a `.sh`** before having installed anything. At the same time, the owner explicitly accepts
+the cost of an additional dependency on the host —a Rust toolchain— if
+with it the installation path becomes auditable and repeatable.
 
-¿Cuál es el canal recomendado de instalación del wizard `tepochcalli` en v1?
+What is the recommended installation channel for the `tepochcalli` wizard in v1?
 
 ## 2. Decision Drivers
 
-* **Confianza del usuario**: nada de «pipear un script a un shell» como primer paso.
-* **Descubribilidad y verificabilidad**: un registro con nombre `tepochcalli`, checksum del
-  crate y un índice auditado (crates.io) en lugar de una URL de release recordada de memoria.
-* **Sin compilación en el caso común**: `cargo binstall` descarga el binario precompilado de
-  la release en vez de compilar — el coste de Rust se paga una vez (toolchain) y no por
-  instalación.
-* **Coste de dependencia aceptado**: el dueño asume que el usuario tenga `cargo` (y
-  `cargo-binstall`) como requisito previo.
-* **Compatibilidad con lo ya construido**: `dist.toml` (targets, check-sums,
-  `installers = ["shell", "powershell"]`) y la regla one-version payload↔binario se conservan.
+* **User trust**: no "piping a script into a shell" as a first step.
+* **Discoverability and verifiability**: a registry with the name `tepochcalli`, the crate's checksum
+  and an audited index (crates.io) instead of a release URL remembered from memory.
+* **No compilation in the common case**: `cargo binstall` downloads the precompiled binary of the
+  release instead of compiling — the Rust cost is paid once (toolchain) and not per
+  installation.
+* **Accepted dependency cost**: the owner assumes the user has `cargo` (and
+  `cargo-binstall`) as a prerequisite.
+* **Compatibility with what is already built**: `dist.toml` (targets, checksums,
+  `installers = ["shell", "powershell"]`) and the payload↔binary one-version rule are kept.
 
 ## 3. Considered Options
 
-* **`cargo binstall tepochcalli` (crates.io + GitHub Releases)** — binstall lee el manifiesto
-  del crate en crates.io, resuelve el asset de la release y lo instala sin compilar (con
-  `cargo install` como último recurso).
-* **`shell`/`powershell` de cargo-dist (`curl | sh`, `irm | iex`)** — el camino de ADR-003;
-  cero toolchain, pero ejecuta un script descargado.
-* **npm (installer de cargo-dist)** — paquete npm con binarios precompilados; exige Node/npm
-  en el host y un token de publicación npm.
-* **Homebrew (installer de cargo-dist)** — fórmula en un tap propio; exige macOS/Linux con
-  Homebrew y un repositorio tap con token.
-* **msi (installer de cargo-dist)** — instalador Windows firmable; exige Windows, firma y
-  plantilla WiX.
-* **uv/PyPI (`uv tool install tepochcalli`)** — reutilizar el gestor que el wizard ya usa;
-  descartado: el wizard es Rust, no hay paquete Python que publicar, y añade otra toolchain.
+* **`cargo binstall tepochcalli` (crates.io + GitHub Releases)** — binstall reads the crate's manifest
+  on crates.io, resolves the release asset and installs it without compiling (with
+  `cargo install` as a last resort).
+* **cargo-dist's `shell`/`powershell` (`curl | sh`, `irm | iex`)** — ADR-003's path;
+  zero toolchain, but it executes a downloaded script.
+* **npm (cargo-dist installer)** — npm package with precompiled binaries; requires Node/npm
+  on the host and an npm publication token.
+* **Homebrew (cargo-dist installer)** — formula in its own tap; requires macOS/Linux with
+  Homebrew and a tap repository with a token.
+* **msi (cargo-dist installer)** — signable Windows installer; requires Windows, a signature and the
+  WiX template.
+* **uv/PyPI (`uv tool install tepochcalli`)** — reuse the manager the wizard already uses;
+  discarded: the wizard is Rust, there is no Python package to publish, and it adds another toolchain.
 
 ## 4. Decision Outcome
 
-**Chosen option: `cargo binstall tepochcalli` como canal recomendado**, con `shell` y
-`powershell` conservados como **fallback sin toolchain**. El razonamiento del dueño: si el
-único requisito extra es instalar `cargo`, el intercambio (toolchain por confianza y
-verificabilidad) es aceptable; binstall no ejecuta código arbitrario del instalador y
-verifica checksums — ventaja que el propio README de la herramienta contrasta con un
+**Chosen option: `cargo binstall tepochcalli` as the recommended channel**, with `shell` and
+`powershell` kept as a **fallback with no toolchain**. The owner's reasoning: if the
+only extra requirement is installing `cargo`, the exchange (toolchain for trust and
+verifiability) is acceptable; binstall executes no arbitrary installer code and
+verifies checksums — an advantage the tool's own README contrasts with a
 `curl … | sh`.
 
-Corrección de una premisa frecuente: **`bunx` sí acepta flags y `cargo binstall` no**. Binstall
-no reenvía argumentos al binario (instala y termina); el wizard se ejecuta como comando aparte.
+Correction of a frequent premise: **`bunx` does accept flags and `cargo binstall` does not**. Binstall
+does not forward arguments to the binary (it installs and ends); the wizard runs as a separate command.
 
 ### 4.1 Confirmation
 
-* `cargo publish --dry-run` del crate pasa con `description`/`license`/`repository`/`readme`
-  presentes (los añade otro calpulli en `crates/tepochcalli/Cargo.toml`).
-* Tras una release real, `cargo binstall tepochcalli` instala el binario en una máquina sin
-  toolchain de build y `tepochcalli install --vault <ruta>` completa las 8 fases.
-* **Estado de la evidencia: `declarado`.** `cargo binstall` **nunca se ha ejecutado contra un
-  release de este repo** y `release.yml` nunca ha corrido (**M6** sigue abierto en
-  [docs/TECH_DEBT.md](../../docs/TECH_DEBT.md)). Nada de lo anterior es una medición.
+* `cargo publish --dry-run` of the crate passes with `description`/`license`/`repository`/`readme`
+  present (added by another calpulli in `crates/tepochcalli/Cargo.toml`).
+* After a real release, `cargo binstall tepochcalli` installs the binary on a machine with no
+  build toolchain and `tepochcalli install --vault <path>` completes the 8 phases.
+* **Evidence state: `declarado`.** `cargo binstall` **has never been run against a
+  release of this repo** and `release.yml` has never run (**M6** remains open in
+  [docs/TECH_DEBT.md](../../docs/TECH_DEBT.md)). None of the above is a measurement.
 
 ## 5. Pros and Cons of the Options
 
-### `cargo binstall tepochcalli` (elegido)
+### `cargo binstall tepochcalli` (chosen)
 
-* ✅ **Pros:** sin scripts en el camino principal; checksum del crate y del asset; nombre
-  reservado y descubrible en crates.io; sin compilar en el caso común; el mismo binario que
-  entregan `install.sh`/`install.ps1`.
-* ⚠️ **Cons:** exige `cargo` en el host; dos pasos (instalar + `tepochcalli install`); si no
-  hay asset para el target (musl, ARMv7) cae a `cargo install` y compila, lo que exige linker;
-  el namespace de tags obliga a metadatos `pkg-url`; crates.io no permite borrar versiones.
-* ⚖️ **Neutral:** el orden de release se vuelve contractual (tag → assets → publish).
+* ✅ **Pros:** no scripts on the main path; checksum of the crate and of the asset; reserved,
+  discoverable name on crates.io; no compiling in the common case; the same binary that
+  `install.sh`/`install.ps1` deliver.
+* ⚠️ **Cons:** requires `cargo` on the host; two steps (install + `tepochcalli install`); with no
+  asset for the target (musl, ARMv7) it falls back to `cargo install` and compiles, which requires a linker;
+  the tag namespace forces `pkg-url` metadata; crates.io does not allow deleting versions.
+* ⚖️ **Neutral:** the release order becomes contractual (tag → assets → publish).
 
-### `shell`/`powershell` (fallback conservado)
+### `shell`/`powershell` (kept fallback)
 
-* ✅ **Pros:** cero toolchain; un solo paso; es el camino que ya declara `dist.toml`; sirve en
-  hosts corporativos sin Rust.
-* ⚠️ **Cons:** ejecuta un script remoto; el usuario debe inspeccionarlo; es exactamente lo que
-  el dueño quiere dejar de recomendar.
-* ⚖️ **Neutral:** sigue en la release y en `dist.toml`; no se retira.
+* ✅ **Pros:** zero toolchain; a single step; it is the path `dist.toml` already declares; it serves on
+  corporate hosts with no Rust.
+* ⚠️ **Cons:** it executes a remote script; the user must inspect it; it is exactly what
+  the owner wants to stop recommending.
+* ⚖️ **Neutral:** it stays in the release and in `dist.toml`; it is not retired.
 
 ### npm
 
-* ✅ **Pros:** `npx tepochcalli` familiar para el perfil JS; cargo-dist ya lo soporta
+* ✅ **Pros:** `npx tepochcalli` familiar to the JS profile; cargo-dist already supports it
   (`npm-scope`).
-* ⚠️ **Cons:** añade Node/npm al host del investigador (lo que ADR-003 ya rechazaba) más un
-  token npm; fuera de v1.
+* ⚠️ **Cons:** it adds Node/npm to the researcher's host (what ADR-003 already rejected) plus an
+  npm token; outside v1.
 
 ### Homebrew
 
-* ✅ **Pros:** UX excelente en macOS; cargo-dist lo soporta (`tap`, `formula`).
-* ⚠️ **Cons:** requiere un tap propio y su token; no cubre Linux sin Homebrew; fuera de v1.
+* ✅ **Pros:** excellent macOS UX; cargo-dist supports it (`tap`, `formula`).
+* ⚠️ **Cons:** requires its own tap and its token; it does not cover Linux without Homebrew; outside v1.
 
 ### msi
 
-* ✅ **Pros:** instalador nativo de Windows, instalable por GPO.
-* ⚠️ **Cons:** exige firma y plantilla WiX, y Windows es hoy `declarado` con verificación
-  pendiente (M6); fuera de v1.
+* ✅ **Pros:** native Windows installer, installable via GPO.
+* ⚠️ **Cons:** requires a signature and the WiX template, and Windows is today `declarado` with verification
+  pending (M6); outside v1.
 
 ### uv/PyPI
 
-* ✅ **Pros:** el host que ya completa el wizard tiene `uv` en `.tepochcalli/bin/`.
-* ⚠️ **Cons:** no existe paquete Python que publicar (el wizard es Rust); produce un canal más
-  que mantener para cero ganancia. Descartado.
+* ✅ **Pros:** the host that already completes the wizard has `uv` in `.tepochcalli/bin/`.
+* ⚠️ **Cons:** no Python package to publish exists (the wizard is Rust); it produces one more channel
+  to maintain for zero gain. Discarded.
 
 ## 6. Consequences
 
-Lo que cambia, sin maquillar:
+What changes, undressed:
 
-* **(a) Son dos pasos, no uno.** `cargo binstall tepochcalli` **instala** y termina;
-  `tepochcalli install --vault <ruta>` **configura** el vault. Binstall no reenvía flags al
-  binario, así que `--vault`, `--offline` y `--skip-model` van en el segundo comando. Quien
-  venga de `bunx` (que sí acepta flags) se equivoca si asume un one-liner con argumentos.
-* **(b) Requisito nuevo en el host:** `cargo` + `cargo-binstall`. Binstall se instala sin
-  `curl` con `cargo install cargo-binstall --locked` (documentado en su README). Si binstall
-  cae al fallback `cargo install`, además hace falta linker/compilador C en el host.
-* **(c) Cobertura por targets:** los 5 de `crates/tepochcalli/dist.toml`
-  (`x86_64`/`aarch64` Linux GNU, `x86_64`/`aarch64` macOS, `x86_64` Windows MSVC). Un target
-  fuera de esa lista (musl, ARMv7 Linux, Windows ARM64) **no tiene asset** y binstall compila.
-* **(d) Namespace de tags:** los releases se etiquetan `tepochcalli-v<version>`; binstall
-  busca por defecto `{ version }` o `v{ version }`, así que el crate necesita
-  `[package.metadata.binstall]` con `pkg-url` explícito. Sin ese bloque, binstall no encuentra
-  ningún asset y compila siempre (degradación silenciosa, no error).
-* **(e) Orden de release obligatorio:** tag → release con assets → `cargo publish`. Si se
-  publica primero, binstall resuelve el crate y no encuentra el asset de esa versión: compila
-  (o falla) justo en la ventana en que el usuario más lo nota.
-* **(f) `tepochcalli uninstall --vault <ruta>` no borra el binario.** Solo elimina
-  `.tepochcalli/` del vault; el ejecutable queda en `~/.cargo/bin/` y se retira con
-  `cargo uninstall tepochcalli`. Hay que decirlo en la salida del comando y en la doc.
-* **(g) crates.io es permanente:** una versión publicada no se borra ni se sobrescribe; solo se
-  puede `cargo yank`. Un error de empaquetado se corrige con una versión nueva.
-* **(h) Segundo camino sin binstall:** al estar publicado el crate,
-  `cargo install --locked tepochcalli` funciona en cualquier host con toolchain, aunque
-  `cargo-binstall` no exista.
+* **(a) They are two steps, not one.** `cargo binstall tepochcalli` **installs** and ends;
+  `tepochcalli install --vault <path>` **configures** the vault. Binstall does not forward flags to the
+  binary, so `--vault`, `--offline` and `--skip-model` go in the second command. Whoever
+  comes from `bunx` (which does accept flags) errs if they assume a one-liner with arguments.
+* **(b) New host requirement:** `cargo` + `cargo-binstall`. Binstall installs with no
+  `curl` via `cargo install cargo-binstall --locked` (documented in its README). If binstall
+  falls to the `cargo install` fallback, a linker/C compiler on the host is also needed.
+* **(c) Coverage by targets:** the 5 of `crates/tepochcalli/dist.toml`
+  (`x86_64`/`aarch64` Linux GNU, `x86_64`/`aarch64` macOS, `x86_64` Windows MSVC). A target
+  outside that list (musl, ARMv7 Linux, Windows ARM64) **has no asset** and binstall compiles.
+* **(d) Tag namespace:** releases are tagged `tepochcalli-v<version>`; binstall
+  looks by default for `{ version }` or `v{ version }`, so the crate needs
+  `[package.metadata.binstall]` with explicit `pkg-url`. With no such block, binstall finds no
+  asset at all and always compiles (silent degradation, not an error).
+* **(e) Mandatory release order:** tag → release with assets → `cargo publish`. If it is published
+  first, binstall resolves the crate and finds no asset of that version: it compiles
+  (or fails) exactly in the window when the user notices it most.
+* **(f) `tepochcalli uninstall --vault <path>` does not delete the binary.** It only removes
+  `.tepochcalli/` from the vault; the executable stays in `~/.cargo/bin/` and is retired with
+  `cargo uninstall tepochcalli`. It must be said in the command output and in the docs.
+* **(g) crates.io is permanent:** a published version is neither deleted nor overwritten; it can only
+  be `cargo yank`ed. A packaging error is fixed with a new version.
+* **(h) Second path with no binstall:** with the crate published,
+  `cargo install --locked tepochcalli` works on any host with a toolchain, even if
+  `cargo-binstall` does not exist.
 
 ## 7. Related Decisions
 
-* [ADR-003](adr-003-distribucion-cargo-dist.md) — se mantiene: cargo-dist sigue generando los
-  artefactos y los installers `shell`/`powershell`. Esta ADR cambia **qué canal se recomienda**.
-* [ADR-004](adr-004-uv-venv-aislado.md) — el wizard sigue booteando `uv`; instalar el wizard
-  con cargo no cambia nada del runtime del vault.
-* [spec-installer-wizard](../../specs/spec-installer-wizard.md) §Enmienda 2026-11-13 — fases, flags y
-  orden de los dos pasos.
+* [ADR-003](adr-003-distribucion-cargo-dist.md) — kept: cargo-dist keeps generating the
+  artifacts and the `shell`/`powershell` installers. This ADR changes **which channel is recommended**.
+* [ADR-004](adr-004-uv-venv-aislado.md) — the wizard keeps bootstrapping `uv`; installing the wizard
+  with cargo changes nothing about the vault runtime.
+* [spec-installer-wizard](../../specs/spec-installer-wizard.md) §Amendment 2026-11-13 — phases, flags and
+  order of the two steps.
 
 ## 8. Compliance and Review
 
-* **Success metrics:** `cargo binstall tepochcalli` instala y el wizard completa las 8 fases en
-  las plataformas con asset, medido en una release real (hoy `declarado`).
+* **Success metrics:** `cargo binstall tepochcalli` installs and the wizard completes the 8 phases on
+  the platforms with an asset, measured on a real release (today `declarado`).
 * **Next review date:** 2027-05-13
-* **Revisit triggers:** el crate se queda sin publicar o despublicado (yank) → revisar el canal
-  recomendado; aparición de usuarios sin toolchain que abandonen la instalación → reevaluar
-  `shell` como principal; activación de npm/homebrew/msi (solo exige token, no ADR nuevo).
+* **Revisit triggers:** the crate stays unpublished or is unpublished (yank) → review the recommended
+  channel; appearance of users with no toolchain abandoning the installation → reevaluate
+  `shell` as the main one; activation of npm/homebrew/msi (only requires a token, no new ADR).
 
 ## References
 
@@ -174,9 +174,9 @@ Lo que cambia, sin maquillar:
   <https://axodotdev.github.io/cargo-dist/book/installers/npm.html> ·
   <https://axodotdev.github.io/cargo-dist/book/installers/homebrew.html>
 * cargo-binstall — README: <https://github.com/cargo-bins/cargo-binstall>
-* cargo-binstall — SUPPORT (metadatos `pkg-url`/`bin-dir`): <https://github.com/cargo-bins/cargo-binstall/blob/main/SUPPORT.md>
+* cargo-binstall — SUPPORT (`pkg-url`/`bin-dir` metadata): <https://github.com/cargo-bins/cargo-binstall/blob/main/SUPPORT.md>
 * Cargo Book — Publishing on crates.io: <https://doc.rust-lang.org/cargo/reference/publishing.html>
-* M6 (release nunca ejecutado): [docs/TECH_DEBT.md](../../docs/TECH_DEBT.md)
+* M6 (release never executed): [docs/TECH_DEBT.md](../../docs/TECH_DEBT.md)
 
 ---
-*Formato basado en [MADR v4.0](https://adr.github.io/madr/), igual que [adr-template.md](adr-template.md).*
+*Based on [MADR v4.0](https://adr.github.io/madr/), as in [adr-template.md](adr-template.md).*

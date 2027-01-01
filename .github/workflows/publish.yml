@@ -4,10 +4,11 @@
 # del payload vive en `release.yml` (workflow aparte): aquí no se crea ni se
 # sube ningún asset de release.
 #
-# PREPARADO PERO NUNCA EJECUTADO en este beta (TD-71 / TD-72): el dueño creó
-# el secreto `PYPI_API_TOKEN` y el environment `release`, pero no se ha subido
-# nada a PyPI. El disparador es EXCLUSIVAMENTE el tag `tepochcalli-v<versión>`;
-# sin ese tag no hay publicación (no hay disparadores manuales ni de PR).
+# La publicación estable sale EXCLUSIVAMENTE de este workflow al empujar el
+# tag `tepochcalli-v<versión>` sobre `main`; sin ese tag no hay publicación
+# (no hay disparadores manuales ni de PR). Las betas se publicaron solo en
+# PyPI con la receta local `just pypi-publish-beta`, fuera de este workflow.
+# Trusted Publishing/OIDC sigue siendo deuda (TD-71 / TD-72).
 #
 # Autenticación por token (`__token__` + `PYPI_API_TOKEN`), no Trusted
 # Publishing: sin OIDC y con las atestaciones desactivadas.
@@ -32,6 +33,8 @@ jobs:
       TAG: ${{ github.ref_name }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
 
       # Misma acción y misma revisión que `ci.yml:111`: `pipx install uv` sin
       # pin ejecutaba la última release de uv dentro del job que tiene
@@ -39,7 +42,7 @@ jobs:
       # `uvx tepochcalli`. La acción va por SHA de commit y la versión por tag.
       - uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
         with:
-          version: "0.12.9"
+          version: "0.13.16"
 
       - name: Verifica tag, versión y changelog
         run: |
@@ -51,6 +54,9 @@ jobs:
           fi
           grep -q "^## \[${version}\]" CHANGELOG.md \
             || { echo "::error::CHANGELOG.md sin sección '## [${version}]'"; exit 1; }
+          # SC-01: un 0.1.0 estable solo se publica desde main (fetch-depth: 0).
+          git merge-base --is-ancestor HEAD origin/main \
+            || { echo "::error::el commit del tag no está en main"; exit 1; }
 
       # Mismo binario, versión y checksum que `ci.yml:149`: el paso replica la
       # instalación determinista del desarrollo local.
@@ -69,7 +75,7 @@ jobs:
           echo "${HOME}/.local/bin" >> "${GITHUB_PATH}"
           "${HOME}/.local/bin/just" --version
 
-      # `wheel-data/` está gitignored: sin este staging, maturin 1.15 muere con
+      # `wheel-data/` está gitignored: sin este staging, maturin 1.16 muere con
       # «No such data directory» y la rueda saldría sin payload. La receta
       # stagea desde `git ls-files`, construye, comprueba techo/contenido y
       # ejecuta `uvx --from <rueda> tepochcalli --version`.

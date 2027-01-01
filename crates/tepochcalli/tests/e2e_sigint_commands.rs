@@ -1,12 +1,12 @@
-//! SIGINT real (`kill -INT`) sobre los comandos de mantenimiento: cada uno
-//! debe traducir la señal a su PROPIO token (41 + staging descartado o dejado
-//! para la corrida siguiente), no morir con 130 a mitad de copia.
+//! Real SIGINT (`kill -INT`) over the maintenance commands: each one
+//! must translate the signal to its OWN token (41 + discarded staging or left
+//! for the next run), not die with 130 mid-copy.
 //!
-//! `remove`, `update` y `reindex` se llevan a una ventana larga y observable
-//! (miles de entradas / un `python` que duerme) antes de la señal; así la
-//! prueba es determinista sin depender de tiempos de pared. `config embedder`
-//! no puede alcanzar una fase cancelable sin red/modelo (el id se teclea y el
-//! gate descarga ~470 MB): se declara el límite y su cableado queda fijado por
+//! `remove` and `update` are taken to a long, observable window
+//! (thousands of entries / a sleeping `python`) before the signal; thus the
+//! test is deterministic without depending on wall times. `config embedder`
+//! cannot reach a cancellable phase without network/model (the id is typed and the
+//! gate downloads ~470 MB): the limit is declared and its wiring is pinned by
 //! `int_cancel_scopes.rs`.
 
 #![cfg(unix)]
@@ -19,12 +19,12 @@ use std::time::{Duration, Instant};
 
 use common::helpers::{bin, stderr_text};
 
-/// Entradas suficientes para que copiar/sobrescribir tarde segundos: la
-/// señal llega con trabajo pendiente garantizado.
+/// Enough entries for copying/overwriting to take seconds: the
+/// signal arrives with guaranteed pending work.
 const MANY: usize = 20_000;
 
 fn tmp() -> tempfile::TempDir {
-    tempfile::tempdir().expect("tempdir del fixture")
+    tempfile::tempdir().expect("fixture tempdir")
 }
 
 fn write(path: &Path, body: &[u8]) {
@@ -34,7 +34,7 @@ fn write(path: &Path, body: &[u8]) {
     std::fs::write(path, body).expect("fixture file");
 }
 
-/// `true` si el vault tiene ya el staging de ADR-022.
+/// `true` if the vault already has the ADR-022 staging.
 fn staging_dir(vault: &Path) -> Option<PathBuf> {
     std::fs::read_dir(vault)
         .ok()?
@@ -58,20 +58,20 @@ fn spawn(args: &[&str]) -> Child {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .expect("spawn del binario")
+        .expect("binary spawn")
 }
 
-/// `kill -INT <pid>` sin `libc`: solo al hijo, nunca al grupo del test.
+/// `kill -INT <pid>` without `libc`: only to the child, never to the test's group.
 fn sigint(child: &Child) {
     let status = Command::new("kill")
         .args(["-INT", &child.id().to_string()])
         .status()
         .expect("kill disponible");
-    assert!(status.success(), "kill -INT falló: {status:?}");
+    assert!(status.success(), "kill -INT failed: {status:?}");
 }
 
-/// Espera la condición hasta 10 s (spin de 1 ms): el fixture garantiza que
-/// llega. `false` = nunca ocurrió (la prueba debe fallar con su mensaje).
+/// Waits for the condition up to 10 s (1 ms spin): the fixture guarantees it
+/// arrives. `false` = it never happened (the test must fail with its message).
 fn wait_until(mut ready: impl FnMut() -> bool) -> bool {
     let deadline = Instant::now() + Duration::from_secs(10);
     while Instant::now() < deadline {
@@ -84,12 +84,12 @@ fn wait_until(mut ready: impl FnMut() -> bool) -> bool {
 }
 
 fn finish(child: Child) -> (i32, String) {
-    let out = child.wait_with_output().expect("wait del hijo");
+    let out = child.wait_with_output().expect("child wait");
     (out.status.code().unwrap_or(-1), stderr_text(&out))
 }
 
-/// Vault con los tres scopes de H8, una entrada bloqueante (miles de
-/// ficheros: el borrado del staging tarda) y una nota del usuario.
+/// Vault with the three H8 scopes, a blocking entry (thousands of
+/// files: staging deletion takes long) and a user note.
 fn remove_fixture() -> tempfile::TempDir {
     let vault = tmp();
     for index in 0..MANY {
@@ -112,8 +112,8 @@ fn remove_fixture() -> tempfile::TempDir {
     vault
 }
 
-/// `remove` a mitad del borrado: SIGINT sale 41 y NO deja backup con nombre.
-/// El staging pendiente lo limpia la corrida siguiente (ADR-022 §2).
+/// `remove` mid-deletion: SIGINT exits 41 and does NOT leave a named backup.
+/// The next run cleans the pending staging (ADR-022 §2).
 #[test]
 fn remove_con_sigint_sale_41_sin_backup_y_la_siguiente_corrida_termina() {
     let vault = remove_fixture();
@@ -121,7 +121,7 @@ fn remove_con_sigint_sale_41_sin_backup_y_la_siguiente_corrida_termina() {
     let child = spawn(&["remove", "--vault", path, "--confirm", "--non-interactive"]);
     assert!(
         wait_until(|| staging_dir(vault.path()).is_some()),
-        "el staging aparece antes de la señal (fixture demasiado pequeño)"
+        "the staging appears before the signal (fixture too small)"
     );
 
     sigint(&child);
@@ -129,7 +129,7 @@ fn remove_con_sigint_sale_41_sin_backup_y_la_siguiente_corrida_termina() {
 
     assert!(
         code == 41 || code == 0,
-        "SIGINT en remove sale 41 (o 0 si terminó): {code}\n{stderr}"
+        "SIGINT in remove exits 41 (or 0 if it finished): {code}\n{stderr}"
     );
     assert!(
         !std::fs::read_dir(vault.path())
@@ -139,22 +139,22 @@ fn remove_con_sigint_sale_41_sin_backup_y_la_siguiente_corrida_termina() {
                 .file_name()
                 .to_string_lossy()
                 .starts_with(".tepochcalli-backup-")),
-        "el remove no crea backups con nombre"
+        "remove creates no named backups"
     );
     assert_eq!(
         std::fs::read(vault.path().join("00-resources/nota.md")).expect("nota"),
         b"# nota\n",
-        "las notas del usuario nunca se tocan"
+        "the user's notes are never touched"
     );
 
     // Next run finishes whatever the signal left (staging included).
     let child = spawn(&["remove", "--vault", path, "--confirm", "--non-interactive"]);
     let (code, stderr) = finish(child);
-    assert_eq!(code, 0, "la corrida siguiente termina el remove\n{stderr}");
+    assert_eq!(code, 0, "the next run finishes the remove\n{stderr}");
     for scope in [".opencode", ".tepochcalli", "opencode.json"] {
         assert!(
             !vault.path().join(scope).exists(),
-            "{scope} desaparece al final"
+            "{scope} disappears at the end"
         );
     }
     assert_eq!(
@@ -163,7 +163,7 @@ fn remove_con_sigint_sale_41_sin_backup_y_la_siguiente_corrida_termina() {
     );
 }
 
-/// Payload con miles de entradas y un `AGENTS.md` que el vault ya tiene.
+/// Payload with thousands of entries and an `AGENTS.md` the vault already has.
 fn update_fixture() -> (tempfile::TempDir, tempfile::TempDir) {
     let vault = tmp();
     write(&vault.path().join("AGENTS.md"), "# mío\n".as_bytes());
@@ -182,8 +182,8 @@ fn update_fixture() -> (tempfile::TempDir, tempfile::TempDir) {
     (vault, payload)
 }
 
-/// `update` a mitad del staging (miles de copias): SIGINT descarta el staging,
-/// no publica nada, no deja `.bak` y sale 41.
+/// `update` mid-staging (thousands of copies): SIGINT discards the staging,
+/// publishes nothing, leaves no `.bak` and exits 41.
 #[test]
 fn update_con_sigint_sale_41_y_descarta_el_staging() {
     let (vault, payload) = update_fixture();
@@ -204,27 +204,27 @@ fn update_con_sigint_sale_41_y_descarta_el_staging() {
                     .is_ok_and(|mut entries| entries.next().is_some())
             })
         }),
-        "el staging empieza antes de la señal"
+        "the staging starts before the signal"
     );
 
     sigint(&child);
     let (code, stderr) = finish(child);
 
-    assert_eq!(code, 41, "SIGINT en update sale 41, no 130\n{stderr}");
+    assert_eq!(code, 41, "SIGINT in update exits 41, not 130\n{stderr}");
     assert_eq!(
         std::fs::read(vault.path().join("AGENTS.md")).expect("AGENTS.md"),
         "# mío\n".as_bytes(),
-        "nada se publica mientras el staging está a medias"
+        "nothing is published while the staging is half-way"
     );
     assert!(
         !vault.path().join(".opencode/bulk").exists(),
-        "ningún fichero del staging se publica"
+        "no staging file is published"
     );
     assert!(
         staging_dir(vault.path()).is_none(),
-        "cancelar descarta el staging (ADR-022)"
+        "cancelling discards the staging (ADR-022)"
     );
-    assert_eq!(count_baks(vault.path()), 0, "sin .bak en ningún sitio");
+    assert_eq!(count_baks(vault.path()), 0, "no .bak anywhere");
 }
 
 fn count_baks(dir: &Path) -> usize {
@@ -242,61 +242,4 @@ fn count_baks(dir: &Path) -> usize {
             }
         })
         .sum()
-}
-
-/// Vault instalado con un `python` del venv que duerme: el refresh queda
-/// vivo el tiempo suficiente para la señal.
-fn reindex_fixture() -> tempfile::TempDir {
-    let vault = tmp();
-    write(
-        &vault.path().join(".tepochcalli/tepochcalli.toml"),
-        b"[embedding]\nprovider = \"local\"\nmodel = \"BAAI/bge-m3\"\ndevice = \"cpu\"\n",
-    );
-    write(
-        &vault.path().join(".tepochcalli/db/index-meta.json"),
-        b"{\"model\":\"BAAI/bge-m3\",\"dims\":1024}\n",
-    );
-    write(
-        &vault.path().join(".tepochcalli/pyproject.toml"),
-        b"[project]\nversion = \"0.1.0\"\n",
-    );
-    let marker = vault.path().join(".refresh-started");
-    let script = format!("#!/bin/sh\ntouch '{}'\nsleep 20\n", marker.display());
-    let python = vault.path().join(".tepochcalli/venv/bin/python");
-    write(&python, script.as_bytes());
-    use std::os::unix::fs::PermissionsExt as _;
-    std::fs::set_permissions(&python, std::fs::Permissions::from_mode(0o755))
-        .expect("python ejecutable");
-    vault
-}
-
-/// `reindex` con el refresh en curso: SIGINT mata al hijo, no reescribe el
-/// sidecar y sale 41.
-#[test]
-fn reindex_con_sigint_sale_41_sin_reescribir_el_sidecar() {
-    let vault = reindex_fixture();
-    let path = vault.path().to_str().expect("utf8");
-    let meta = std::fs::read(vault.path().join(".tepochcalli/db/index-meta.json")).expect("meta");
-    let child = spawn(&["reindex", "--vault", path, "--confirm", "--non-interactive"]);
-    assert!(
-        wait_until(|| vault.path().join(".refresh-started").exists()),
-        "el refresh arranca antes de la señal"
-    );
-
-    sigint(&child);
-    let (code, stderr) = finish(child);
-
-    assert_eq!(code, 41, "SIGINT en reindex sale 41, no 130\n{stderr}");
-    assert_eq!(
-        std::fs::read(vault.path().join(".tepochcalli/db/index-meta.json")).expect("meta"),
-        meta,
-        "un refresh cancelado no reescribe el sidecar"
-    );
-    assert!(
-        !vault
-            .path()
-            .join(".tepochcalli/db/index-meta.json.tmp")
-            .exists(),
-        "sin stage huérfano"
-    );
 }

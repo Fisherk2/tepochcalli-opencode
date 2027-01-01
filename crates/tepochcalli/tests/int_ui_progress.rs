@@ -1,6 +1,6 @@
-//! Contrato del progreso honesto: la barra usa hitos reales de `Progress`,
-//! el cronómetro es real y la ETA solo se muestra si el llamador la declaró.
-//! Sin TTY todo son líneas de texto: ni ANSI ni spinner.
+//! Honest progress contract: the bar uses real `Progress` milestones,
+//! the stopwatch is real and ETA only shows if the caller declared it.
+//! With no TTY everything is text lines: neither ANSI nor spinner.
 
 use std::cell::Cell;
 use std::time::Duration;
@@ -28,10 +28,10 @@ fn progress_run_cancellable_ejecuta_work_en_linea_sin_tocar_el_token() {
     let ran = Cell::new(false);
     ui.run_cancellable("Descargando", &cancel, &mut || ran.set(true));
 
-    assert!(ran.get(), "el default debe ejecutar `work`");
+    assert!(ran.get(), "the default must run `work`");
     assert!(
         !cancel.is_cancelled(),
-        "sin respuesta interactiva el token sigue vivo"
+        "with no interactive answer the token stays live"
     );
 }
 
@@ -41,10 +41,10 @@ fn progress_tty_run_cancellable_ejecuta_work_en_linea_sin_tocar_el_token() {
     let ran = Cell::new(false);
     TtyUi.run_cancellable("Descargando", &cancel, &mut || ran.set(true));
 
-    assert!(ran.get(), "la costura anidada corre en línea");
+    assert!(ran.get(), "the nested seam runs inline");
     assert!(
         !cancel.is_cancelled(),
-        "la UI no dispara cancelación: el token es del llamador"
+        "the UI does not fire cancellation: the token is the caller's"
     );
 }
 
@@ -58,19 +58,15 @@ fn progress_run_stages_entrega_el_mismo_progress_y_no_cancela() {
         observed.set(Some(progress.done()));
         progress.advance();
         progress.advance();
-        assert_eq!(
-            progress.done(),
-            2,
-            "los hitos del trabajo llegan a la barra"
-        );
+        assert_eq!(progress.done(), 2, "the work's milestones reach the bar");
     });
 
     assert_eq!(
         observed.get(),
         Some(0),
-        "el trabajo recibe el contador en cero"
+        "the work receives the counter at zero"
     );
-    assert!(!cancel.is_cancelled(), "mostrar progreso no cancela nada");
+    assert!(!cancel.is_cancelled(), "showing progress cancels nothing");
 }
 
 #[test]
@@ -86,10 +82,14 @@ fn progress_run_stages_acota_los_hitos_al_total_declarado() {
         }
     });
 
-    assert_eq!(seen.last(), Some(&3), "el décimo avance no pasa del total");
+    assert_eq!(
+        seen.last(),
+        Some(&3),
+        "the tenth advance does not pass the total"
+    );
     assert!(
         seen.windows(2).all(|par| par[0] <= par[1]),
-        "los hitos nunca retroceden: {seen:?}"
+        "milestones never go backwards: {seen:?}"
     );
 }
 
@@ -100,14 +100,17 @@ fn progress_sin_eta_la_linea_dice_eta_dash_y_nunca_un_porcentaje() {
 
     assert!(
         line.contains("ETA —"),
-        "sin base no se inventa tiempo: {line}"
+        "with no base no time is invented: {line}"
     );
     assert!(
         !line.contains('%'),
-        "sin total declarado no hay porcentaje: {line}"
+        "with no declared total there is no percentage: {line}"
     );
-    assert!(!line.contains("ETA 00:"), "la ETA no es una cifra: {line}");
-    assert!(line.contains("3/6"), "el hito real sigue visible: {line}");
+    assert!(!line.contains("ETA 00:"), "the ETA is not a figure: {line}");
+    assert!(
+        line.contains("3/6"),
+        "the real milestone stays visible: {line}"
+    );
 }
 
 #[test]
@@ -115,18 +118,21 @@ fn progress_con_eta_la_linea_muestra_la_estimacion_y_el_cronometro() {
     let spec = stage_spec(6, Some(Duration::from_secs(12)));
     let line = stage_line(&spec, 6, Duration::from_secs(125));
 
-    assert!(line.contains("ETA 00:12"), "la ETA es la declarada: {line}");
+    assert!(
+        line.contains("ETA 00:12"),
+        "the ETA is the declared one: {line}"
+    );
     assert!(
         line.contains("elapsed 02:05"),
-        "el cronómetro usa el tiempo recibido: {line}"
+        "the stopwatch uses the received time: {line}"
     );
-    assert!(line.contains("6/6"), "el último hito se marca: {line}");
+    assert!(line.contains("6/6"), "the last milestone is marked: {line}");
 }
 
 #[test]
 fn progress_la_cabecera_persistente_viaja_en_el_spec_y_llega_al_encabezado() {
-    // Corrector 2026-12-10: la cabecera es una Screen de operación
-    // completa (marco + intro + scopes + aviso + logs) más el banner.
+    // Correction 2026-12-10: the header is a complete operation Screen
+    // (frame + intro + scopes + notice + logs) plus the banner.
     let mut spec = stage_spec(2, None);
     let warning = tepochcalli::ports::esc_rollback_warning("0.1.0");
     spec.header = Some(
@@ -153,13 +159,10 @@ fn progress_la_cabecera_persistente_viaja_en_el_spec_y_llega_al_encabezado() {
     assert!(!header.contains("Logs del instalador"), "{header}");
     assert!(
         header.contains("▏▎▍▌▋▊▉▉▉▉▉▉▉▉ Downloading ▉"),
-        "banner de verbo tras la cabecera: {header}"
+        "verb banner after the header: {header}"
     );
-    assert!(
-        !header.contains("== 🟣"),
-        "sin envoltura de panel: {header}"
-    );
-    assert!(!header.contains('\u{1b}'), "sin ANSI en pipe: {header:?}");
+    assert!(!header.contains("== 🟣"), "no panel wrapper: {header}");
+    assert!(!header.contains('\u{1b}'), "no ANSI in pipe: {header:?}");
 }
 
 #[test]
@@ -174,10 +177,10 @@ fn progress_las_lineas_son_texto_plano_sin_ansi() {
     ];
 
     for line in &lines {
-        assert!(!line.contains('\u{1b}'), "sin TTY, cero ANSI: {line:?}");
+        assert!(!line.contains('\u{1b}'), "with no TTY, zero ANSI: {line:?}");
         assert!(
             !line.contains('\r'),
-            "sin TTY, ni retornos de carro: {line:?}"
+            "with no TTY, no carriage returns either: {line:?}"
         );
     }
 }

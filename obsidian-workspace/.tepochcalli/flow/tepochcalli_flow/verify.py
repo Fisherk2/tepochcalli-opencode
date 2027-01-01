@@ -1,34 +1,34 @@
-"""Verificador CLI del puerto de lectura — M4 «fila queryable» (T9).
+"""CLI verifier of the read port — M4 “queryable row” (T9).
 
-Cierra el gate de Phase 1 «filas en LanceDB queryables con `{source_path,
-heading, char_start, char_end}`» (tasks/todo.md → CP-C / M4) y el «verificador
-CLI ejecutable» de T9 AC: abre la base de un vault REAL pasado como argumento,
-cuenta las filas de `chunks`, ejecuta una consulta de ejemplo híbrida
-ANN+FTS e imprime los chunks citados con su score.
+Closes the Phase 1 gate “rows in LanceDB queryable with `{source_path,
+heading, char_start, char_end}`” (tasks/todo.md → CP-C / M4) and the T9 AC
+“executable CLI verifier”: opens the DB of a REAL vault passed as an argument,
+counts the rows of `chunks`, runs a sample hybrid ANN+FTS query
+and prints the cited chunks with their score.
 
-**Solo LEE.** Toda la superficie usada (`connect_async`, `open_table`,
-`count_rows`, búsqueda híbrida) es de lectura; el test de T9 snapshot-ea
-`<vault>/.tepochcalli/db/` antes/después de esta corrida y afirma que nada
-cambió. Nunca escribe en el vault ni en el índice (el índice es derivado y
-reconstruible — spec-rag-engine §Rollback—, pero aun así jamás se le toca
-un byte).
+**Read-only.** The whole surface used (`connect_async`, `open_table`,
+`count_rows`, hybrid search) is read-only; the T9 test snapshots
+`<vault>/.tepochcalli/db/` before/after this run and asserts nothing
+changed. It never writes to the vault nor to the index (the index is derived and
+rebuildable — spec-rag-engine §Rollback—, but even so never a single byte of it
+is touched).
 
-Uso:
+Usage:
 
-    python -m tepochcalli_flow.verify <vault_root> [--query TEXTO]
+    python -m tepochcalli_flow.verify <vault_root> [--query TEXT]
         [--top-k N] [--path-filter GLOB] [--spot-check N]
 
-`--spot-check N` (TD-13) muestrea hasta N filas y re-verifica la identidad F1
-(`text[char_start:char_end] == chunk.text`) contra el ARCHIVO VIVO: `source`
-corta el original, `extract` re-extrae el documento con markitdown (D50). Si
-alguna cita ya no reproduce su texto —edición externa posterior a la
-indexación, TD-4— publica la tasa y sale con código 1.
+`--spot-check N` (TD-13) samples up to N rows and re-verifies the F1 identity
+(`text[char_start:char_end] == chunk.text`) against the LIVE FILE: `source`
+slices the original, `extract` re-extracts the document with markitdown (D50). If
+some citation no longer reproduces its text —external edit after
+indexing, TD-4— it publishes the rate and exits with code 1.
 
-El query vector lo produce el MISMO embedder configurado del vault
-(`tepochcalli.toml` → `[embedding]`), montado por
-`adapters.lancedb_reader.build_reader`. Sale con código 2 si la DB no existe
-(nunca la crea: si el path falta, el usuario aún no indexó) y 3 si la DB
-existe pero la tabla/índice falla (indexación a medias o esquema roto).
+The query vector is produced by the SAME configured embedder of the vault
+(`tepochcalli.toml` → `[embedding]`), mounted by
+`adapters.lancedb_reader.build_reader`. Exits with code 2 if the DB does not exist
+(it never creates it: if the path is missing, the user has not indexed yet) and 3 if the DB
+exists but the table/index fails (half-done indexing or broken schema).
 """
 
 from __future__ import annotations
@@ -48,46 +48,46 @@ from .ports import CitedChunk
 
 EXIT_OK: Final = 0
 EXIT_NO_DB: Final = 2
-"""Código de salida cuando el vault no tiene índice — sin traceback."""
+"""Exit code when the vault has no index — no traceback."""
 EXIT_DB_BROKEN: Final = 3
-"""Salida cuando la DB existe pero el índice/tabla falla (esquema roto, a medio
-indexar): distinta a 2 para diferenciar «aún no hay índice» de «hay índice pero
-no sirve». Mensaje accionable por stderr, sin traceback."""
+"""Exit when the DB exists but the index/table fails (broken schema, halfway
+indexed): distinct from 2 to tell “no index yet” from “index exists but
+unusable”. Actionable message on stderr, no traceback."""
 EXIT_SPOT_BROKEN: Final = 1
-"""Salida cuando `--spot-check` encuentra citas no reproducibles (TD-13).
+"""Exit when `--spot-check` finds non-reproducible citations (TD-13).
 
-El índice existe y se leyó, pero al menos una cita ya no reproduce su texto
-contra el archivo VIVO (editado por otra app, borrado o re-extraído distinto):
-la cita es estructuralmente válida y falsa — daño directo al criterio 5.
+The index exists and was read, but at least one citation no longer reproduces its text
+against the LIVE file (edited by another app, deleted or differently re-extracted):
+the citation is structurally valid and false — direct damage to criterion 5.
 """
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Entrypoint del verificador: parsea args, verifica el vault y cita chunks."""
+    """Run the verifier entrypoint: parse args, verify the vault and cite chunks."""
     parser = argparse.ArgumentParser(
         prog="python -m tepochcalli_flow.verify",
         description=(
-            "Verificador de lectura (T9/M4): cuenta filas de `chunks` en el vault "
-            "y ejecuta una búsqueda híbrida ANN+FTS imprimiendo los chunks citados. "
-            "SOLO LEE — nunca escribe en el vault ni en el índice."
+            "Read verifier (T9/M4): counts rows of `chunks` in the vault "
+            "and runs a hybrid ANN+FTS search printing the cited chunks. "
+            "READ-ONLY — never writes to the vault or the index."
         ),
     )
-    parser.add_argument("vault_root", type=Path, help="Raíz del vault (contiene .tepochcalli/)")
+    parser.add_argument("vault_root", type=Path, help="Vault root (contains .tepochcalli/)")
     parser.add_argument(
         "--query",
-        default="citas y offsets de carácter",
-        help="Consulta de ejemplo (default: 'citas y offsets de carácter')",
+        default="citations and character offsets",
+        help="Example query (default: 'citations and character offsets')",
     )
     parser.add_argument(
         "--top-k",
         type=int,
         default=5,
-        help="Número de chunks citados a devolver (default: 5)",
+        help="Number of cited chunks to return (default: 5)",
     )
     parser.add_argument(
         "--path-filter",
         default=None,
-        help="Glob relativo al vault, p. ej. '00-resources/sub/**/*.md' (opcional)",
+        help="Glob relative to the vault, e.g. '00-resources/sub/**/*.md' (optional)",
     )
     parser.add_argument(
         "--spot-check",
@@ -95,22 +95,22 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         metavar="N",
         help=(
-            "Re-verifica la identidad F1 de hasta N filas muestreadas contra el "
-            "archivo vivo (TD-13); exit 1 si alguna cita ya no reproduce su texto"
+            "Re-verifies the F1 identity of up to N sampled rows against the "
+            "live file (TD-13); exit 1 if any citation no longer reproduces its text"
         ),
     )
     args = parser.parse_args(argv)
     if args.top_k < 1:
-        parser.error(f"--top-k debe ser >= 1, recibido: {args.top_k}")
+        parser.error(f"--top-k must be >= 1, got: {args.top_k}")
     if args.spot_check is not None and args.spot_check < 1:
-        parser.error(f"--spot-check debe ser >= 1, recibido: {args.spot_check}")
+        parser.error(f"--spot-check must be >= 1, got: {args.spot_check}")
 
     vault_root: Path = args.vault_root.resolve()
     db_uri = vault_root / DB_RELPATH
     if not db_uri.exists():
         print(
-            f"ERROR: la base LanceDB no existe en {db_uri} — el vault aún no indexó "
-            "(corre `app.update_blocking()` o `cocoindex update` sobre el flow primero)",
+            f"ERROR: the LanceDB database does not exist at {db_uri} — the vault has not "
+            "indexed yet (run `app.update_blocking()` or `cocoindex update` on the flow first)",
             file=sys.stderr,
         )
         return EXIT_NO_DB
@@ -120,33 +120,33 @@ def main(argv: list[str] | None = None) -> int:
     except FileNotFoundError as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return EXIT_DB_BROKEN
-    config = load_config(vault_root)  # para el print: construir embedder es lo caro
+    config = load_config(vault_root)  # for the print: building the embedder is the expensive part
 
     try:
         rows = asyncio.run(reader.count_rows())
-    except Exception as exc:  # noqa: BLE001  # frontera CLI: lance/esquema/IO cuentan igual
+    except Exception as exc:  # noqa: BLE001  # CLI boundary: lance/schema/IO count the same
         print(
-            f"ERROR: la DB existe ({db_uri}) pero la tabla 'chunks' no se pudo leer — "
-            f"el índice está a medio indexar o el esquema cambió: {exc}\n"
-            "(borra .tepochcalli/db/ y reconstruye el índice con `app.update_blocking()`)",
+            f"ERROR: the DB exists ({db_uri}) but the 'chunks' table could not be read — "
+            f"the index is half-indexed or the schema changed: {exc}\n"
+            "(delete .tepochcalli/db/ and rebuild the index with `app.update_blocking()`)",
             file=sys.stderr,
         )
         return EXIT_DB_BROKEN
     print(f"Vault:  {vault_root}")
-    print(f"DB:     {db_uri} (solo lectura)")
-    print(f"Modelo: {config.embedding.model} @ {config.embedding.device}")
-    print(f"Filas en `chunks`: {rows}")
+    print(f"DB:     {db_uri} (read-only)")
+    print(f"Model:  {config.embedding.model} @ {config.embedding.device}")
+    print(f"Rows in `chunks`: {rows}")
 
     try:
         results = asyncio.run(reader.search(args.query, args.top_k, args.path_filter))
-    except Exception as exc:  # noqa: BLE001  # frontera CLI, misma política que count_rows
+    except Exception as exc:  # noqa: BLE001  # CLI boundary, same policy as count_rows
         print(
-            f"ERROR: la búsqueda sobre 'chunks' falló (índice roto o esquema inesperado): {exc}",
+            f"ERROR: the search over 'chunks' failed (broken index or unexpected schema): {exc}",
             file=sys.stderr,
         )
         return EXIT_DB_BROKEN
-    print(f"\nConsulta: {args.query!r} (top_k={args.top_k}, path_filter={args.path_filter!r})")
-    print(f"Chunks citados: {len(results)}")
+    print(f"\nQuery: {args.query!r} (top_k={args.top_k}, path_filter={args.path_filter!r})")
+    print(f"Cited chunks: {len(results)}")
     for position, chunk in enumerate(results, start=1):
         _print_chunk(position, vault_root, chunk)
     if args.spot_check is not None:
@@ -155,14 +155,14 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def _live_identity(vault_root: Path, chunk: CitedChunk) -> str | None:
-    """Re-verifica la identidad F1 contra el archivo VIVO (TD-13); `None` si reproduce.
+    """Re-verifies the F1 identity against the LIVE file (TD-13); `None` if it reproduces.
 
-    `offsets_ref == "source"` corta el archivo ORIGINAL (md/markdown/txt);
-    `"extract"` corta el texto que markitdown extrae HOY del binario (D50) —
-    el binario nunca es espacio de cita. Devuelve la severidad del fallo:
-    `MISSING` si el archivo ya no está, `BROKEN` si el slice no reproduce
-    `text` o la extracción falla. Nunca lanza: una cita rota es el hallazgo,
-    no un crash del verificador.
+    `offsets_ref == "source"` slices the ORIGINAL file (md/markdown/txt);
+    `"extract"` slices the text markitdown extracts TODAY from the binary (D50) —
+    the binary is never a citation space. Returns the failure severity:
+    `MISSING` if the file is no longer there, `BROKEN` if the slice does not reproduce
+    `text` or extraction fails. Never raises: a broken citation is the finding,
+    not a verifier crash.
     """
     path = vault_root / chunk.source_path
     if not path.is_file():
@@ -179,12 +179,12 @@ def _live_identity(vault_root: Path, chunk: CitedChunk) -> str | None:
 
 
 def _source_identity(vault_root: Path, chunk: CitedChunk) -> bool:
-    """Lee el ORIGINAL y verifica la identidad F1; `False` si la lectura falla.
+    """Read the ORIGINAL and verifies the F1 identity; `False` if the read fails.
 
-    Lectura imposible (fichero ausente, ilegible o no-UTF-8) ⇒ `False`: la
-    cita no es reproducible (TD-13). Cada caller traduce el fallo a su
-    severidad propia: `slice=BROKEN` en el print de `_print_chunk` y
-    `MISSING`/`BROKEN` en el spot-check — nunca una excepción al usuario.
+    Impossible read (missing, unreadable or non-UTF-8 file) ⇒ `False`: the
+    citation is not reproducible (TD-13). Each caller translates the failure to its
+    own severity: `slice=BROKEN` in `_print_chunk`'s print and
+    `MISSING`/`BROKEN` in the spot-check — never an exception to the user.
     """
     try:
         original = (vault_root / chunk.source_path).read_text(encoding="utf-8")
@@ -194,9 +194,9 @@ def _source_identity(vault_root: Path, chunk: CitedChunk) -> bool:
 
 
 def _run_spot_check(vault_root: Path, reader: LanceDBChunkReader, requested: int) -> int:
-    """Muestrea hasta `requested` filas y publica la tasa de citas reproducibles (TD-13)."""
+    """Sample up to `requested` rows and publishes the reproducible-citation rate (TD-13)."""
     rows = asyncio.run(reader.sample_rows(requested))
-    print(f"\nSpot-check (TD-13): {len(rows)} filas muestreadas (pide {requested})")
+    print(f"\nSpot-check (TD-13): {len(rows)} sampled rows (requested {requested})")
     broken = 0
     for chunk in rows:
         severity = _live_identity(vault_root, chunk)
@@ -208,19 +208,19 @@ def _run_spot_check(vault_root: Path, reader: LanceDBChunkReader, requested: int
         )
     reproducible = len(rows) - broken
     rate = 100.0 * reproducible / len(rows) if rows else 100.0
-    print(f"Tasa de citas reproducibles: {reproducible}/{len(rows)} ({rate:.1f}%) — {broken} rotas")
+    print(f"Reproducible citation rate: {reproducible}/{len(rows)} ({rate:.1f}%) — {broken} broken")
     return EXIT_SPOT_BROKEN if broken else EXIT_OK
 
 
 def _source_slice_ok(vault_root: Path, chunk: CitedChunk) -> bool | None:
-    """Comprueba la identidad F1 contra el ORIGINAL (o `None` si no aplica).
+    """Check the F1 identity against the ORIGINAL (or `None` if not applicable).
 
-    `source_path` es relativo al vault (D41), así que el original se resuelve
-    como `vault_root / source_path` — nunca `vault_root / 00-resources / …`.
-    Solo aplica a `offsets_ref == "source"`; un binario extraído no es espacio
-    de cita (D50) ⇒ `None` (`slice=n/a` en el print). Un fallo de lectura
-    devuelve `False`: la cita no es reproducible y el verificador debe
-    decirlo (`_source_identity`).
+    `source_path` is vault-relative (D41), so the original resolves
+    as `vault_root / source_path` — never `vault_root / 00-resources / …`.
+    Only applies to `offsets_ref == "source"`; an extracted binary is not a citation
+    space (D50) ⇒ `None` (`slice=n/a` in the print). A read failure
+    returns `False`: the citation is not reproducible and the verifier must
+    say so (`_source_identity`).
     """
     if chunk.offsets_ref != OFFSETS_REF_SOURCE:
         return None
@@ -228,7 +228,7 @@ def _source_slice_ok(vault_root: Path, chunk: CitedChunk) -> bool | None:
 
 
 def _print_chunk(position: int, vault_root: Path, chunk: CitedChunk) -> None:
-    """Imprime un chunk citado con los siete campos congelados de §search."""
+    """Print a cited chunk with the seven frozen fields of §search."""
     slice_ok = _source_slice_ok(vault_root, chunk)
     slice_label = "n/a" if slice_ok is None else ("OK" if slice_ok else "BROKEN")
     print(f"\n[{position}] score={chunk.score:.4f}")

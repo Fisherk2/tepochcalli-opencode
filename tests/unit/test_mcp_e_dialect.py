@@ -1,24 +1,24 @@
-"""T6: dialecto `E_*` completo — contrato por código, precedencia y la clave que jamás se filtra.
+"""T6: complete `E_*` dialect — per-code contract, precedence and the key that never leaks.
 
-Fuentes: specs/spec-mcp-server.md §Códigos de error estructurados (los 5 `E_*`
-y sus payloads) + §Manejo de errores (legacy vs `E_*`); tasks/todo.md → T6 AC;
-plan §9 riesgo crítico «el traceback de litellm filtra la clave de API».
+Sources: specs/spec-mcp-server.md §Structured error codes (the 5 `E_*`
+and their payloads) + §Error handling (legacy vs `E_*`); tasks/todo.md → T6 AC;
+plan §9 critical risk “litellm's traceback leaks the API key”.
 
-Arquitectura de los tests (y de la implementación), documentada:
+Architecture of the tests (and of the implementation), documented:
 
-* **Cero red por construcción:** el «proveedor falso» se inyecta con
-  `monkeypatch.setitem(sys.modules, "litellm", SimpleNamespace(embedding=…))`
-  (el wrapper importa litellm perezoso ⇒ ni siquiera se carga el paquete real)
-  y con `sentence_transformers.SentenceTransformer` parcheado para la rama
-  local. Ninguna llamada a API real.
-* **La precedencia se prueba por pares adyacentes** —
-  `E_NO_EMBEDDER > INDEX_EMPTY > E_MODEL_MISMATCH > E_API_AUTH` — con el
-  siguiente eslabón COMPROBANDO que el paso anterior ni se invocó (fábrica o
-  `cited_chunks` con registro de llamadas): transitiva por construcción.
-* **Clave (plan §9):** el valor solo existe dentro del wrapper de litellm; se
-  scrubea con `str.replace(valor, "***")` ANTES de elevar y se eleva `from
-  None` (sin cadena) ⇒ ni payload, ni `repr`, ni el `logger.exception` del
-  guard pueden contenerlo — testado con `caplog`.
+* **Zero network by construction:** the “fake provider” is injected with
+`monkeypatch.setitem(sys.modules, "litellm", SimpleNamespace(embedding=…))`
+(the wrapper imports litellm lazily ⇒ the real package is not even loaded)
+and with `sentence_transformers.SentenceTransformer` patched for the local
+branch. No real API call.
+* **Precedence is proven by adjacent pairs** —
+`E_NO_EMBEDDER > INDEX_EMPTY > E_MODEL_MISMATCH > E_API_AUTH` — with the
+next link CHECKING that the previous step was not even invoked (factory or
+`cited_chunks` with call recording): transitive by construction.
+* **Key (plan §9):** the value exists only inside the litellm wrapper; it is
+scrubbed with `str.replace(value, "***")` BEFORE raising and raised `from
+None` (no chain) ⇒ neither payload, nor `repr`, nor the guard's
+`logger.exception` can contain it — tested with `caplog`.
 """
 
 from __future__ import annotations
@@ -29,7 +29,7 @@ import logging
 from pathlib import Path
 
 import pytest
-from tepochcalli_flow.config import DEFAULT_API_KEY_ENV, Config, EmbeddingConfig
+from tepochcalli_flow.config import DEFAULT_ENV_NAME_API_KEY, Config, EmbeddingConfig
 from tepochcalli_flow.ports import CitedChunk
 from tepochcalli_mcp import embedder, errors
 from tepochcalli_mcp.tools import add_source as add_source_handler
@@ -41,13 +41,13 @@ FAKE_KEY = "sk-t6-sup-secreto-999"
 LEAK_SECRET = "sk-LEAK-TEST-fichero-mcp"
 LITELLM_MODEL = "openai/text-embedding-3-small"
 SAMPLE_MODEL = "paraphrase-multilingual-MiniLM-L12-v2"
-"""Modelo de muestra declarado por la fixture, NO un default del producto."""
+"""Sample model declared by the fixture, NOT a product default."""
 
 
 def _config(
     provider: str = "local", *, model: str = SAMPLE_MODEL, api_key: str | None = None
 ) -> Config:
-    """Config de prueba directa (el loader real lo cubre `test_d15_provider_none`)."""
+    """Direct test config (the real loader is covered by `test_d15_provider_none`)."""
     return Config(
         models_dir=Path("/vault/.tepochcalli/models"),
         embedding=EmbeddingConfig(provider=provider, model=model, api_key=api_key),
@@ -55,7 +55,7 @@ def _config(
 
 
 class _Backend:
-    """Doble de `SearchBackend` con registro de llamadas y error inyectable."""
+    """Double of `SearchBackend` with call recording and injectable error."""
 
     def __init__(
         self,
@@ -101,7 +101,7 @@ def _search(
     backend: _Backend | None = None,
     backend_factory_raises: Exception | None = None,
 ) -> dict[str, object]:
-    """Corre `search` con seams de doble; por defecto, backend sano y disponible."""
+    """Run `search` with double seams; by default, a healthy available backend."""
     real_backend = backend if backend is not None else _Backend()
 
     def _factory() -> _Backend:
@@ -118,18 +118,18 @@ def _search(
     )
 
 
-# --- precedencia: E_NO_EMBEDDER > INDEX_EMPTY > E_MODEL_MISMATCH > E_API_AUTH ----------
+# --- precedence: E_NO_EMBEDDER > INDEX_EMPTY > E_MODEL_MISMATCH > E_API_AUTH ----------
 
 
 def test_no_embedder_precedes_everything_and_the_backend_is_never_built() -> None:
-    """R1: `search` emite `E_NO_EMBEDDER` SIN construir el backend ni mirar el índice."""
+    """R1: `search` emits `E_NO_EMBEDDER` WITHOUT building the backend nor looking at the index."""
     payload = _search(available=False, backend_factory_raises=AssertionError("no debe construir"))
 
     assert payload == errors.no_embedder()
 
 
 def test_index_empty_precedes_model_mismatch() -> None:
-    """Índice vacío ⇒ `INDEX_EMPTY`, no `E_MODEL_MISMATCH` (vacío ≠ desalineado)."""
+    """Empty index ⇒ `INDEX_EMPTY`, not `E_MODEL_MISMATCH` (empty ≠ misaligned)."""
     backend = _Backend(models=set())
 
     payload = _search(backend=backend)
@@ -138,19 +138,19 @@ def test_index_empty_precedes_model_mismatch() -> None:
 
 
 class _UnreadableIndex(_Backend):
-    """Índice ilegible en el borde: `index_models` lanza el `ValueError` de lancedb."""
+    """Unreadable index at the edge: `index_models` raises lancedb's `ValueError`."""
 
     async def index_models(self) -> set[str]:
         raise ValueError("tabla chunks ilegible")
 
 
 def test_unreadable_index_state_escalates_to_internal_not_validation_error() -> None:
-    """`ValueError` al leer el estado del índice ⇒ `INTERNAL` (roto ≠ validación del usuario).
+    """`ValueError` reading the index state ⇒ `INTERNAL` (broken ≠ user validation).
 
-    Review Phase 2 (2026-10-27): un esquema incompatible NO es un argumento
-    inválido del usuario — fingir `VALIDATION_ERROR` disfrazaba un fallo
-    nuestro; ahora el `ValueError` del backend escala y el guard lo vuelve
-    `INTERNAL` canónico. El handler dejó de mapear esa rama.
+    Phase 2 review (2026-10-27): an incompatible schema is NOT an invalid
+    user argument — faking `VALIDATION_ERROR` disguised a failure of ours;
+    now the backend's `ValueError` escalates and the guard turns it canonical
+    `INTERNAL`. The handler stopped mapping that branch.
     """
     payload = _search(backend=_UnreadableIndex())
 
@@ -158,22 +158,22 @@ def test_unreadable_index_state_escalates_to_internal_not_validation_error() -> 
 
 
 def test_model_mismatch_precedes_api_auth_and_never_embeds_the_query() -> None:
-    """Mismatch ⇒ `E_MODEL_MISMATCH` ANTES de cruzar dims: `cited_chunks` NO se invoca.
+    """Mismatch ⇒ `E_MODEL_MISMATCH` BEFORE crossing dims: `cited_chunks` is NOT invoked.
 
-    (La pierna de API ni siquiera se alcanza — es el «antes de cruzar dims»
-    de spec §E_MODEL_MISMATCH.)
+    (The API leg is not even reached — it is the “before crossing dims”
+    of spec §E_MODEL_MISMATCH.)
     """
     backend = _Backend(models={"modelo-viejo"}, cited_error=embedder.EmbedderAuthError("ENV"))
 
     payload = _search(backend=backend)
 
     assert payload["error"]["code"] == "E_MODEL_MISMATCH"  # type: ignore[index]
-    assert backend.cited_calls == 0, "el embed de la query jamás debe ocurrir con mismatch"
+    assert backend.cited_calls == 0, "the query embed must never happen under a mismatch"
 
 
 def test_api_auth_is_emitted_when_all_prior_gates_pass() -> None:
-    """Con índice sano y modelo alineado, el fallo de credenciales ⇒ `E_API_AUTH`."""
-    backend = _Backend(cited_error=embedder.EmbedderAuthError(DEFAULT_API_KEY_ENV))
+    """With a healthy index and an aligned model, the credential failure ⇒ `E_API_AUTH`."""
+    backend = _Backend(cited_error=embedder.EmbedderAuthError(DEFAULT_ENV_NAME_API_KEY))
 
     payload = _search(backend=backend)
 
@@ -181,16 +181,16 @@ def test_api_auth_is_emitted_when_all_prior_gates_pass() -> None:
     assert result.is_error is True
     error = json.loads(result.content[0].text)["error"]
     assert error["code"] == "E_API_AUTH"
-    assert DEFAULT_API_KEY_ENV in error["message"]
+    assert DEFAULT_ENV_NAME_API_KEY in error["message"]
     assert error["fix_hint"] == errors.FIX_API_AUTH
     assert backend.cited_calls == 1
 
 
-# --- los E_* de modelo/offline mapeados desde el camino de lectura ----------------------
+# --- the model/offline E_* mapped from the read path ----------------------
 
 
 def test_offline_model_failure_maps_to_e_offline_no_cache() -> None:
-    """Fallo de carga local con modo offline ⇒ `E_OFFLINE_NO_CACHE` (no INTERNAL)."""
+    """Local load failure with offline mode ⇒ `E_OFFLINE_NO_CACHE` (not INTERNAL)."""
     payload = _search(
         backend=_Backend(cited_error=embedder.EmbedderOfflineError("LocalEntryNotFound: x"))
     )
@@ -200,7 +200,7 @@ def test_offline_model_failure_maps_to_e_offline_no_cache() -> None:
 
 
 def test_model_materialization_failure_maps_to_e_model_invalid() -> None:
-    """Fallo de carga local SIN offline (descarga o no-es-modelo) ⇒ `E_MODEL_INVALID`."""
+    """Local load failure WITHOUT offline (download error or not-a-model) ⇒ `E_MODEL_INVALID`."""
     payload = _search(
         backend=_Backend(cited_error=embedder.EmbedderModelError("ValueError: no es un modelo"))
     )
@@ -208,12 +208,29 @@ def test_model_materialization_failure_maps_to_e_model_invalid() -> None:
     assert payload["error"]["code"] == "E_MODEL_INVALID"  # type: ignore[index]
 
 
-def test_unavailable_embedder_maps_to_e_no_embedder_as_defensive_second_layer() -> None:
-    """Si alguien construyera un corte con config `none` (bypass del seam) ⇒ `E_NO_EMBEDDER`.
+def test_insufficient_vram_from_read_path_maps_to_e_insufficient_vram() -> None:
+    """EV-01: `E_INSUFFICIENT_VRAM` wire shape on the search read path."""
+    payload = _search(
+        backend=_Backend(cited_error=embedder.EmbedderInsufficientVramError.device_unavailable())
+    )
 
-    Segunda capa del R1: el seam `embedder_available` es la primaria; esta
-    demuestra que ni siquiera un bypass puede devolver algo distinto del
-    dialecto correcto.
+    error = payload["error"]  # type: ignore[index]
+    assert list(error) == ["code", "message", "fix_hint", "details"]
+    assert error["code"] == "E_INSUFFICIENT_VRAM"
+    assert error["fix_hint"] == errors.FIX_INSUFFICIENT_VRAM
+    assert error["details"] == {
+        "cause": "device_unavailable",
+        "free_mib": 0,
+        "required_mib": 0,
+    }
+
+
+def test_unavailable_embedder_maps_to_e_no_embedder_as_defensive_second_layer() -> None:
+    """If someone built a cut with a `none` config (seam bypass) ⇒ `E_NO_EMBEDDER`.
+
+    R1's second layer: the `embedder_available` seam is the primary one; this
+    proves not even a bypass can return anything other than the correct
+    dialect.
     """
     payload = _search(
         backend=_Backend(cited_error=embedder.EmbedderUnavailableError("provider none"))
@@ -225,11 +242,11 @@ def test_unavailable_embedder_maps_to_e_no_embedder_as_defensive_second_layer() 
 def test_api_throttling_failure_is_internal_with_scrubbed_log(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """Fallo de API no cubierto (rate limit/timeout/red) ⇒ `INTERNAL` legado + log SIN la clave.
+    """Uncovered API failure (rate limit/timeout/network) ⇒ legacy `INTERNAL` + log WITHOUT the key.
 
-    El wrapper de litellm scrubea antes de elevar (`***`), así que lo único
-    que el guard loggea ya está limpio; `details` queda `null` (legado) y el
-    detalle vive solo en el log.
+    The litellm wrapper scrubs before raising (`***`), so the only thing
+    the guard logs is already clean; `details` stays `null` (legacy) and the
+    detail lives only in the log.
     """
     scrubbed = f"RateLimitError 429 durante embed de {FAKE_KEY} con retry"
     backend = _Backend(cited_error=embedder.EmbedderApiError(scrubbed.replace(FAKE_KEY, "***")))
@@ -242,15 +259,15 @@ def test_api_throttling_failure_is_internal_with_scrubbed_log(
     assert list(error) == ["code", "message", "details"]
     assert error["details"] is None  # type: ignore[index]
     assert FAKE_KEY not in json.dumps(payload)
-    assert FAKE_KEY not in caplog.text, "el valor de la clave jamás llega al log"
-    assert "***" in caplog.text, "el detalle scrubbeado SÍ está en el log (accionable)"
+    assert FAKE_KEY not in caplog.text, "the key value never reaches the log"
+    assert "***" in caplog.text, "the scrubbed detail IS in the log (actionable)"
 
 
-# --- la fábrica de lectura: ops inyectadas (cocoindex vive en el composition root) ----
+# --- the read factory: injected ops (cocoindex lives in the composition root) ----
 
 
 class _AsyncOp:
-    """Doble de la op de cocoindex: `async embed` con resultado o error inyectable."""
+    """Double of the cocoindex op: async `embed` with an injectable result or error."""
 
     def __init__(self, *, result: object = None, error: BaseException | None = None) -> None:
         self._result = result
@@ -268,7 +285,7 @@ def _never_local(_path: Path, _device: str) -> _AsyncOp:
     raise AssertionError("la rama api no debe construir la op local")
 
 
-def _never_api(_model: str, _key: str) -> _AsyncOp:
+def _never_api(_model: str, _key: str, _kwargs: dict[str, str]) -> _AsyncOp:
     raise AssertionError("no debe construir la op de API sin clave")
 
 
@@ -278,9 +295,9 @@ def _api_cut(
     config: Config | None = None,
     calls: list[tuple[str, str]] | None = None,
 ) -> object:
-    """Corte de API con la op doble inyectada (misma estrategia que `server`)."""
+    """Build the API cut with the injected double op (same strategy as `server`)."""
 
-    def _factory(model: str, api_key: str) -> _AsyncOp:
+    def _factory(model: str, api_key: str, _kwargs: dict[str, str]) -> _AsyncOp:
         if calls is not None:
             calls.append((model, api_key))
         return op
@@ -293,7 +310,7 @@ def _api_cut(
 
 
 def _local_cut(op: _AsyncOp, monkeypatch: pytest.MonkeyPatch) -> object:
-    """Corte local con el path estable simulado (sin tocar disco ni torch)."""
+    """Local cut with the simulated stable path (no disk nor torch touched)."""
     monkeypatch.setattr(embedder, "require_local_model", lambda _config: Path("/models/estable"))
     return embedder.build_read_cut(
         _config(),
@@ -305,7 +322,7 @@ def _local_cut(op: _AsyncOp, monkeypatch: pytest.MonkeyPatch) -> object:
 def test_require_local_model_missing_snapshot_raises_model_error_with_guide(
     tmp_path: Path,
 ) -> None:
-    """AC (d): snapshot ausente ⇒ `EmbedderModelError` con la guía, sin red."""
+    """AC (d): missing snapshot ⇒ `EmbedderModelError` with the guide, no network."""
     config = Config(
         models_dir=tmp_path / ".tepochcalli" / "models",
         embedding=EmbeddingConfig(provider="local"),
@@ -318,8 +335,8 @@ def test_require_local_model_missing_snapshot_raises_model_error_with_guide(
 def test_litellm_read_wrapper_raises_auth_error_on_401_without_key_in_message(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """401 de la op ⇒ `EmbedderAuthError` con SOLO el nombre de la env var."""
-    monkeypatch.setenv(DEFAULT_API_KEY_ENV, FAKE_KEY)
+    """Op's 401 ⇒ `EmbedderAuthError` with ONLY the env-var name."""
+    monkeypatch.setenv(DEFAULT_ENV_NAME_API_KEY, FAKE_KEY)
 
     class _Fake401Error(Exception):
         status_code = 401
@@ -331,17 +348,17 @@ def test_litellm_read_wrapper_raises_auth_error_on_401_without_key_in_message(
     with pytest.raises(embedder.EmbedderAuthError) as exc_info:
         cut("una consulta")
 
-    assert str(exc_info.value) == DEFAULT_API_KEY_ENV
+    assert str(exc_info.value) == DEFAULT_ENV_NAME_API_KEY
     assert FAKE_KEY not in str(exc_info.value)
     assert FAKE_KEY not in repr(exc_info.value)
-    assert calls == [(LITELLM_MODEL, FAKE_KEY)], "la op se construyó con la clave"
+    assert calls == [(LITELLM_MODEL, FAKE_KEY)], "the op was built with the key"
 
 
 def test_litellm_read_wrapper_returns_the_embedding_as_floats() -> None:
-    """Camino de éxito: el vector de la op se normaliza a `list[float]`."""
+    """Success path: the op's vector normalizes to `list[float]`."""
     monkeypatch_env = pytest.MonkeyPatch()
     try:
-        monkeypatch_env.setenv(DEFAULT_API_KEY_ENV, FAKE_KEY)
+        monkeypatch_env.setenv(DEFAULT_ENV_NAME_API_KEY, FAKE_KEY)
         op = _AsyncOp(result=[0.25, 1, "2.5"])
         cut = _api_cut(op)
 
@@ -357,8 +374,8 @@ def test_litellm_read_wrapper_returns_the_embedding_as_floats() -> None:
 def test_litellm_read_wrapper_reads_the_key_from_the_toml_when_the_env_is_unset(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """Sin env var, la clave sale de `[embedding].api_key` (lo que escribe el wizard)."""
-    monkeypatch.delenv(DEFAULT_API_KEY_ENV, raising=False)
+    """With no env var, the key comes from `[embedding].api_key` (what the wizard writes)."""
+    monkeypatch.delenv(DEFAULT_ENV_NAME_API_KEY, raising=False)
     op = _AsyncOp(result=[0.5])
     calls: list[tuple[str, str]] = []
     cut = _api_cut(
@@ -375,11 +392,11 @@ def test_litellm_read_wrapper_reads_the_key_from_the_toml_when_the_env_is_unset(
 def test_litellm_read_wrapper_never_calls_the_provider_without_the_key(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Sin clave ⇒ `EmbedderAuthError` ANTES de construir la op (cero red)."""
-    monkeypatch.delenv(DEFAULT_API_KEY_ENV, raising=False)
+    """With no key ⇒ `EmbedderAuthError` BEFORE building the op (zero network)."""
+    monkeypatch.delenv(DEFAULT_ENV_NAME_API_KEY, raising=False)
     calls: list[object] = []
 
-    def _factory(_model: str, _key: str) -> _AsyncOp:
+    def _factory(_model: str, _key: str, _kwargs: dict[str, str]) -> _AsyncOp:
         calls.append((_model, _key))
         return _AsyncOp()
 
@@ -390,15 +407,15 @@ def test_litellm_read_wrapper_never_calls_the_provider_without_the_key(
             api_op_factory=_factory,
         )
 
-    assert str(exc_info.value) == DEFAULT_API_KEY_ENV
-    assert calls == [], "el chequeo de clave es local: la op ni se construye"
+    assert str(exc_info.value) == DEFAULT_ENV_NAME_API_KEY
+    assert calls == [], "the key check is local: the op is not even built"
 
 
 def test_litellm_read_wrapper_scrubs_the_key_from_non_auth_failures(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Rate limit u otro fallo ⇒ `EmbedderApiError` con la clave SCRUBEADA y `from None`."""
-    monkeypatch.setenv(DEFAULT_API_KEY_ENV, FAKE_KEY)
+    """Rate limit or other failure ⇒ `EmbedderApiError` with the key SCRUBBED and `from None`."""
+    monkeypatch.setenv(DEFAULT_ENV_NAME_API_KEY, FAKE_KEY)
 
     class _Fake429Error(Exception):
         status_code = 429
@@ -413,29 +430,29 @@ def test_litellm_read_wrapper_scrubs_the_key_from_non_auth_failures(
     assert FAKE_KEY not in str(error)
     assert FAKE_KEY not in repr(error)
     assert "***" in str(error)
-    assert error.__cause__ is None, "`from None`: la causa con la clave no se encadena"
+    assert error.__cause__ is None, "`from None`: the cause carrying the key is not chained"
 
 
 @pytest.mark.parametrize("error_name", ["AuthenticationError", "PermissionDeniedError"])
 def test_litellm_auth_errors_are_classified_by_class_name_without_status_code(
     monkeypatch: pytest.MonkeyPatch, error_name: str
 ) -> None:
-    """401/403 que llegan SOLO por nombre de clase (sin `status_code`) ⇒ `EmbedderAuthError`."""
-    monkeypatch.setenv(DEFAULT_API_KEY_ENV, FAKE_KEY)
+    """401/403 arriving ONLY by class name (no `status_code`) ⇒ `EmbedderAuthError`."""
+    monkeypatch.setenv(DEFAULT_ENV_NAME_API_KEY, FAKE_KEY)
     fake_error = type(error_name, (Exception,), {})
     cut = _api_cut(_AsyncOp(error=fake_error(f"rechazado con {FAKE_KEY}")))
 
     with pytest.raises(embedder.EmbedderAuthError) as exc_info:
         cut("una consulta")
 
-    assert str(exc_info.value) == DEFAULT_API_KEY_ENV, "solo el nombre de la env var"
+    assert str(exc_info.value) == DEFAULT_ENV_NAME_API_KEY, "only the env-var name"
     assert FAKE_KEY not in str(exc_info.value)
 
 
 def test_local_embedder_offline_failure_is_classified_as_offline_no_cache(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Carga local que falla CON `HF_HUB_OFFLINE=1` ⇒ `EmbedderOfflineError` (por flag)."""
+    """Local load failing WITH `HF_HUB_OFFLINE=1` ⇒ `EmbedderOfflineError` (by flag)."""
     monkeypatch.setenv("HF_HUB_OFFLINE", "1")
     cut = _local_cut(
         _AsyncOp(error=OSError("cannot find the files in the disk cache and traffic is disabled")),
@@ -449,7 +466,7 @@ def test_local_embedder_offline_failure_is_classified_as_offline_no_cache(
 def test_local_embedder_failure_without_offline_is_classified_as_model_invalid(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Carga local que falla SIN offline ⇒ `EmbedderModelError` (corrupto/no-embeddings)."""
+    """Local load failing WITHOUT offline ⇒ `EmbedderModelError` (corrupt/not-an-embedding)."""
     monkeypatch.delenv("HF_HUB_OFFLINE", raising=False)
     monkeypatch.delenv("TRANSFORMERS_OFFLINE", raising=False)
     cut = _local_cut(
@@ -461,8 +478,24 @@ def test_local_embedder_failure_without_offline_is_classified_as_model_invalid(
         cut("una consulta")
 
 
+def test_local_cut_device_unavailable_maps_to_insufficient_vram(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """EV-01: torch CPU-build AssertionError ⇒ `EmbedderInsufficientVramError`."""
+    monkeypatch.delenv("HF_HUB_OFFLINE", raising=False)
+    monkeypatch.delenv("TRANSFORMERS_OFFLINE", raising=False)
+    cut = _local_cut(
+        _AsyncOp(error=AssertionError("Torch not compiled with CUDA enabled")), monkeypatch
+    )
+
+    with pytest.raises(embedder.EmbedderInsufficientVramError) as caught:
+        cut("una consulta")
+
+    assert caught.value.cause == "device_unavailable"
+
+
 class _FlakyOp(_AsyncOp):
-    """Falla la primera llamada (carga en frío en carrera, beta.14) y luego sirve."""
+    """Fails the first call (cold load under race, beta.14) and then serves."""
 
     async def embed(self, text: str) -> object:
         self.calls.append(text)
@@ -474,21 +507,21 @@ class _FlakyOp(_AsyncOp):
 def test_local_embedder_retries_once_and_succeeds_after_transient_failure(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """Reintento único (beta.15): un fallo transitorio no llega a `E_MODEL_INVALID`."""
+    """Single retry (beta.15): a transient failure does not reach `E_MODEL_INVALID`."""
     monkeypatch.delenv("HF_HUB_OFFLINE", raising=False)
     monkeypatch.delenv("TRANSFORMERS_OFFLINE", raising=False)
     op = _FlakyOp()
     cut = _local_cut(op, monkeypatch)
 
     assert cut("una consulta") == [0.1, 0.2]
-    assert op.calls == ["una consulta", "una consulta"], "exactamente un reintento"
-    assert "fallo transitorio de carga en frío" in caplog.text, "el detalle jamás se descarta"
+    assert op.calls == ["una consulta", "una consulta"], "exactly one retry"
+    assert "fallo transitorio de carga en frío" in caplog.text, "the detail is never discarded"
 
 
 def test_real_offline_factory_failure_surfaces_as_e_offline_in_search(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """El corte local falla ⇒ el handler responde `E_OFFLINE_NO_CACHE` (composición real)."""
+    """The local cut fails ⇒ the handler answers `E_OFFLINE_NO_CACHE` (real composition)."""
     monkeypatch.setenv("HF_HUB_OFFLINE", "1")
     monkeypatch.setattr(embedder, "require_local_model", lambda _config: Path("/models/estable"))
     config = _config()
@@ -505,8 +538,8 @@ def test_real_offline_factory_failure_surfaces_as_e_offline_in_search(
                 ),
                 api_op_factory=_never_api,
             )
-            # El lector real ejecuta el corte en un hilo (`asyncio.to_thread`);
-            # así `asyncio.run` de la op tiene un loop propio (no el del handler).
+            # The real reader runs the cut in a thread (`asyncio.to_thread`);
+            # so the op's `asyncio.run` has its own loop (not the handler's).
             await asyncio.to_thread(cut, query)
             return []
 
@@ -515,16 +548,19 @@ def test_real_offline_factory_failure_surfaces_as_e_offline_in_search(
     assert payload["error"]["code"] == "E_OFFLINE_NO_CACHE"  # type: ignore[index]
 
 
-# --- E_API_AUTH desde index_refresh y add_source (mismo seam de refresh) -----------------
+# --- E_API_AUTH from index_refresh and add_source (same refresh seam) -----------------
 
 
 def _auth_refresh(_roots: tuple[str, ...] = ()) -> dict[str, object]:
-    """El seam de refresh del composition root tradujo la clave ausente (server._refresh_once)."""
-    raise embedder.EmbedderAuthError(DEFAULT_API_KEY_ENV)
+    """Raise the missing key as translated by the composition root's refresh seam.
+
+    (server._refresh_once).
+    """
+    raise embedder.EmbedderAuthError(DEFAULT_ENV_NAME_API_KEY)
 
 
 def test_index_refresh_maps_key_missing_to_e_api_auth(tmp_path: Path) -> None:
-    """`index_refresh` emite `E_API_AUTH` cuando el flow rechaza la clave faltante."""
+    """`index_refresh` emits `E_API_AUTH` when the flow rejects the missing key."""
     (tmp_path / "00-resources").mkdir()
     payload = asyncio.run(
         refresh_handler.index_refresh(
@@ -542,14 +578,48 @@ def test_index_refresh_maps_key_missing_to_e_api_auth(tmp_path: Path) -> None:
     assert FAKE_KEY not in json.dumps(payload)
 
 
+def test_index_refresh_maps_slow_probe_to_e_provider_latency(tmp_path: Path) -> None:
+    """D-GATE beta.18: slow probe ⇒ `E_PROVIDER_LATENCY` with exact details."""
+    (tmp_path / "00-resources").mkdir()
+
+    def _slow_refresh(_roots: tuple[str, ...] = ()) -> dict[str, object]:
+        raise embedder.EmbedderLatencyError(12001, 10_000, (11_000, 11_500, 12001))
+
+    payload = asyncio.run(
+        refresh_handler.index_refresh(
+            vault_root=lambda: tmp_path,
+            default_roots=lambda: ("00-resources",),
+            refresh=_slow_refresh,
+            embedder_available=lambda: True,
+            index_exists=lambda: True,
+        )
+    )
+
+    error = payload["error"]
+    assert error["code"] == "E_PROVIDER_LATENCY"  # type: ignore[index]
+    assert error["details"] == {  # type: ignore[index]
+        "cause": "latency_gate",
+        "latency_ms": 12001,
+        "threshold_ms": 10_000,
+        "attempts_ms": [11_000, 11_500, 12001],
+        "attempts": 3,
+    }
+    assert error["fix_hint"] == errors.FIX_PROVIDER_LATENCY  # type: ignore[index]
+    assert FAKE_KEY not in json.dumps(payload)
+
+
 def test_add_source_maps_key_missing_to_e_api_auth(tmp_path: Path) -> None:
-    """`add_source` también emite `E_API_AUTH` (spec §Códigos lo lista) — mismo seam de refresh."""
+    """`add_source` also emits `E_API_AUTH` (spec §Codes lists it) — same refresh seam."""
+
+    async def _convert(_uri: str) -> str:
+        return "# convertido\n"
+
     payload = asyncio.run(
         add_source_handler.add_source(
             "https://example.org/paper",
             None,
             vault_root=lambda: tmp_path,
-            convert=lambda uri: "# convertido\n",
+            convert=_convert,
             refresh=_auth_refresh,
             embedder_available=lambda: True,
             allowed_roots=lambda: ("00-resources",),
@@ -561,17 +631,18 @@ def test_add_source_maps_key_missing_to_e_api_auth(tmp_path: Path) -> None:
     assert error["fix_hint"] == errors.FIX_API_AUTH  # type: ignore[index]
 
 
-# --- los 5 payloads juntos: el dialecto completo -----------------------------------------
+# --- all 5 payloads together: the complete dialect -----------------------------------------
 
 
-def test_all_five_e_codes_share_the_three_key_shape() -> None:
-    """Los 5 `E_*` con `{code,message,fix_hint}` y orden exacto (contract test D7.3)."""
+def test_all_e_codes_share_the_three_key_shape() -> None:
+    """The 6 `E_*` (5 from D7.3 + beta.18's `E_PROVIDER_LATENCY`) with exact order."""
     payloads = [
         errors.no_embedder(),
-        errors.api_auth(DEFAULT_API_KEY_ENV),
+        errors.api_auth(DEFAULT_ENV_NAME_API_KEY),
         errors.model_invalid(),
         errors.offline_no_cache(),
         errors.model_mismatch({"viejo"}, SAMPLE_MODEL),
+        errors.provider_latency(12001, 10_000),
     ]
     codes = []
     for payload in payloads:
@@ -586,4 +657,5 @@ def test_all_five_e_codes_share_the_three_key_shape() -> None:
         "E_MODEL_INVALID",
         "E_OFFLINE_NO_CACHE",
         "E_MODEL_MISMATCH",
+        "E_PROVIDER_LATENCY",
     ]

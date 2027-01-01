@@ -1,23 +1,72 @@
-//! Re-exports de las pantallas V-* (la implementación vive en el puerto).
+//! Re-exports of V-* screens (implementation lives in port).
 //!
-//! `Screen` y su bloque común son dato puro sin I/O: desde el corrector
-//! 2026-12-10 viven en `crate::ports` para que `application` construya
-//! cabeceras de operación y pantallas de rollback sin importar
-//! `adapters/`. Aquí solo se re-exportan para no romper las rutas
-//! existentes (`adapters::ui_screen::…`) y queda `frame()` —el marco
-//! `== … ==` de los paneles **no**-Screen (fallos, avisos)— en su sitio.
+//! `Screen` and its common block are pure data without I/O: since the
+//! 2026-12-10 fixer they live in `crate::ports` so that `application`
+//! builds operation headers and rollback screens without importing
+//! `adapters/`. Here they are only re-exported so as not to break the
+//! existing paths (`adapters::ui_screen::…`) and `frame()` – the `== …
+//! ==` frame of the **non**-Screen panels (faults, warnings) – remains
+//! in place. The shared `base`/`scopes_lines`/`absolute_vault` builders
+//! live here so screen modules (`ui_wizard`, `ui_wizard_model`,
+//! `embedder_v12`) share them without a back-edge.
+
+use std::path::Path;
+
+use crate::application::HomeView;
 
 pub use crate::ports::{
     clear_screen, hardware_block, hardware_lines, header_line, menu_screen, menu_status,
     Decoration, Screen, CONTACT_FOOTER, KEYS_MENU, KEYS_OPERATION, REPO_FOOTER, SEPARATOR,
 };
 
-/// Marco `== {title} ==` de los paneles NO-Screen (errores, avisos): una
-/// sola composición para que ambas capas no deriven. Las pantallas con
-/// `Screen` NO llevan esta envoltura (van por `Ui::screen_panel`).
+/// Framework `== {title} ==` of NO-Screen panels (errors, warnings): a
+/// single composition so that both layers do not drift. Screens with
+/// `Screen` DO NOT have this wrapper (they go by `Ui::screen_panel`).
 #[must_use]
 pub fn frame(title: &str) -> String {
     format!("== {title} ==")
+}
+
+/// Absolute vault path for line `📂` (the image, not a guess).
+#[must_use]
+pub fn absolute_vault(path: &Path) -> String {
+    std::path::absolute(path)
+        .unwrap_or_else(|_| path.to_path_buf())
+        .to_string_lossy()
+        .into_owned()
+}
+
+pub(crate) fn base(
+    view: &HomeView,
+    title: &str,
+    notice: Option<String>,
+    keys: Option<&'static str>,
+    decoration: Decoration,
+    body: String,
+) -> Screen {
+    Screen {
+        title: title.to_string(),
+        wizard: view.wizard.clone(),
+        installed: view.installed.clone(),
+        embedder: view.embedder_detail.clone(),
+        vault: absolute_vault(Path::new(&view.vault)),
+        keys,
+        intro: None,
+        notice,
+        decoration,
+        footer: true,
+        body,
+    }
+}
+
+/// Scope lines (` - {scope}`) without heading: the heading goes in
+/// the `intro` field of the Screen (`📂 {vault} -> {intro}`).
+pub(crate) fn scopes_lines(scopes: &[&str]) -> String {
+    let mut out = String::new();
+    for scope in scopes {
+        out.push_str(&format!("  - {scope}\n"));
+    }
+    out
 }
 
 #[cfg(test)]
@@ -55,28 +104,28 @@ mod tests {
         ] {
             assert!(
                 rendered.contains(expected),
-                "falta `{expected}` en:\n{rendered}"
+                "`{expected}` is missing in:\n{rendered}"
             );
         }
-        // Con marco no hay separador (orden de la guía: marco tras cabecera).
+        // With a frame there is no separator (guide order: frame after header).
         assert!(
             !rendered.contains(SEPARATOR),
-            "vista con marco, sin separador:\n{rendered}"
+            "framed view, no separator:\n{rendered}"
         );
         assert!(
             rendered.find("⎡ ❔ Confirmation ❔ ⎦").expect("marco")
                 < rendered.find(KEYS_MENU).expect("ayuda"),
-            "el marco va tras la cabecera y antes de la ayuda:\n{rendered}"
+            "the frame goes after the header and before the help:\n{rendered}"
         );
     }
 
     #[test]
     fn decorative_frame_comes_from_the_guide_and_v17_has_its_own() {
         let plain = screen(" menu ", Decoration::None).render();
-        assert!(!plain.contains("◢◤"), "el menú no lleva marco: {plain}");
+        assert!(!plain.contains("◢◤"), "the menu carries no frame: {plain}");
         assert!(
             plain.contains(SEPARATOR),
-            "sin marco sí va el separador:\n{plain}"
+            "with no frame the separator does go:\n{plain}"
         );
         let angles = screen("❔ Confirmation ❔", Decoration::Angles).render();
         assert!(angles.contains("⎡ ❔ Confirmation ❔ ⎦"));
@@ -92,17 +141,17 @@ mod tests {
         assert!(
             view.render()
                 .starts_with("Tepochcalli 0.1.0-beta.7 · not installed · embedder:"),
-            "sin `.tepochcalli/pyproject.toml` no se inventa versión"
+            "with no `.tepochcalli/pyproject.toml` no version is invented"
         );
     }
 
     #[test]
     fn clear_sequence_never_uses_an_alternate_screen() {
-        // El bloque es texto: la única secuencia de control es `clear_screen`,
-        // que se comprueba aquí como literal (sin alternate-screen 1049).
+        // The block is text: the only control sequence is `clear_screen`,
+        // checked here as a literal (no alternate-screen 1049).
         let mut view = screen("t", Decoration::None);
         view.body = "\x1b[H\x1b[2J\x1b[3J".to_string();
         let rendered = view.render();
-        assert!(!rendered.contains("\x1b[?1049"), "sin alternate screen");
+        assert!(!rendered.contains("\x1b[?1049"), "no alternate screen");
     }
 }

@@ -9,45 +9,46 @@ use std::cell::RefCell;
 use thiserror::Error;
 
 thread_local! {
-    /// El stderr del gate que venció el plazo. `WizardError` es `Copy` y no
-    /// puede portar un `String`: el adaptador lo deja aquí y `install` lo
-    /// lee para el panel, igual que `GateCause` para el veredicto JSON.
+    /// The stderr of the gate that expired. `WizardError` is `Copy` and
+    /// cannot carry a `String`: the adapter leaves it here and `install`
+    /// reads it to the panel, as does `GateCause` for the JSON verdict.
     static LAST_TIMEOUT_STDERR: RefCell<Option<String>> = const { RefCell::new(None) };
-    /// Veredicto crudo del último subproceso que falló: el status real y la
-    /// cola de su stderr (un traceback de Python, un OOM sin código de
-    /// salida). Mismo motivo que arriba: `WizardError` es `Copy`.
+    /// Raw verdict of the last thread that failed: the current status and
+    /// queue of its stderr (a Python traceback, an OOM with no exit code).
+    /// Same reason as above: `WizardError` is `Copy`.
     static LAST_PHASE_DETAIL: RefCell<Option<PhaseDetail>> = const { RefCell::new(None) };
 }
 
-/// Guarda el stderr leído del subprocesso antes de matarlo por timeout.
+/// Saves the stderr read from the thread before killing it by timeout.
 pub fn stash_timeout_stderr(stderr: String) {
     LAST_TIMEOUT_STDERR.with(|cell| {
         *cell.borrow_mut() = Some(stderr);
     });
 }
 
-/// Toma y vacía el stderr del último timeout de esta hebra.
+/// Takes and flushes the stderr of the last timeout of this
+/// thread.
 #[must_use]
 pub fn take_timeout_stderr() -> Option<String> {
     LAST_TIMEOUT_STDERR.with(|cell| cell.borrow_mut().take())
 }
 
-/// Cola del subproceso que falló: 20 líneas y 4 KB como máximo, siempre el
-/// final (donde vive el traceback, no el banner de import).
+/// Queue of the thread that failed: 20 lines and 4 KB maximum, always the
+/// end (where the traceback lives, not the import banner).
 pub const DETAIL_TAIL_LINES: usize = 20;
 pub const DETAIL_TAIL_CHARS: usize = 4096;
 
-/// Veredicto crudo que el panel no puede reconstruir desde `WizardError`.
+/// Raw verdict that the panel cannot rebuild from `WizardError`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PhaseDetail {
     /// `exit <code>` o `killed by a signal (no exit code)`.
     pub status: String,
-    /// Últimas líneas del stderr del hijo (o un snippet del stdout ilegible).
+    /// Last lines of the child's stderr (or a garbled stdout snippet).
     pub tail: String,
 }
 
-/// `CommandOutput::status` → etiqueta legible. Los dos adaptadores entregan
-/// `-1` cuando el hijo murió sin código de salida (OOM/`SIGKILL`).
+/// `CommandOutput::status` → readable label. Both adapters return `-1` when
+/// the child died with no exit code (OOM/`SIGKILL`).
 #[must_use]
 pub fn status_label(status: i32) -> String {
     if status < 0 {
@@ -57,7 +58,7 @@ pub fn status_label(status: i32) -> String {
     }
 }
 
-/// Guarda el status y la cola de `text` para el panel de fallo.
+/// Saves the status and `text` queue for the fault panel.
 pub fn stash_phase_detail(status: String, text: &str) {
     LAST_PHASE_DETAIL.with(|cell| {
         *cell.borrow_mut() = Some(PhaseDetail {
@@ -67,13 +68,14 @@ pub fn stash_phase_detail(status: String, text: &str) {
     });
 }
 
-/// Toma y vacía el detalle del último subproceso fallido de esta hebra.
+/// Takes and flushes the detail of the last failed thread of this
+/// thread.
 #[must_use]
 pub fn take_phase_detail() -> Option<PhaseDetail> {
     LAST_PHASE_DETAIL.with(|cell| cell.borrow_mut().take())
 }
 
-/// Últimas [`DETAIL_TAIL_LINES`] líneas, recortadas a [`DETAIL_TAIL_CHARS`].
+/// Last [`DETAIL_TAIL_LINES`] lines, trimmed to [`DETAIL_TAIL_CHARS`].
 fn bounded_tail(text: &str) -> String {
     let lines: Vec<&str> = text.lines().collect();
     let start = lines.len().saturating_sub(DETAIL_TAIL_LINES);
@@ -118,15 +120,15 @@ pub enum WizardError {
     /// Free HF id is not an embedding model (menu gate, path 3).
     #[error("not an embedding model")]
     ModelInvalid,
-    /// Model dims differ from the existing index (reindex guard).
+    /// Model dims differ from the existing index (index_refresh guard).
     #[error("model/index dimension mismatch")]
     ModelMismatch,
     /// `embed-check` rejected the model while loading it. The real `error_code`
     /// and `detail` travel in the gate carrier, not in this `Copy` enum.
     #[error("model failed to load")]
     ModelLoadFailed,
-    /// Gate plazo vencido (imports + descarga): el stderr real viaja en el
-    /// portador `take_timeout_stderr`, no en este enum `Copy`.
+    /// Gate timeout (imports + download): The current stderr travels in
+    /// the bearer `take_timeout_stderr`, not in this enum `Copy`.
     #[error("gate timeout after 900 s")]
     Timeout,
     /// A phase failed; whether its compensation ran is measured by the caller
@@ -287,9 +289,9 @@ mod tests {
             (WizardError::PhaseFailed, None),
             (WizardError::ModelInvalid, Some("E_MODEL_INVALID")),
             (WizardError::ModelMismatch, Some("E_MODEL_MISMATCH")),
-            // El gate informa su código en el portador, no en el enum `Copy`.
+            // The gate reports its code in the carrier, not in the `Copy` enum.
             (WizardError::ModelLoadFailed, None),
-            // El timeout informa su stderr en `take_timeout_stderr`.
+            // The timeout reports its stderr in `take_timeout_stderr`.
             (WizardError::Timeout, None),
         ];
         for (error, code) in expected {

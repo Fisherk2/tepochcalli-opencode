@@ -1,48 +1,48 @@
-"""T8: el criterio 7 como contrato ejecutable — matriz de 9 formatos y sus GAP.
+"""T8: criterion 7 as an executable contract — 9-format matrix and its GAPs.
 
-Fuentes de verdad:
+Sources of truth:
 
 * docs/BACKLOG.md §1 / C7: «Pueda procesar distintos formatos
-  de texto, si no, utilizar el convertidor Markdown para que pueda manipularse
-  adecuadamente».
-* specs/spec-rag-engine.md §Fuentes — la whitelist del índice son **8**
-  extensiones (md/markdown/txt/pdf/docx/pptx/xlsx/xls); un `.html` no se indexa.
-* specs/spec-markitdown.md §Catálogo + §Cadena de fallback — el conversor cubre 13
-  extensiones; `.doc`/`.ppt` NO tienen convertidor en `markitdown==0.1.9`; sin OCR,
-  un PDF escaneado es `SOURCE_UNREACHABLE` con `GUIDE_OCR`.
-* docs/adr/adr-009-*.md (D28/D36) — el conversor devuelve SOLO el resumen de 5
-  claves: el `.md` escrito es un artefacto en disco, **no** una cita.
-* docs/adr/adr-010-*.md (D41/D49) — se indexan los ORIGINALES: `convert_*` no
-  indexa; la cita de un binario apunta al binario con `offsets_ref="extract"`.
-* tasks/plan.md §Task T8 — la matriz de 9 entradas, por celda: resultado,
-  `doc_kind`, `offsets_ref`, indexabilidad y `source_path` resultante.
+de texto, si no, utilizar el convertidor Markdown para que pueda manipularse
+adecuadamente».
+* specs/spec-rag-engine.md §Sources — the index whitelist is **8**
+extensions (md/markdown/txt/pdf/docx/pptx/xlsx/xls); an `.html` is not indexed.
+* specs/spec-markitdown.md §Catalog + §Fallback chain — the converter covers 13
+extensions; `.doc`/`.ppt` have NO converter in `markitdown==0.1.9`; with no OCR,
+a scanned PDF is `SOURCE_UNREACHABLE` with `GUIDE_OCR`.
+* docs/adr/adr-009-*.md (D28/D36) — the converter returns ONLY the 5-key
+summary: the written `.md` is an on-disk artefact, **not** a citation.
+* docs/adr/adr-010-*.md (D41/D49) — the ORIGINALS are indexed: `convert_*` does not
+index; a binary's citation points to the binary with `offsets_ref="extract"`.
+* tasks/plan.md §Task T8 — the 9-entry matrix, per cell: result,
+`doc_kind`, `offsets_ref`, indexability and resulting `source_path`.
 
-Qué se mide y por qué así:
+What is measured and why this way:
 
-* **Una sola matriz, ejecutada**: los valores por celda se leen del índice real
-  (columna `doc_kind` de LanceDB) y del wire (`search` por stdio: `source_path`,
-  `offsets_ref`, `heading`). Las expectativas viven en `CELLS`, derivadas de
-  `citation.DocKind`/`offsets_ref_for` — no de memoria.
-* **`html` entra por el conversor** y su `.html` original NUNCA es citable (no
-  está en la whitelist del índice): el artefacto `.md` sí, **tras**
-  `index_refresh` — la conversión por sí sola no indexa (D49), y eso se ejecuta
-  en este módulo (search antes y después del refresh).
-* **`url` es GAP declarado**: el host de la suite corre con el canario `nonet`
-  (cero red) y `paths._deny_internal_host` rechaza loopback/privadas por diseño
-  (SSRF, W-02) — un servidor HTTP local no puede servir el camino feliz. Se
-  ejecuta lo que SÍ es ejecutable: el borde rechaza un `http://127.0.0.1` con
-  `VALIDATION_ERROR` antes de conectar o escribir. No se marca PASS.
-* **GAP no se simula**: `.doc`, `.ppt` y el PDF escaneado se declaran con su
-  mensaje real del wire (catálogo o `GUIDE_OCR`), ejecutado, no inventado.
-* **Sin dependencias nuevas** (R1): los fixtures se generan con la stdlib
-  (`zipfile`, `struct`) y con los extras YA instalados de markitdown
-  (`openpyxl`, `python-pptx`). El `.xls` es un BIFF2 mínimo escrito con `struct`
-  (`xlwt` no está instalado: no se añade nada).
-* **Sin latencia** (regla anti-flake): aquí solo se afirma formato y cita.
+* **One single matrix, executed**: per-cell values are read from the real index
+(LanceDB `doc_kind` column) and from the wire (`search` over stdio: `source_path`,
+`offsets_ref`, `heading`). Expectations live in `CELLS`, derived from
+`citation.DocKind`/`offsets_ref_for` — not from memory.
+* **`html` enters via the converter** and its original `.html` is NEVER citable (it is not
+in the index whitelist): the `.md` artefact is, **after**
+`index_refresh` — conversion alone does not index (D49), and that is executed
+here (search before and after the refresh).
+* **`url` is a declared GAP**: the suite host runs with the `nonet`
+canary (zero network) and `paths._deny_internal_host` rejects loopback/private by design
+(SSRF, W-02) — a local HTTP server cannot serve the happy path. What IS
+executable is run: the edge rejects an `http://127.0.0.1` with
+`VALIDATION_ERROR` before connecting or writing. Not marked PASS.
+* **GAP is not simulated**: `.doc`, `.ppt` and the scanned PDF are declared with their
+real wire message (catalog or `GUIDE_OCR`), executed, not invented.
+* **No new dependencies** (R1): fixtures are generated with the stdlib
+(`zipfile`, `struct`) and with markitdown's ALREADY-installed extras
+(`openpyxl`, `python-pptx`). The `.xls` is a minimal BIFF2 written with `struct`
+(`xlwt` is not installed: nothing is added).
+* **No latency** (anti-flake rule): only format and citation are asserted here.
 
-La tabla publicada en `docs/TRD.md` §6.3 la IMPRIME este módulo (misma fuente):
-`test_published_matrix_matches_docs_trd` falla si el documento y la medición
-divergen, así que la tabla no se escribe a mano.
+The table published in `docs/TRD.md` §6.3 is PRINTED by this module (same source):
+`test_published_matrix_matches_docs_trd` fails if doc and measurement
+diverge, so the table is not written by hand.
 """
 
 from __future__ import annotations
@@ -67,13 +67,13 @@ from tepochcalli_flow import citation
 from tepochcalli_mcp.tools import list_formats as list_formats_handler
 
 FIXTURE_PDF = Path(__file__).parents[1] / "fixtures" / "pdf" / "articulo_t7.pdf"
-"""PDF real de 1 página con texto extraíble (el MISMO fixture de T3/T11)."""
+"""Real 1-page PDF with extractable text (the SAME fixture as T3/T11)."""
 
 TRD = Path(__file__).parents[2] / "docs" / "TRD.md"
-"""Documento cuya §6.3 debe coincidir literalmente con la salida de este test."""
+"""Document whose §6.3 must literally match this test's output."""
 
 EVIDENCE_ENV = "TEPOCHCALLI_FORMAT_MATRIX_EVIDENCE"
-"""Ruta del JSON de evidencia; ausente ⇒ el test solo afirma (no escribe nada)."""
+"""Path of the evidence JSON; absent ⇒ the test only asserts (writes nothing)."""
 
 BLANK_PDF: Final = (
     b"%PDF-1.4\n"
@@ -91,27 +91,27 @@ BLANK_PDF: Final = (
     b"160\n"
     b"%%EOF\n"
 )
-"""PDF sintético de una página SIN capa de texto: el caso «escaneado sin OCR»."""
+"""Synthetic one-page PDF WITHOUT a text layer: the “scanned without OCR” case."""
 
 HEADER: Final = (
-    "formato",
-    "entrada",
-    "resultado",
+    "format",
+    "entry",
+    "result",
     "doc_kind",
     "offsets_ref",
     "indexable",
     "source_path",
-    "nota",
+    "note",
 )
 
 
 @dataclass(frozen=True)
 class Cell:
-    """Una fila de la matriz: formato, borde de entrada y lo prometido por la spec."""
+    """One matrix row: format, entry edge and what the spec promises."""
 
     format: str
     entry: str
-    """Borde por el que entra: `índice` (whitelist del flow) o `conversor` (3 tools)."""
+    """Edge it enters through: `index` (flow whitelist) or `converter` (3 tools)."""
     resultado: str
     doc_kind: str
     offsets_ref: str
@@ -121,118 +121,118 @@ class Cell:
 
 
 CELLS: Final[tuple[Cell, ...]] = (
-    Cell("md", "índice", "PASS", "md", "source", "sí", "00-resources/nota.md", "—"),
-    Cell("txt", "índice", "PASS", "txt", "source", "sí", "00-resources/prosa.txt", "—"),
+    Cell("md", "index", "PASS", "md", "source", "yes", "00-resources/nota.md", "—"),
+    Cell("txt", "index", "PASS", "txt", "source", "yes", "00-resources/prosa.txt", "—"),
     Cell(
         "pdf",
-        "índice",
+        "index",
         "PASS",
         "pdf",
         "extract",
-        "sí",
+        "yes",
         "00-resources/articulo.pdf",
-        "heading nulo (D54)",
+        "null heading (D54)",
     ),
     Cell(
         "docx",
-        "índice",
+        "index",
         "PASS",
         "docx",
         "extract",
-        "sí",
+        "yes",
         "00-resources/informe.docx",
-        "heading nulo pese al `#` del original (D54)",
+        "null heading despite the original's `#` (D54)",
     ),
     Cell(
         "pptx",
-        "índice",
+        "index",
         "PASS",
         "pptx",
         "extract",
-        "sí",
+        "yes",
         "00-resources/diapositivas.pptx",
-        "heading nulo (D54)",
+        "null heading (D54)",
     ),
     Cell(
         "xlsx",
-        "índice",
+        "index",
         "PASS",
         "xlsx",
         "extract",
-        "sí",
+        "yes",
         "00-resources/hoja.xlsx",
-        "heading nulo (D54)",
+        "null heading (D54)",
     ),
     Cell(
         "xls",
-        "índice",
+        "index",
         "PASS",
         "xls",
         "extract",
-        "sí",
+        "yes",
         "00-resources/legado.xls",
-        "BIFF2 mínimo generado con `struct` (sin `xlwt`)",
+        "minimal BIFF2 generated with `struct` (no `xlwt`)",
     ),
     Cell(
         "html",
-        "conversor",
+        "converter",
         "PASS",
         "md",
         "source",
-        "sí, tras index_refresh",
+        "yes, after index_refresh",
         "00-resources/pagina.md",
-        "el `.html` original no está en la whitelist: nunca es citable",
+        "the original `.html` is not on the whitelist: never citable",
     ),
     Cell(
         "url",
-        "conversor",
+        "converter",
         "GAP",
         "—",
         "—",
-        "no verificado",
+        "not verified",
         "—",
-        "sin egress (`nonet`) y el guard SSRF rechaza loopback; exige host con red "
-        "o allowlist (ADR)",
+        "no egress (`nonet`) and the SSRF guard rejects loopback; requires a networked "
+        "host or allowlist (ADR)",
     ),
 )
-"""Las 9 celdas del AC, con el valor que la spec promete y el test comprueba."""
+"""The 9 AC cells, with the value the spec promises and the test checks."""
 
 GAPS: Final[tuple[Cell, ...]] = (
     Cell(
         ".doc",
-        "índice/conversor",
+        "index/converter",
         "GAP",
         "—",
         "—",
         "no",
         "—",
-        "sin convertidor legacy en markitdown 0.1.9: `VALIDATION_ERROR` + catálogo; "
-        "guarda como `.docx` o pasa el texto a `.md`",
+        "no legacy converter in markitdown 0.1.9: `VALIDATION_ERROR` + catalog; "
+        "save as `.docx` or pass the text to `.md`",
     ),
     Cell(
         ".ppt",
-        "índice/conversor",
+        "index/converter",
         "GAP",
         "—",
         "—",
         "no",
         "—",
-        "sin convertidor legacy en markitdown 0.1.9: `VALIDATION_ERROR` + catálogo; "
-        "guarda como `.pptx` o pasa el texto a `.md`",
+        "no legacy converter in markitdown 0.1.9: `VALIDATION_ERROR` + catalog; "
+        "save as `.pptx` or pass the text to `.md`",
     ),
     Cell(
-        "pdf escaneado",
-        "índice/conversor",
+        "scanned pdf",
+        "index/converter",
         "GAP",
         "—",
         "—",
         "no",
         "—",
-        "sin capa de texto y sin OCR: `skipped` al indexar y `SOURCE_UNREACHABLE` + "
-        "`GUIDE_OCR` al convertir (OCR manual y reintenta)",
+        "no text layer and no OCR: `skipped` when indexing and `SOURCE_UNREACHABLE` + "
+        "`GUIDE_OCR` when converting (manual OCR and retry)",
     ),
 )
-"""Lo que el sistema NO puede procesar, con el mensaje que el wire realmente da."""
+"""What the system CANNOT process, with the message the wire really gives."""
 
 MARKERS: Final[dict[str, str]] = {
     "md": "marcamdalfa",
@@ -244,7 +244,7 @@ MARKERS: Final[dict[str, str]] = {
     "xls": "marcaxlszeta",
     "html": "marcahtmlomega",
 }
-"""Texto único por fixture: la consulta con la que se comprueba qué es citable."""
+"""Unique text per fixture: the query used to check what is citable."""
 
 SOURCES: Final[dict[str, str]] = {
     "md": "00-resources/nota.md",
@@ -255,14 +255,14 @@ SOURCES: Final[dict[str, str]] = {
     "xlsx": "00-resources/hoja.xlsx",
     "xls": "00-resources/legado.xls",
 }
-"""`source_path` esperado de cada celda del índice — el original, no un derivado."""
+"""Expected `source_path` of each index cell — the original, not a derivative."""
 
 HTML_ARTIFACT: Final = "00-resources/pagina.md"
-"""Destino por omisión de `convert_document` (`00-resources/<slug>.md`, D37)."""
+"""Default destination of `convert_document` (`00-resources/<slug>.md`, D37)."""
 
 
 def _write_docx(path: Path, marker: str) -> None:
-    """`.docx` real con `zipfile` (el extra de markitdown solo lee, no escribe)."""
+    """Real `.docx` with `zipfile` (markitdown's extra only reads, does not write)."""
     content_types = (
         '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
         '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
@@ -294,15 +294,15 @@ def _write_docx(path: Path, marker: str) -> None:
 
 
 def _write_pptx(path: Path, marker: str) -> None:
-    """`.pptx` real con `python-pptx` (una diapositiva con un cuadro de texto)."""
+    """Real `.pptx` with `python-pptx` (one slide with a text box)."""
     presentation = Presentation()
-    slide = presentation.slides.add_slide(presentation.slide_layouts[6])  # en blanco
+    slide = presentation.slides.add_slide(presentation.slide_layouts[6])  # blank
     slide.shapes.add_textbox(Inches(1), Inches(1), Inches(4), Inches(1)).text_frame.text = marker
     presentation.save(path)
 
 
 def _write_xlsx(path: Path, marker: str) -> None:
-    """`.xlsx` real con `openpyxl` (una celda con la marca)."""
+    """Real `.xlsx` with `openpyxl` (one cell with the marker)."""
     workbook = Workbook()
     sheet = workbook.active
     assert sheet is not None
@@ -311,11 +311,11 @@ def _write_xlsx(path: Path, marker: str) -> None:
 
 
 def _write_xls(path: Path, marker: str) -> None:
-    """`.xls` BIFF2 mínimo escrito con `struct` (`xlwt` no está instalado, R1).
+    """Minimal BIFF2 `.xls` written with `struct` (`xlwt` is not installed, R1).
 
-    Layout: BOF de hoja (0x0009: versión 0x0002, stream 0x0010), LABEL_B2
-    (0x0004: fila, columna, 3 bytes de atributos, longitud de 1 byte, texto) y
-    EOF. `xlrd` 2.0.2 —el motor de `XlsConverter`— lee BIFF2 sin contenedor OLE2.
+    Layout: sheet BOF (0x0009: version 0x0002, stream 0x0010), LABEL_B2
+    (0x0004: row, column, 3 attribute bytes, 1-byte length, text) and
+    EOF. `xlrd` 2.0.2 —the `XlsConverter` engine— reads BIFF2 with no OLE2 container.
     """
 
     def record(code: int, data: bytes) -> bytes:
@@ -337,7 +337,7 @@ def _write_xls(path: Path, marker: str) -> None:
 
 
 def _build_vault(tmp_path: Path) -> Path:
-    """Vault con los 7 fixtures indexables, el escaneado y las fuentes del conversor."""
+    """Vault with the 7 indexable fixtures, the scanned one and the converter sources."""
     vault = tmp_path / "vault"
     resources = vault / citation.RESOURCES_DIR
     resources.mkdir(parents=True)
@@ -362,7 +362,7 @@ def _build_vault(tmp_path: Path) -> Path:
 
 
 def _rows_by_source(vault: Path) -> dict[str, list[dict[str, object]]]:
-    """Filas de `chunks` agrupadas por `source_path` (solo lectura, patrón T3/T7)."""
+    """`chunks` rows grouped by `source_path` (read-only, T3/T7 pattern)."""
     import lancedb
     from tepochcalli_flow.layout import DB_RELPATH, TABLE_NAME
 
@@ -381,21 +381,21 @@ def _rows_by_source(vault: Path) -> dict[str, list[dict[str, object]]]:
 
 
 def _hit(results: list[dict[str, object]], source_path: str) -> dict[str, object]:
-    """El primer resultado del top-k que cita `source_path` (falla si no aparece)."""
+    """Return the first top-k result citing `source_path` (fail if it does not appear)."""
     hits = [r for r in results if r["source_path"] == source_path]
     assert hits, (
-        f"{source_path} no está en el top-k; devueltos: {[r['source_path'] for r in results]}"
+        f"{source_path} is not in the top-k; returned: {[r['source_path'] for r in results]}"
     )
     return hits[0]
 
 
 def _paths(results: list[dict[str, object]]) -> list[str]:
-    """Los `source_path` citados por una respuesta de `search` (en orden)."""
+    """Return the cited `source_path`s of a `search` answer (in order)."""
     return [str(result["source_path"]) for result in results]
 
 
 async def _search(session: ClientSession, marker: str) -> list[dict[str, object]]:
-    """`search(marker)` por stdio: los resultados del wire (no del adaptador)."""
+    """`search(marker)` over stdio: the wire results (not the adapter's)."""
     result = await session.call_tool("search", {"query": marker, "top_k": 5})
     payload = wire_payload(result)
     assert not result.is_error, payload
@@ -403,13 +403,13 @@ async def _search(session: ClientSession, marker: str) -> list[dict[str, object]
 
 
 async def _convert(session: ClientSession, path: str) -> dict[str, object]:
-    """`convert_document(path)` por stdio: resumen de 5 claves o payload de error."""
+    """`convert_document(path)` over stdio: 5-key summary or error payload."""
     return wire_payload(await session.call_tool("convert_document", {"path": path}))
 
 
 @dataclass(frozen=True)
 class Measurement:
-    """Lo medido: citas del wire, artefactos, GAP ejecutados, refresh y filas."""
+    """What was measured: wire citations, artefacts, executed GAPs, refresh and rows."""
 
     rows: dict[str, list[dict[str, object]]]
     cited: dict[str, dict[str, object]]
@@ -421,7 +421,7 @@ class Measurement:
 
 
 def _measure(vault: Path, models: Path) -> Measurement:
-    """Una sola corrida: índice → wire → conversiones → GAP → refresh → citas."""
+    """One single run: index → wire → conversions → GAPs → refresh → citations."""
 
     async def journey() -> Measurement:
         cited: dict[str, dict[str, object]] = {}
@@ -432,16 +432,16 @@ def _measure(vault: Path, models: Path) -> Measurement:
                 "docx": await _convert(session, SOURCES["docx"]),
                 "html": await _convert(session, "staging/pagina.html"),
             }
-            # D49: la conversión NO indexa ⇒ el `.md` recién escrito no es cita todavía.
+            # D49: conversion does NOT index ⇒ the just-written `.md` is not a citation yet.
             docx_after = await _search(session, MARKERS["docx"])
             html_before = await _search(session, MARKERS["html"])
-            # El refresh es el paso documentado para citar el artefacto `.md` (ADR-010).
+            # The refresh is the documented step to cite the `.md` artefact (ADR-010).
             refresh = wire_payload(await session.call_tool("index_refresh", {}))
             cited["html"] = _hit(await _search(session, MARKERS["html"]), HTML_ARTIFACT)
             gaps = {
                 ".doc": await _convert(session, "staging/legado.doc"),
                 ".ppt": await _convert(session, "staging/anticuado.ppt"),
-                "pdf escaneado": await _convert(session, "00-resources/escaneado.pdf"),
+                "scanned pdf": await _convert(session, "00-resources/escaneado.pdf"),
                 "url": wire_payload(
                     await session.call_tool("add_source", {"uri": "http://127.0.0.1:9/pag.html"})
                 ),
@@ -462,20 +462,20 @@ def _measure(vault: Path, models: Path) -> Measurement:
 
 @pytest.fixture(scope="module")
 def matrix(tmp_path_factory: pytest.TempPathFactory) -> Measurement:
-    """Construye el vault, lo indexa y mide la matriz una sola vez por módulo."""
+    """Build the vault, indexes it and measures the matrix once per module."""
     vault = _build_vault(tmp_path_factory.mktemp("vault-t8-matrix"))
     return _measure(vault, index_vault(vault))
 
 
 def _measured(measured: Measurement, name: str) -> dict[str, str]:
-    """La celda medida: resultado, `doc_kind`, `offsets_ref`, indexabilidad y path."""
+    """Return the measured cell: result, `doc_kind`, `offsets_ref`, indexability and path."""
     if name == "url":
         assert "error" in measured.gaps["url"], measured.gaps["url"]
         return {
             "resultado": "GAP",
             "doc_kind": "—",
             "offsets_ref": "—",
-            "indexable": "no verificado",
+            "indexable": "not verified",
             "source_path": "—",
         }
     if name == "html":
@@ -484,7 +484,7 @@ def _measured(measured: Measurement, name: str) -> dict[str, str]:
             "resultado": "PASS",
             "doc_kind": str(measured.rows[HTML_ARTIFACT][0]["doc_kind"]),
             "offsets_ref": str(cited["offsets_ref"]),
-            "indexable": "sí, tras index_refresh",
+            "indexable": "yes, after index_refresh",
             "source_path": str(cited["source_path"]),
         }
     rows = measured.rows.get(SOURCES[name], [])
@@ -501,13 +501,13 @@ def _measured(measured: Measurement, name: str) -> dict[str, str]:
         "resultado": "PASS",
         "doc_kind": str(rows[0]["doc_kind"]),
         "offsets_ref": str(cited["offsets_ref"]),
-        "indexable": "sí",
+        "indexable": "yes",
         "source_path": str(cited["source_path"]),
     }
 
 
 def _cell_values(cell: Cell) -> dict[str, str]:
-    """Lo que la spec promete para la celda, con las mismas claves que `_measured`."""
+    """Return what the spec promises for the cell, with the same keys as `_measured`."""
     return {
         "resultado": cell.resultado,
         "doc_kind": cell.doc_kind,
@@ -519,32 +519,35 @@ def _cell_values(cell: Cell) -> dict[str, str]:
 
 @pytest.mark.parametrize("cell", CELLS, ids=[cell.format for cell in CELLS])
 def test_each_cell_matches_the_spec(matrix: Measurement, cell: Cell) -> None:
-    """Cada celda: lo medido (índice + wire) == lo que la spec promete."""
+    """Each cell: what was measured (index + wire) == what the spec promises."""
     assert _measured(matrix, cell.format) == _cell_values(cell)
 
 
 def test_the_original_is_the_citation_and_the_converted_md_is_not(
     matrix: Measurement,
 ) -> None:
-    """D28/D49: `written_to` es un artefacto; la cita de un binario es el ORIGINAL."""
+    """D28/D49: `written_to` is an artefact; a binary's citation is the ORIGINAL."""
     payload = matrix.converted["docx"]
     assert "error" not in payload, payload
     assert payload["written_to"] == "00-resources/informe.md"
     assert payload["source_uri"] == SOURCES["docx"]
     assert "00-resources/informe.md" not in _paths(matrix.docx_after_search), (
-        "convert_document no indexa (D49): el artefacto no puede ser la cita del docx"
+        "convert_document does not index (D49): the artefact cannot be the docx citation"
     )
     assert matrix.cited["docx"]["source_path"] == SOURCES["docx"]
     assert matrix.cited["docx"]["offsets_ref"] == "extract"
 
 
 def test_html_is_citable_only_after_refresh_and_never_as_html(matrix: Measurement) -> None:
-    """El `.html` no está en la whitelist: lo citable es el `.md`, y solo tras refrescar."""
+    """The `.html` is not in the whitelist: the citable thing is the `.md`, and only after.
+
+    refreshing.
+    """
     payload = matrix.converted["html"]
     assert "error" not in payload, payload
     assert payload["written_to"] == HTML_ARTIFACT
     assert HTML_ARTIFACT not in _paths(matrix.html_before_refresh), (
-        "convert_document no indexa (D49): el artefacto no puede ser cita antes del refresh"
+        "convert_document does not index (D49): the artefact cannot be cited before the refresh"
     )
     assert matrix.cited["html"]["source_path"] == HTML_ARTIFACT
     assert matrix.cited["html"]["offsets_ref"] == "source"
@@ -555,16 +558,16 @@ def test_html_is_citable_only_after_refresh_and_never_as_html(matrix: Measuremen
 def test_unsupported_inputs_are_declared_gaps_with_the_real_message(
     matrix: Measurement, cell: Cell
 ) -> None:
-    """`.doc`, `.ppt` y escaneado: lo ejecutado da el mensaje accionable, no un PASS."""
+    """`.doc`, `.ppt` and scanned: what runs gives the actionable message, not a PASS."""
     payload = matrix.gaps[cell.format]
-    assert "error" in payload, f"{cell.format} no debería convertirse: {payload}"
+    assert "error" in payload, f"{cell.format} must not be converted: {payload}"
     error = payload["error"]
     assert isinstance(error, dict)
-    if cell.format == "pdf escaneado":
+    if cell.format == "scanned pdf":
         assert error["code"] == "SOURCE_UNREACHABLE"
         assert "OCR" in str(error["message"]), error
         assert not matrix.rows.get("00-resources/escaneado.pdf"), (
-            "un escaneado nunca indexa una fila vacía (OM-11)"
+            "a scanned file never indexes an empty row (OM-11)"
         )
     else:
         assert error["code"] == "VALIDATION_ERROR"
@@ -575,18 +578,18 @@ def test_unsupported_inputs_are_declared_gaps_with_the_real_message(
 
 
 def test_url_is_a_declared_gap_rejected_before_any_fetch(matrix: Measurement) -> None:
-    """`url`: sin egress y loopback denegado por el guard SSRF ⇒ GAP, nunca PASS."""
+    """`url`: no egress and loopback denied by the SSRF guard ⇒ GAP, never PASS."""
     error = matrix.gaps["url"]["error"]
     assert isinstance(error, dict)
     assert error["code"] == "VALIDATION_ERROR"
-    assert "red interna" in str(error["message"]) or "userinfo" in str(error["message"])
+    assert "internal-network" in str(error["message"]) or "userinfo" in str(error["message"])
     assert not any("pag.html" in path for path in matrix.rows), (
-        f"el guard SSRF rechaza antes de convertir y escribir: {sorted(matrix.rows)}"
+        f"the SSRF guard rejects before converting and writing: {sorted(matrix.rows)}"
     )
 
 
 def _render(rows: tuple[Cell, ...]) -> str:
-    """Tabla markdown de la matriz — la MISMA que se publica en `docs/TRD.md`."""
+    """Markdown table of the matrix — the SAME one published in `docs/TRD.md`."""
     lines = [
         "| " + " | ".join(HEADER) + " |",
         "| " + " | ".join("---" for _ in HEADER) + " |",
@@ -612,7 +615,7 @@ def _render(rows: tuple[Cell, ...]) -> str:
 
 
 def test_published_matrix_matches_docs_trd(matrix: Measurement) -> None:
-    """La tabla de `docs/TRD.md` §6.3 sale de este test: divergir ⇒ rojo."""
+    """The table of `docs/TRD.md` §6.3 comes from this test: diverging ⇒ red."""
     for cell in CELLS:
         assert _measured(matrix, cell.format) == _cell_values(cell), cell.format
     rendered = _render(CELLS)
@@ -620,13 +623,13 @@ def test_published_matrix_matches_docs_trd(matrix: Measurement) -> None:
     _write_evidence(matrix, rendered, gaps)
     document = TRD.read_text(encoding="utf-8")
     assert rendered in document, (
-        "docs/TRD.md §6.3 no coincide con la salida del test; pega esta tabla:\n" + rendered
+        "docs/TRD.md §6.3 does not match the test output; paste this table:\n" + rendered
     )
-    assert gaps in document, "docs/TRD.md §6.3 no declara los GAP medidos:\n" + gaps
+    assert gaps in document, "docs/TRD.md §6.3 does not declare the measured GAPs:\n" + gaps
 
 
 def _write_evidence(matrix: Measurement, rendered: str, gaps: str) -> None:
-    """Vuelca la matriz medida al JSON de evidencia si el env lo pide (AC de T8)."""
+    """Dump the measured matrix to the evidence JSON if the env requests it (T8 AC)."""
     target = os.environ.get(EVIDENCE_ENV)
     if not target:
         return
@@ -634,7 +637,7 @@ def _write_evidence(matrix: Measurement, rendered: str, gaps: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     payload = {
         "command": f'{EVIDENCE_ENV}="{path}" just python-test-file format_matrix',
-        "vault": "temporal: 7 fixtures indexables + escaneado + fuentes del conversor",
+        "vault": "temporary: 7 indexable fixtures + scan + converter sources",
         "indexed_sources": sorted(matrix.rows),
         "cells": {cell.format: _measured(matrix, cell.format) for cell in CELLS},
         "gaps": {
@@ -648,7 +651,7 @@ def _write_evidence(matrix: Measurement, rendered: str, gaps: str) -> None:
         "url_cell": {
             "result": "GAP",
             "executed": matrix.gaps["url"]["error"]["code"],
-            "reason": "sin egress (canario nonet) y el guard SSRF rechaza loopback por diseño",
+            "reason": "no egress (nonet canary) and the SSRF guard rejects loopback by design",
         },
         "table_markdown": rendered,
         "gaps_markdown": gaps,

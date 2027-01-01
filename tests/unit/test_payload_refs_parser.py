@@ -1,8 +1,8 @@
-"""Parser del verificador TD-34 (`tests/e2e/verify_payload_refs.py`).
+"""Parser of the TD-34 verifier (`tests/e2e/verify_payload_refs.py`).
 
-El verificador no lo recolecta pytest (su nombre no empieza por `test_`); este
-test solo cubre la extracción, que es la parte que puede equivocarse en
-silencio: un falso negativo deja pasar un huérfano al QA de T15.
+pytest does not collect the verifier (its name does not start with `test_`); this
+test only covers the extraction, which is the part that can err in
+silence: a false negative lets an orphan through to T15's QA.
 """
 
 from __future__ import annotations
@@ -18,7 +18,7 @@ _spec.loader.exec_module(vpr)
 
 
 def test_chain_inherits_skill_kind() -> None:
-    """`a` + `b` skills tipa las dos, no solo la que lleva la palabra detrás."""
+    """`a` + `b` skills types both, not only the one carrying the word behind it."""
     refs = vpr.typed_refs("Write tasks. **Load** `obsidian-markdown` + `obsidian-vault` skills.")
     assert sorted(refs) == [
         (1, "skill", "obsidian-markdown"),
@@ -27,14 +27,14 @@ def test_chain_inherits_skill_kind() -> None:
 
 
 def test_tool_and_mcp_names_are_not_references() -> None:
-    """Solo cuenta lo tipado: `tepochcalli-rag` MCP y `search` tool no son skills."""
+    """Only the typed counts: `tepochcalli-rag` MCP and `search` tool are not skills."""
     line = "**Load** `tepochcalli-mcp` skill and use `tepochcalli-rag` MCP; `search` tool."
     cited = [name for _, kind, name in vpr.typed_refs(line) if kind == "skill"]
     assert cited == ["tepochcalli-mcp"]
 
 
 def test_delegate_and_frontmatter_and_permission_pair() -> None:
-    """Cubre `agent:`, el par permiso `resource:` y la delegación explícita."""
+    """Covers `agent:`, the `resource:` permission pair and explicit delegation."""
     text = (
         "---\n"
         "agent: chilam\n"
@@ -52,6 +52,6 @@ def test_delegate_and_frontmatter_and_permission_pair() -> None:
 
 
 def test_fenced_blocks_are_ignored() -> None:
-    """Un nombre dentro de un fenced block es ejemplo, no carga."""
+    """A name inside a fenced block is an example, not a load."""
     text = "```bash\n# **Load** `not-a-skill` skill\n```\n**Load** `pdf` skill.\n"
     assert vpr.typed_refs(text) == [(4, "skill", "pdf")]

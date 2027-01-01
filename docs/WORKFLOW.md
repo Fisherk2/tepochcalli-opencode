@@ -1,183 +1,159 @@
 # Implementation Plan — Tepochcalli v1
 
-**Date:** 2026-10-21 | **Author:** Arquitecto (entrevista /spec) | **Methodology:** Especificación-driven, fases con gates (doc para `/plan`)
+**Date:** 2026-10-21 | **Author:** Architect (interview /spec) | **Methodology:** Specification-driven, phases with gates (doc for `/plan`)
 
-> Cada fase tiene: objetivo, entregables, dependencias, métricas de cierre y **gate** — la fase
-> siguiente NO arranca sin gate verde. Los contratos (specs) se congelan en Phase 0; cambiar
-> un contrato en vuelo requiere ADR, no solo código.
+> Each phase has: objective, deliverables, dependencies, closure metrics and **gate** — the next
+> phase does NOT start without a green gate. Contracts (specs) are frozen in Phase 0; changing
+> a contract mid-flight requires an ADR, not just code.
 
-**Estado:** el cierre de cada fase está en la tabla de completadas y terminadas de §2. El gate de
-GitHub Actions corre desde 2026-11-24 (`gitleaks`/`python`/`rust` verdes). Las fases posteriores
-quedaron cerradas en local; las betas `0.1.0b12`–`0.1.0b15` se publicaron solo en PyPI (§2).
+**Status:** each phase's closure is in the completed-phases table of §2. The GitHub Actions gate
+has run since 2026-11-24 (`gitleaks`/`python`/`rust` green). Later phases
+were closed locally.
 
 ## 1. Phase Overview
 
-| Phase | Nombre | Objetivo | Gate (criterio de salida, medible) |
+| Phase | Name | Objective | Gate (exit criterion, measurable) |
 | --- | --- | --- | --- |
-| 0 | Foundations | Specs/ADRs aprobadas y congeladas | APROBACIÓN: usuario confirma este set de docs; D1-D9 sin cambios; ADR-001..008 Accepted |
-| 1 | Engine + Flow | Flujo CocoIndex indexa un vault real incrementalmente | `cocoindex update` sobre vault muestra: Δ <30s; filas en LanceDB queryables con `{source_path,heading,char_start,char_end}`; bench PDF-exclusión documentado |
-| 2 | MCP Server | `tepochcalli-rag` conecta a OpenCode con contratos D6 — 4 tools: `search`, `index_refresh`, `add_source`, `rag_status` *(histórico: hoy son 7 — ver §2)* | opencode listá tools; `search` devuelve chunks citados <500ms en fixture; asserts de token-budget (≤1600 payload) en tests; taxonomía `E_*` + precedencia `INDEX_EMPTY` cubiertas (contract tests D7.3) |
-| 3 | Wizard | Instalador Rust atomico end-to-end | VM limpia (Linux/macOS/Windows, sin Python/Node) → `cargo binstall` (fallback `curl \| sh`) + `tepochcalli install` → vault instalado + índice inicial + `mcp.servers` validados; prueba de idempotencia (2 corridas); instalación con menú de embedder (D7.1) en sus 5 salidas |
-| 4 | Diseño del agent workflow (blueprint) | Completar specs/spec-payload-vault.md hasta Approved: system prompts definitivos de los 5 agentes, permisos YAML (last-match-wins), templates de los 9 comandos, tabla de invocación 9×4 y matriz de conflictos contra el inventario REAL de skills — documentación pura, cero escritura de payload | BLUEPRINT APPROVED por el usuario (status → Approved en SPEC.md index); matriz cubre el 100% del inventario (recuento ls vs filas); cero skills/subagents inventados; permisos sin campos legacy V2 |
-| 5 | Payload + Skills audit (ejecución) | Ejecución LITERAL del blueprint Approved sobre `obsidian-workspace/` | `obsidian-workspace/` = payload versión-release generado del blueprint; muestras md+PDF; acciones Anexo A ejecutadas (duplicados consolidados, gaps Jupyter/R/Graphviz-PlantUML/LaTeX instalados o declarados won't); alias 00-Resources resuelto: canónico `00-resources/` (TD-8; 2026-11-13); Validación del agent workflow (D9) verde: permission fixtures + methodology e2e *(2026-11-09: fixtures verdes; methodology e2e diferida a QA de cierre — D-P5-10, runbook entregado)* |
-| 6 | E2E Acceptance | Validar los 7 criterios de BACKLOG.md sobre sistema completo | Aceptación: evidencia de los 7 criterios en docs/acceptance/ (criterio 6 con salvedad TD-36) en HW mínimo (8GB CPU-only) y corpus 10k/1k; docs de producto alineados |
-| 6.5 | Wizard flujo destino (H5-H11) | Materializar el estado objetivo del instalador: canal uvx, TUI full-screen con botones por estado, versión desde pyproject, Update/Desinstall ampliados, selección de device/embedder | **COMPLETADA 2026-11-19** — 4 precondiciones del gate de entrada resueltas (ADR-014/015 Accepted; deps `maturin`/PyPI + `ratatui`/`crossterm` aprobadas; one-version alineada en `0.1.0`; enmiendas 2026-11-18 Accepted). Verificado: rueda local por `uvx --from`, H5 en TTY real, install/update/desinstall e2e con backup, `just ci` exit 0 (45m49s), `just md-lint` 0. **Salvedades declaradas:** VM limpia/`uvx` desde PyPI (no se publica), TTY en Windows (TD-52), Change Embedder e2e, payload del checkout (TD-53) |
-| 6.8 | Fallos visibles, desinstall acotado y progreso honesto | Corregir 3 bugs y añadir 3 mejoras UX de cara a `beta.3`, sin desplegar | **CERRADA EN LOCAL 2026-11-25 — GO, sin desplegar** — gate: C8–C12 verdes + `just rust-ci` y `just quality`; bump y tag diferidos al prep de release |
-| 6.9 | — | *(hueco — fase terminada el 2026-11-25; ver §2)* | — |
-| 6.10 | — | *(hueco — fase terminada el 2026-11-27; ver §2)* | — |
-| 6.12 | Wizard CLI de consola (7 tajadas S1–S7) | Retirar la TUI full-screen (`ratatui`/`crossterm`) por consola (`dialoguer` + `indicatif`): menú V-01…V-17, progreso y descarga honestos, Ctrl+C por alcance, embedder sin preselección, config en `.tepochcalli/tepochcalli.toml` y `remove` canónico | **CERRADA 2026-12-02** (ADR-019/020/021 Accepted); `0.1.0-beta.7` preparada 2026-12-03 (bump + CHANGELOG, sin tag ni publicación); summary y criterios de salida en §2 |
+| 0 | Foundations | Specs/ADRs approved and frozen | APPROVAL: user confirms this set of docs; D1-D9 unchanged; ADR-001..008 Accepted |
+| 1 | Engine + Flow | CocoIndex flow indexes a real vault incrementally | `cocoindex update` over a vault shows: Δ <30s; queryable rows in LanceDB with `{source_path,heading,char_start,char_end}`; PDF-exclusion bench documented |
+| 2 | MCP Server | `tepochcalli-rag` connects to OpenCode with D6 contracts — 4 tools: `search`, `index_refresh`, `add_source`, `rag_status` *(historical: today there are 7 — see §2)* | opencode lists tools; `search` returns cited chunks <500ms on a fixture; token-budget asserts (≤1600 payload) in tests; `E_*` taxonomy + `INDEX_EMPTY` precedence covered (D7.3 contract tests) |
+| 3 | Wizard | Atomic Rust installer end-to-end | Clean VM (no Python/Node) → installed vault + initial index + validated `mcp.servers`; idempotence (2 runs); embedder menu (D7.1) in 5 exits *(installer channel since superseded by [ADR-014](adr/adr-014-distribucion-uvx-pypi.md))* |
+| 4 | Agent workflow design (blueprint) | `specs/spec-payload-vault.md` to Approved: 5 agent prompts, YAML permissions, 9 command templates, 9×4 table + conflict matrix vs the real skills inventory — pure documentation | BLUEPRINT APPROVED (SPEC.md index → Approved); matrix = 100% of inventory; zero invented skills; no legacy V2 permission fields |
+| 5 | Payload + Skills audit (execution) | Literal execution of the Approved blueprint over `obsidian-workspace/` | Payload generated from blueprint; md+PDF samples; Annex A actions executed; canonical `00-resources/` (TD-8); D9 validation: permission fixtures green, methodology e2e deferred (D-P5-10/TD-31) |
+| 6 | E2E Acceptance | Validate the 7 BACKLOG.md criteria on the complete system | Acceptance: evidence of the 7 criteria in docs/acceptance/ (criterion 6 with TD-36 caveat) on minimum HW (8GB CPU-only) and 10k/1k corpus; aligned product docs |
+| 6.5 | Target wizard flow (H5-H11) | Installer's target state: uvx channel, full-screen TUI, version from pyproject, extended Update/Remove, device/embedder selection | **COMPLETED 2026-11-19** — ADR-014/015 + 2026-11-18 amendments Accepted; wheel via `uvx --from`, H5 on real TTY, install/update/remove e2e, `just ci` exit 0. Caveats: `uvx` from PyPI untested, Windows TTY (TD-52), Change Embedder e2e, checkout payload (TD-53) |
+| 6.8 | Visible failures, bounded desinstall and honest progress | Fix 3 bugs and add 3 UX improvements ahead of `beta.3`, without deploying | **CLOSED LOCALLY 2026-11-25 — GO, undeployed** — gate: C8–C12 green + `just rust-ci` and `just quality`; bump and tag deferred to release prep |
+| 6.9–6.10 | — | *(gaps — phases finished 2026-11-25/27; see §2)* | — |
+| 6.12 | Console CLI wizard (7 slices S1–S7) | Retire the full-screen TUI (`ratatui`/`crossterm`) for the console (`dialoguer` + `indicatif`): V-01…V-17 menu, honest progress, scoped Ctrl+C, embedder with no preselection, `.tepochcalli/tepochcalli.toml` config, canonical `remove` | **CLOSED 2026-12-02** (ADR-019/020/021 Accepted); beta.7 prepared 2026-12-03, unpublished; detail in §2 |
+| 6.14 | Model lifecycle, hot-session swap and observable failures (beta.25 field) | 2 GiB GPU: local writes never keep a model in the long-lived MCP process; swap lands in a hot session; typed, actionable failures incl. `E_INSUFFICIENT_VRAM` | **CLOSED LOCALLY · 2026-12-23/24** (beta.26 published PyPI-only 2026-12-26; no tag/Release) — CPU suites green (TD-97 flake, §2) + GTX 1050 2048 MiB GPU smoke recorded; detail in §2 and [spec-model-lifecycle](../specs/spec-model-lifecycle.md) |
+| 6.15 | beta.26 field fixes and 0.1.0 release prep | Mismatch/device-failed `index_refresh()` rebuilds (ADR-034) or typed `E_INSUFFICIENT_VRAM`; large PDFs on a 2 GiB CUDA card or per-file `embed_failed`; offline snapshot pick in `Change Embedder`; MCP first-open after update; payload `permissions` on update | **COMPLETED 2026-12-29 (prepared only; no tag/Release/publish)** — S1–S6 with per-slice `just quality`/`just rust-ci`/`just md-lint` green; unified `0.1.0` in [CHANGELOG.md](../CHANGELOG.md); detail in §2 |
 
 ## 2. Phase Breakdown
 
-> Los 7 criterios de `docs/BACKLOG.md` y el gate adicional D9 están documentados con su evidencia
-> en `docs/acceptance/` y en `docs/BACKLOG.md`; el único FAIL de cota es el criterio 6 (TD-36).
+> The 7 criteria of `docs/BACKLOG.md` and the additional D9 gate are documented with their evidence
+> in `docs/acceptance/` and in `docs/BACKLOG.md`; the only bound FAIL is criterion 6 (TD-36).
 
-### Fases completadas y terminadas
+### Completed and finished phases
 
-| Fase | Estado | Gate o issue encontrado | Resultado o solución (referencia) |
-| --- | --- | --- | --- |
-| 0 | Completada · 2026-10-21 | Gate limpio: Aprobación del usuario | ADR-001..008 *Accepted*; specs congeladas; D1-D9 sin cambios |
-| 4 | Completada · 2026-11-09 | Gate limpio: BLUEPRINT APPROVED por congelamiento del dueño | 5 specs *Approved*; 40 skills; `obsidian-workspace/` intacto (`cf17f31`/`2e62e60`) |
-| 1 | Terminada | Spec congelada con API pre-1.0 de cocoindex (`setup`, campo `heading`, include-patterns) | Corrección de hechos D11 contra `cocoindex==1.0.25`; sin ADR ni reescritura de ADRs *Accepted* (D11; `specs/spec-rag-engine.md`) |
-| 1 | Terminada | p95 con n=10 colapsaba al máximo; `RecursiveSplitter` mide bytes; Docling 49–51 s/30 págs frente a 5–30 s de la spec | Publicar siempre n + método; separar medición y `slow`; TD-2 con la cifra medida (TD-2) |
-| 2 | Terminada | Bug de PDFs F-T7-2 heredado de Phase 1 | Arreglado en esta fase; gate final `just ci` verde (F-T7-2; §4) |
-| 2 | Terminada | Fórmula 1590 tokens frente a JSON literal ~1740 | Decisión F-T7-1: manda la fórmula; cota de envoltura ≤200 con test (F-T7-1; 9 fixes `d68f978`..`b21e6af`; CR-1..CR-8) |
-| 3 | Terminada | C1: el swap no re-indexaba con el embedder nuevo; timeouts, env, RAM y permisos | Revisión formal de 5 ejes: 29 commits, 311 passed (`b4ecaeb`; §4) |
-| 3 | Terminada | F4 reportaba `DiskFull` con la red caída | `map_fetch_error` clasifica los `io::ErrorKind` de transporte como `NetDownload` (§4, fila Phase 3→4) |
-| 3.5 | Terminada | `TEPOCHCALLI_TOP_K` fuera de `[1,20]` rompía toda `search` | Validación en el borde + `problems` en `rag_status.config` (`95082be`/`92efc16`/`f4a399c`) |
-| 3.5 | Terminada | Golden de merge rebasado (comparaba el payload consigo mismo); guard SSRF en el prefetch del conversor | TD-30 declarado; cap de bytes y timeout (TD-30; W-02; `e191a45`..`6e00aa9`) |
-| 5 | Terminada | 2.ª instalación fallaba en F5 (`uv venv` sobre venv existente y la compensación lo borraba) | `uv venv --clear` + test RED→GREEN (`int_install_f4_f5.rs`) |
-| 5 | Terminada | Methodology e2e D9 diferida (D-P5-10) | Runbook entregado (TD-31; `tests/phase5-methodology-runbook.md`) |
-| 6 | Terminada | Criterio 6: ratio 6,17× frente a la cota 2× (Δ p95 15 695 ms al 100 % vs 2 543 ms al 10 %) | Registrado; el 100 % sí cabe en 30 s al 52 % (TD-36; `docs/acceptance/scale-ratio.json`) |
-| 6 | Terminada | Criterio 7: `url`/`.doc`/`.ppt`/PDF escaneado sin cubrir; margen de 5 tokens en el peor caso | GAP declarado con mensaje accionable; margen publicado (`docs/acceptance/format-matrix.json`; F-T6-1) |
-| 6.5 | Terminada | Windows y `uvx` desde PyPI sin probar; Change Embedder e2e no ejecutado (~470 MB) | Fakes `e2e_swap`/`int_ui_menu`; salvedad TD-52 (TD-52; ADR-014/015) |
-| 6.5 | Terminada | Payload completo del checkout: 19m10s | Salvedad declarada (TD-53) |
-| 6.6 | Terminada | Sin journal por fichero en el install | Reutiliza `.install-intent`/`.bak`/marker/snapshot (ADR-016) |
-| 6.6 | Terminada | Journal acumulativo sobre vault preexistente; TTY real, Ctrl+C, Windows y animación no medidos | Limitación declarada, sin maquillar (cierre de Phase 6.6, 2026-11-20) |
-| 6.7 | Terminada | `zip` 2.6.1 con `CVE-2026-115905` | Actualizado a 9.8.2 (`CHANGELOG.md`) |
-| 6.7 | Terminada | Sin rueda ni binarios (TD-71), workflow nuevo sin ejecutar (TD-72) | Salvedades declaradas (TD-71; TD-72) |
-| 6.8 | Terminada | F6 degradaba sin panel; `E_MODEL_INVALID` aplanaba tres causas | Panel + log + causa real, con exit 0 y `none_config`, política intacta; seam con 3 códigos + fallback `ModelLoadFailed` (`docs/diagnosis/fix02-wizard-gate-modelinvalid-y-f6-silencioso.md`; ADR-016) |
-| 6.8 | Terminada | `remove_dir_all` secuencial sobre ~51 k entradas; barra ondulada | Helper bottom-up con 8 workers, std-only sin `libc`; progreso monótono por hitos + spinner ASCII + cronómetro + ETA declarada (`docs/diagnosis/fix03-desinstall-lento-por-venv.md`; C8–C12) |
-| 6.9 | Terminada | Doble dueño del TTY en F6; ETA dentro del spinner; banner con guion; k/j no escribibles en diálogos; foco invisible a 20x6 | Watcher único dueño del frame, tres zonas responsive, banner semántico, selección antes de F3 con gate tras F5, secretos sin eco, avisos con ack; bump `0.1.0-beta.4` en 11 ficheros; `just ci` 9/9 verde + PTY real; GO sin deploy (`docs/diagnosis/fix04-tui-f6-solapamiento-y-eta.md`; `specs/spec-installer-wizard.md` enmienda 2026-11-25; `CHANGELOG.md`; commits `03525ac`..`61c5a70`) |
-| 6.10 | Terminada | F6 agotaba el plazo de 300 s y aplanaba la causa a «compensated»; Esc/Ctrl+C no era cooperativo, dejaba `uv` huérfano y el rollback secuencial tardaba minutos | Timeout 900 s + `WizardError::Timeout` (salida 46, stderr real); `CancelToken` compartido en F3/F4/F5/F7 + refresh, watcher vivo, SIGINT→token y `process_group(0)`/`kill(-pid)`; caché HF `.cache/` reanudable; rollback paralelo con `elapsed_ms` y aviso visible. **Mediana 15,0 s** (12.203 / 15.285 / 15.007 ms sobre 101.505 entradas) aceptada, NO <5 s; sin progreso por entrada y compensación fuera de `work()`; HF real no demostrada (demo con dobles), sin `%`; banner duplicado, teclas k/j, mensaje 📂, Change Embedder y progreso HF con % quedan para 6.11 (Fase B). Bump `0.1.0-beta.5` en 11 ficheros; `rust-ci`, `quality`, `md-lint` 0 issues y los 9 tramos de `just ci` locales en verde; sin tag/Release/PyPI ([fix05](diagnosis/fix05-regresiones-wizard-beta4.md); spec enmienda 2026-11-27; `CHANGELOG.md`) |
-| 6.11 (ronda QA parcial) | Cerrada en local · 2026-11-30 (`0.1.0-beta.6`, sin desplegar) | De la Fase B de 6.10 quedaban banner/k/j/📂; además un 404 del asset agotaba el timeout de descarga y el aviso de cancelación esperaba tecla | A1 ruta resuelta `📂` en la franja inferior + `sin instalar` en el header, sin banner duplicado; A2 navegación ↑/↓/Tab sin `k`/`j` (inputs intactos); B1 `probe_asset` HEAD ~8 s status-aware ⇒ 404 = salida 20 con URL antes del primer write; B2 `Cancel ⇒ Aborted` + SIGINT en el watcher y H11 sin espera de tecla (**300,7 ms** al resolver el diálogo). Bump one-version a beta.6; `just rust-ci` verde (565 tests), sin ADR nuevo. 404 verificado para beta.5: Install sigue fallando hasta que exista el asset; **sin tag, Release ni PyPI**. Siguen abiertos Change Embedder y `%` de progreso HF ([fix05](diagnosis/fix05-regresiones-wizard-beta4.md); spec enmienda 2026-11-30; `CHANGELOG.md`) |
-| 6.12 (wizard CLI de consola) | Cerrada en local · 2026-12-02 (`0.1.0-beta.7` preparada 2026-12-03, sin publicar) | La TUI full-screen, el catálogo de presets y el default MiniLM contradecían ADR-019/020; el review de cinco ejes destapó que la descarga heredaba `trust_remote_code` y que un config ilegible se borraba al abortar un swap | 7 tajadas S1–S7 y 71 tests UI: menú de consola V-01…V-18, retiro de `ratatui`/`crossterm`, `indicatif` con `%` solo sobre total real, Ctrl+C por alcance y `remove` canónico; embedders sin default con badge ✅/⚠️/⛔ sobre metadatos HF reales y config `600` en la raíz del runtime. Correcciones del review en `52a6602`, `c3ecf1a`, `9ca87a5` y `262bb43`; `just ci` exit 0 y `just coverage` 96 %. Bump one-version en 11 ficheros y `## [0.1.0-beta.7]` en el CHANGELOG; **sin tag, Release ni PyPI** (`CHANGELOG.md`) |
-| 6.12 UI (corrección post-beta.7) | Cerrada en local · 2026-12-04 (`0.1.0-beta.8` solo preparada, sin publicar) | El dueño probó la rueda publicada y vio las V-* acumuladas como un log: selector invisible, V-14 antes de la confirmación, sin grafo de 6 rutas y V-18 sin bloque común ni retorno al menú tras un 41 | Bloque común y limpieza `\x1b[H\x1b[2J\x1b[3J` en cada transición (enmienda 2026-12-04 de ADR-019, que deroga el scroll natural); V-05 con Si/No visible, V-11/V-12 antes de V-05 vía buzón, V-14 tras la confirmación sin barra, grafo pintado desde dato puro y V-18 limpia que vuelve al menú. 6 commits `df0a502`..`198a3f8`; `just md-lint`/`quality`/`rust-ci` verdes; limitaciones declaradas en `CHANGELOG.md` (entradas directas con `stage_header`, V-09 con swap `provider=none` + GC y retorno tras 41 cubierto por rama, no PTY) |
-| Ola b9 (implementación) | Cerrada en local · 2026-12-04 (`0.1.0-beta.9` preparada, sin publicar) | `0.1.0b8` mostró UI en español, `Esc` ambiguo en las cajas de texto, sin tamaño de descarga antes de confirmar, descarga con pesos que no se usan (`openvino_model.*`), barra `tqdm` muda en pipe y rollback journal+backup costoso (Remove >1 min) | [ADR-022](adr/adr-022-instalacion-staging-atomico.md) staging atómico sin journal ni backup (`df08222`); UI inglesa con `Esc`→menú, cabecera con modelo+device y peso dinámico por modelo+revisión (`73f2dc2`, `3d9a3af`); descarga filtrada, `tqdm` en stderr no-TTY y caché hub descartable (`075d639`); stderr en vivo y sub-hitos con tiempo en F5/F6/F7/H7/H8 (`b91947a`, `67ad351`); timeout F8 configurable (`f06cba1`); paneles de reindex y cadenas de diagnóstico en inglés (`41cc099`, `b6b66dc`, `f85d5d2`); registro y bump en `2da97e1`/`ade320e`. **Gates**: `just ci` **exit 0** en **1h05m39s** — `quality` 11m08s (754 unit), `test-mcp-tools` 82 tests/1028 s, `test-mcp-wire` 28/526 s, `test-engine` 80/1113 s, `test-converter` 12/92 s, `test-acceptance` 10/4 s, `bench-smoke` Δ 1420 ms < 10 000 ms, `rust-ci` 7m07s con 0 failed; los tramos de 1028 s y 1113 s exceden su tope de 600 s por **TD-38** ya declarado. `just rust-wheel-verify` exit 0: `tepochcalli-0.1.0b9-py3-none-manylinux_2_39_x86_64.whl` (6 096 512 B), payload 836 ficheros = `git ls-files`, versión `0.1.0-beta.9` dentro del wheel y `uvx --from` la reporta; guard `tag == Cargo.toml == CHANGELOG` simulado, cuadra. Objetivo ≤15 min del modelo recomendado **sigue pendiente de medición**. Implementación y artefacto verificados; **publicación pendiente de orden expresa**, sin tag, push ni Release |
-| Ola b10 (implementación) | Cerrada en local · 2026-12-04 (`0.1.0-beta.10` preparada, sin publicar) | La instalación de `0.1.0b9` tardó **22:36** más **4:24** de compensación; F7 se ofrecía sin índice útil, el panel de fallo no mostraba la causa, el Summary afirmaba lo no verificado, el progreso se congelaba y el log no avanzaba; la corrida previa (sobre `09c3dcd`) falló solo en `test-engine` por `TimeoutExpired` de 300 s en dos lanzamientos de `tepochcalli_flow.verify` (~250 s de import del stack con 3 workers xdist) | Entrega por función: F7 sin índice (`039bd3f`); panel con `status:`/`detail:` (`8cb53dc`); Summary honesto (`4d63990`); compensación con progreso (`54712d0`); log incremental (`7a98d14`); F8 estructural (`ab18b0b`); spec wizard + TD-82 (`cbf00b5`); spec embeddings (`5e3cbc7`); APPFLOW (`e94b5e7`); registro (`c22c6db`); bump + CHANGELOG (`09c3dcd`); calibración de tests con `VERIFY_TIMEOUT_S = 900` en cinco lanzamientos de dos ficheros (`daae7c5`). **Gates**: `just ci` **exit 0** en **42m48s** (17:55:11 → 18:37:59; envelope 20:58–45m49s) con ocho tramos — `python-sync` 0,04 s; `quality` ~65 s (754 unit; mypy 42 ficheros; ruff 302); `test-mcp-tools` 82/921 s; `test-mcp-wire` 28/397 s; `test-engine` 80/838 s (3 workers xdist); `test-converter` 12/82 s; `test-acceptance` 10/4 s; `bench-smoke` Δ **1.492 ms** < 10.000; `rust-ci` ~3,6 min con 0 failed y 3 ignored por red; `payload-lock-check` 142 packages; `md-lint` 0/78. `just rust-wheel-verify` exit 0: `tepochcalli-0.1.0b10-py3-none-manylinux_2_39_x86_64.whl` (6 107 762 B), 841 entradas con 836 del payload = `git ls-files`, `Version: 0.1.0b10` y `uvx --from` → `0.1.0-beta.10`; guard `tag == Cargo.toml == CHANGELOG` simulado, cuadra. **El objetivo ≤15 min total / ≤10 min modelo sigue sin medir en una instalación real** (presupuesto estimado **7,3–13,5 min**). Implementación y artefacto verificados; **publicación pendiente de orden expresa**, sin tag, push ni Release |
-| 6.13 (etapas por operación) | Cerrada en local · 2026-12-08 (7 tajadas S1–S7 en `fix/tui-issues`, `be99f7a`..`15c2612`; target `0.1.0-beta.11`, sin publicar) | Enum F1–F8 → `Stage` I/U/C/D/R + `MODEL_DIR` plural con techo `rag_status` 220 (ADR-025); descarga por CLI-HF; auto-GC retirado; log por niveles + CUDA visible | S1 MODEL_DIR+payload · S2 downloader `uvx hf` · S3 Install I1–I5 (323 tests a `Stage`, split wizard 365 + historial 375) · S4 Update U1–U5 (backup 2 ficheros) · S5 Change/Delete C/D (`swap.rs`/`embedder_gc.rs` borrados) · S6 Remove R1–R4 (Finish removal) · S7 log `tracing` + CUDA (auditoría GO). `swap.rs`/`embedder_gc.rs` fuera: `grep gc/keep` vacío en `src`, `grep F[1-8]` solo histórico comentado (`resume.rs`). TD-82/83/84/85 cerradas (TD-83/84 verificadas, sin reapertura). Gates por tajada `rust-ci`/`quality` verdes, `int_architecture` verde. Riesgos abiertos: probe grueso I2, token no migrado (`shortcut`), C2 sin `%`/gate, heurístico staging, smoke I5, `logging.rs` 644, `shortcut` ports. **Sin tag, Release ni PyPI**; C5 (bump+CHANGELOG), C6 (`ci`/`coverage`/`md-lint`/`mermaid-check`) y C7 (`code-reviewer`) pendientes (`CHANGELOG.md`) |
-| Olas b12–b15 (publicación) | Cerradas · 2026-12-10/11 | Publicar betas por orden expresa del dueño, sin tag/push/GitHub Release, con la receta autorizada | b12 (2026-12-10) y b13/b14/b15 (2026-12-11) publicadas solo en PyPI; el protocolo contractual de release por tag (`publish.yml`/`release.yml`) sigue vigente; gates, ruedas y bumps en `CHANGELOG.md` |
+| Phase | Gate or issue found | Result or solution (reference) |
+| --- | --- | --- |
+| 0 · completed 2026-10-21 | Clean gate: user approval | ADR-001..008 *Accepted*; frozen specs; D1-D9 unchanged |
+| 4 · completed 2026-11-09 | Clean gate: BLUEPRINT APPROVED by owner freeze | 5 specs *Approved*; 40 skills; `obsidian-workspace/` intact (`cf17f31`/`2e62e60`) |
+| 1 · finished | Frozen spec vs pre-1.0 cocoindex API; p95 with n=10 = maximum; splitter measures bytes; Docling estimate missed | Facts re-verified vs `cocoindex==1.0.25` (D11, no ADR/rewrite); publish n + method; TD-2 ([spec-rag-engine](../specs/spec-rag-engine.md)) |
+| 2 · finished | F-T7-2 PDF bug from Phase 1; 1590-token formula vs literal JSON ~1740 | Fixed; `just ci` green; F-T7-1: formula prevails, wrapper ≤200 tested (9 fixes `d68f978`..`b21e6af`) |
+| 3 · finished | Swap did not re-index; timeouts/env/RAM/permissions; F4 reported `DiskFull` with network down | 5-axis review: 29 commits, 311 passed (`b4ecaeb`); `map_fetch_error` classifies transport errors as `NetDownload` |
+| 3.5 · finished | `TEPOCHCALLI_TOP_K` outside `[1,20]` broke `search`; rebased merge golden; SSRF guard in converter prefetch | Edge validation + `problems` in `rag_status.config` (`95082be`); TD-30; byte cap + timeout |
+| 5 · finished | 2nd install failed in F5 (`uv venv` over existing venv; compensation deleted it); D9 e2e deferred (D-P5-10) | `uv venv --clear` + RED→GREEN (`int_install_f4_f5.rs`); TD-31 |
+| 6 · finished | Criterion 6: 6.17× vs 2× bound (Δ p95 15 695 ms at 100% vs 2 543 ms at 10%); criterion 7 gaps (`url`/`.doc`/`.ppt`/scanned PDF) | Bound FAIL recorded (TD-36; [acceptance/scale-ratio.json](acceptance/scale-ratio.json)); GAP declared, margin published ([acceptance/format-matrix.json](acceptance/format-matrix.json)) |
+| 6.5 · finished | Windows/`uvx` from PyPI untested; Change Embedder e2e not run; full checkout payload 19m10s | Fakes `e2e_swap`/`int_ui_menu`; caveats TD-52/TD-53 |
+| 6.6 · finished | No per-file journal in the install; cumulative journal over pre-existing vault; real TTY/Ctrl+C/Windows unmeasured | Reuses `.install-intent`/`.bak`/marker/snapshot (ADR-016); limitation declared |
+| 6.7 · finished | `zip` 2.6.1 with CVE-2026-115905; no wheel/binaries (TD-71); workflow never run (TD-72) | Updated to 9.8.2 ([CHANGELOG.md](../CHANGELOG.md)); caveats declared |
+| 6.8 · finished | F6 degraded with no panel; `E_MODEL_INVALID` flattened causes; slow `remove_dir_all` (~51k entries), wavy bar | Panel + log + real cause (exit 0, `none_config`); bottom-up helper, 8 workers ([fix02](diagnosis/fix02-wizard-gate-modelinvalid-y-f6-silencioso.md), [fix03](diagnosis/fix03-desinstall-lento-por-venv.md); C8–C12) |
+| 6.9 · finished | Double TTY owner in F6; ETA in spinner; k/j untypeable in dialogs; invisible focus | Single-watcher owner, 3 responsive zones, no-echo secrets; beta.4 bump; `just ci` 9/9 + real PTY, no deploy ([fix04](diagnosis/fix04-tui-f6-solapamiento-y-eta.md); [CHANGELOG.md](../CHANGELOG.md)) |
+| 6.10 · finished | F6 deadline flattened the cause; Esc/Ctrl+C orphaned `uv`; sequential rollback took minutes | 900 s + `WizardError::Timeout` (exit 46); shared `CancelToken` + `kill(-pid)`; resumable HF cache; parallel rollback (median 15.0 s, not <5 s); beta.5 bump, gates green, no deploy ([fix05](diagnosis/fix05-regresiones-wizard-beta4.md)) |
+| 6.11 · closed locally 2026-11-30 (beta.6, undeployed) | 6.10 leftovers (banner, k/j, path strip); asset 404 exhausted the download timeout; cancel waited for a key | Path strip + header state; ↑/↓/Tab navigation; `probe_asset` HEAD ~8 s (404 = exit 20, pre-write); cancel with no key wait (300.7 ms); `just rust-ci` green (565 tests); Change Embedder + HF `%` still open ([fix05](diagnosis/fix05-regresiones-wizard-beta4.md)) |
+| 6.12 · closed locally 2026-12-02/04 (beta.7/beta.8 prepared, unpublished) | Full-screen TUI + preset catalog + MiniLM default vs ADR-019/020; download inherited `trust_remote_code`; unreadable config deleted on aborted swap; post-beta.7 screens stacked like a log | S1–S7: console V-01…V-18, `ratatui`/`crossterm` retired, `%` only over a real total, canonical `remove`, no-default embedders, `600` config; then common block + cleanup per transition (ADR-019 amendment 2026-12-04); `just ci` exit 0, coverage 96% ([CHANGELOG.md](../CHANGELOG.md)) |
+| b9 · closed locally 2026-12-04 (beta.9 prepared, unpublished) | Spanish UI; ambiguous `Esc`; no download size/weights upfront; mute bar on pipe; journal+backup rollback (Remove >1 min) | [ADR-022](adr/adr-022-instalacion-staging-atomico.md) atomic staging, no journal/backup; English UI, filtered download, live stderr; `just ci` exit 0 (1h05m39s, TD-38 stretches noted); wheel verified — detail in [CHANGELOG.md](../CHANGELOG.md) |
+| b10 · closed locally 2026-12-04 (beta.10 prepared, unpublished) | Install 22:36 + compensation 4:24; F7 without useful index; panel hid the cause; Summary overclaimed; progress/log froze; `test-engine` 300 s timeouts | Delivery by function: F7 no-index, causal panel, honest Summary, logged compensation, `VERIFY_TIMEOUT_S = 900` calibration; `just ci` exit 0 (42m48s); ≤15 min target still unmeasured — detail in [CHANGELOG.md](../CHANGELOG.md) |
+| 6.13 · closed locally 2026-12-08 (beta.11 target, unpublished) | F1–F8 → per-operation `Stage` I/U/C/D/R + plural `MODEL_DIR`; HF-CLI download; auto-GC retired; leveled log + visible CUDA | S1–S7 (MODEL_DIR+payload, `uvx hf`, Install/Update/Change/Delete/Remove stages); TD-82/83/84/85 closed; per-slice `rust-ci`/`quality` green; no tag/publish — detail in [CHANGELOG.md](../CHANGELOG.md) |
+| b12–b15 · closed 2026-12-10/11 | Publish betas by express owner order, no tag/push/Release | PyPI-only (b12 2026-12-10; b13–b15 2026-12-11); tag protocol (`publish.yml`/`release.yml`) intact; gates/wheels in [CHANGELOG.md](../CHANGELOG.md) |
+| beta.17–beta.26 field cycles · 2026-12-15/26 | Per-cycle field observations: MCP/API reliability, latency gate + breaker (ADR-034 lineage), PDF `[extraction]` limits, TOML migration (ADR-031), `config.extraction` ceiling (ADR-030), EN docs/codebase (ADR-032/033), swap wipe-rebuild, model lifecycle (ADR-035/036, row below) | Published PyPI-only per cycle, no tag/Release (`just ci`/`coverage` omitted by owner decision from b20); per-cycle scope, verification, wheels/sha256 and residuals in [CHANGELOG.md](../CHANGELOG.md) §0.1.0, `diagnosis/fix07-beta16-field-report.md` … `fix18-beta26-field-observations.md`, and [TECH_DEBT.md](TECH_DEBT.md) |
+| 6.14 · closed locally 2026-12-23/24 (in beta.26) | `embed_failed` swallowed the cause; swap not landing in the long-lived MCP (parent held the old model; rebuild preflight OOMed before wipe); opaque logging | [ADR-035](adr/adr-035-model-lifecycle-vram-y-modelo.md) + [ADR-036](adr/adr-036-retune-vram-precision-fp16.md) *Accepted*; [spec-model-lifecycle](../specs/spec-model-lifecycle.md): child-owned writes, VRAM preflight + `E_INSUFFICIENT_VRAM`, FP16 — GPU smoke GTX 1050 2048 MiB: warm search 55 ms, hot swap landed, typed refusal; TD-97 flake (green solo) |
 
-### Fases pendientes
+### Pending phases
 
-Protocolo de edición del summary de fases:
+Phase-summary editing protocol:
 
-1. Cuando se establecen una o más fases nuevas, se escriben aquí con su summary: objetivo, entregables, dependencias y gate.
-2. Al terminar o completar una fase, se añade una fila a la tabla de fases terminadas (§2) y después se elimina su entrada y su summary de esta sección, dejando el hueco correspondiente.
-3. No se crean secciones «Cierre de la fase X» ni summaries de fase al final del documento: la fila en la tabla de terminadas es el único registro de cierre.
+1. When one or more new phases are established, they are written here with their summary: objective, deliverables, dependencies and gate.
+2. On finishing or completing a phase, a row is added to the finished-phases table (§2) and afterwards its entry and summary are removed from this section, leaving the corresponding gap.
+3. No "Closure of phase X" sections or phase summaries are created at the end of the document: the row in the finished table is the only closure record.
 
-Plantilla para el summary de una fase pendiente (copiar la fila; no es una fase real):
+Template for a pending phase's summary (copy the row; it is not a real phase):
 
-| Fase | Nombre | Objetivo | Entregables | Dependencias | Gate (criterio de salida, medible) |
+| Phase | Name | Objective | Deliverables | Dependencies | Gate (exit criterion, measurable) |
 | --- | --- | --- | --- | --- | --- |
-| `<N>` | `<nombre>` | `<objetivo>` | `<entregables>` | `<dependencias>` | `<gate medible>` |
-
-A 2026-12-08 no hay fases pendientes: la **Phase 6.13** se cerró en local con las 7
-tajadas S1–S7 entregadas (`fix/tui-issues`, `be99f7a`..`15c2612`; target `0.1.0-beta.11`, sin
-publicar) y su registro de cierre es la fila de la tabla de terminadas (§2); el detalle vive en
-`CHANGELOG.md` y en `docs/TECH_DEBT.md`. C5/C6/C7 se cerraron en la ola de review de 2026-12-09 (detalle en `CHANGELOG.md`).
+| `<N>` | `<name>` | `<objective>` | `<deliverables>` | `<dependencies>` | `<measurable gate>` |
 
 ## 3. Testing Strategy per Phase
 
-| Fase | Herramienta | Alcance | Éxito |
+| Phase | Tool | Scope | Success |
 | --- | --- | --- | --- |
-| 1 | pytest + cocoindex runtime | flow unit/integración | evidencia en `docs/acceptance/` |
-| 2 | pytest + fixture vault | contratos MCP, presupuestos, `rag_status` y `E_*` | shapes + cotas duras |
-| 3 | cargo test + VM matrix | fases/rollback/idempotencia, menú 5 salidas, swap D8.4 | sin datos del usuario perdidos |
-| 4 | ls + grep + revisión humana | tabla 9×4 + matriz de conflictos; permisos V2 | BLUEPRINT APPROVED |
-| 5 | smoke e2e + fixtures D9 | payload del blueprint | golden vault citado; bandejas/frontmatters |
-| 6 | suite TRD §6 + manual | criterios 1-7 | tabla de evidencia en `docs/acceptance/` |
-| 6.9 | PTY + aserciones posicionales + gates Rust | selección en el frame, tres zonas a 80x24/40x12/30x8/20x6, no-TTY sin regresión, bump one-version | propiedad del tty y orden de tools; `just rust-ci` + `just ci` |
+| 1–6 · completed | pytest + cocoindex runtime / fixture vault · cargo test + VM matrix · ls+grep + review · e2e smoke + D9 fixtures · TRD §6 suite | flow, MCP contracts/budgets, rollback/idempotence, blueprint, payload, criteria 1–7 | Per-phase evidence in [acceptance/](acceptance/README.md); gates in §1 |
+| 6.14 | pytest fakes + structural invariants (CI CPU-only) + env-gated GPU smoke (`TEPOCHCALLI_GPU_SMOKE=1`, never CI) | local/external lifecycle, VRAM preflight, observability, hot-session swap, same-dims retention (TD-98); no `slow` markers | Closed 2026-12-23/24 (TD-97 flake, green solo) — detail in §2 |
+| 6.15 | pytest fakes + stub seams (CI CPU-only) + `just rust-ci` (`int_`/`e2e_`) | gate ordering, local-CUDA OOM down-shift, offline snapshot pick + TOML preservation, first-open timeout, permissions merge | **COMPLETED** — `just quality`/`just rust-ci`/`just md-lint` green; no tag/publish; detail in §2 |
 
-`just typecheck` (mypy `--strict`) corre en CI entre `ruff format --check` y `pytest`; superficie: `flow/` en Phase 1 y `flow/` + `mcp/` desde Phase 2 ([CODE_STYLE.md](CODE_STYLE.md)).
+`just typecheck` (mypy `--strict`) runs in CI between `ruff format --check` and `pytest`; surface: `flow/` in Phase 1 and `flow/` + `mcp/` from Phase 2 ([CODE_STYLE.md](CODE_STYLE.md)).
 
-### Tiempo medido y cuándo ejecutarlo
+### Measured time and when to run it
 
-| Receta | Cuándo | Tiempo medido (referencia) | Resultado / nota |
+| Recipe | When | Measured time (reference) | Result / note |
 | --- | --- | --- | --- |
-| `just quality` | gate táctico, cada cambio | 66–72 s (710 tests Python) | lint + fmt + typecheck + unit |
-| `just python-test-file <patrón>` | un test suelto o depuración | segundos (sin medición publicada) | sustituye a la suite entera si se cancela |
-| `just test-mcp-tools` | iteración en MCP tools | 13:23 (82 tests) | >10 min, informativo (**TD-38**) |
-| `just test-mcp-wire` | iteración en el wire stdio | 7:09 (28 tests) | dentro del tope de 10 min |
-| `just test-engine` | iteración en el flow | 15:03 (80 tests) | >10 min, informativo (**TD-38**) |
-| `just test-converter` | iteración en el conversor | 1:15 (12 tests) | dentro del tope |
-| `just test-acceptance` | gate de aceptación | 2,3 s (10 tests) | también corre en CI |
-| `just rust-ci` | cada cambio Rust y CI | 2m45s caliente (506 passed / 4 ignored) | clippy `-D warnings` + tests |
-| `just bench-smoke` | gate de integración | Δ 1,18 s < 10 s (índice frío 39,1 s) | PASS |
-| `just ci` | cierre de fase / prep de release | 20:58–45m49s; última 2026-11-25: 1428 tests | **prohibido en CI** |
-| `just coverage` | una vez al cierre de fase | 50m46s / 97 % | local, ausente de `ci`; `fail_under = 95` |
-| CI en GitHub Actions | PR + push a `develop`/`main` | gitleaks 8–11 s · python 1m45–2m11 · rust 2m35–3m45 | `timeout-minutes: 10` por job |
+| `just quality` | tactical gate, every change | 66–72 s (710 Python tests) | lint + fmt + typecheck + unit |
+| `just python-test-file <pattern>` | a single test or debugging | seconds (no published measurement) | replaces the whole suite if cancelled |
+| `just test-mcp-tools` | iteration on MCP tools | 13:23 (82 tests) | >10 min, informative (**TD-38**) |
+| `just test-mcp-wire` | iteration on the stdio wire | 7:09 (28 tests) | within the 10 min cap |
+| `just test-engine` | iteration on the flow | 15:03 (80 tests) | >10 min, informative (**TD-38**) |
+| `just test-converter` | iteration on the converter | 1:15 (12 tests) | within the cap |
+| `just test-acceptance` | acceptance gate | 2,3 s (10 tests) | also runs in CI |
+| `just rust-ci` | every Rust change and CI | 2m45s warm (506 passed / 4 ignored) | clippy `-D warnings` + tests |
+| `just bench-smoke` | integration gate | Δ 1,18 s < 10 s (cold index 39,1 s) | PASS |
+| `just ci` | phase close / release prep | 20:58–45m49s; last on 2026-11-25: 1428 tests | **forbidden in CI** |
+| `just coverage` | once at phase close | 50m46s / 97 % | local, absent from `ci`; `fail_under = 95` |
+| GitHub Actions CI | PR + push to `develop`/`main` | gitleaks 8–11 s · python 1m45–2m11 · rust 2m35–3m45 | `timeout-minutes: 10` per job |
 
-Las suites de módulo solo informan su tiempo (sin gate que falle); `mcp-tools` y `engine` superan el tope informativo de 10 min (**TD-38**). No marcar tests `slow`: el coste está repartido entre integración y e2e.
+Module suites only report their time (with no failing gate); `mcp-tools` and `engine` exceed the informative 10 min cap (**TD-38**). Do not mark tests `slow`: the cost is spread between integration and e2e.
 
-### Cobertura
+### Coverage
 
-`just coverage` es la única cifra honesta: instrumenta también los subprocesos (`refresh` y `verify`) vía `sitecustomize` + `[tool.coverage.run] parallel`; `pytest --cov` a secas sub-mide. Alcance desde Phase 2 (decisión 2026-10-27): `source = ["tepochcalli_flow", "tepochcalli_mcp"]`. Medido: 98 % al ampliar el gate y 99 % tras cubrir gaps; las ramas sin cubrir son de Phase 1 ([TECH_DEBT.md](TECH_DEBT.md) Q-2). Es medición **local**, no gate: corre una vez al cierre de fase, no en `ci` ni en GitHub Actions (activo desde 2026-11-24, run `45316624910`).
+`just coverage` is the only honest figure: it instruments subprocesses (`refresh`, `verify`) via `sitecustomize` + `[tool.coverage.run] parallel`; bare `pytest --cov` under-measures. Scope: `source = ["tepochcalli_flow", "tepochcalli_mcp"]`. **Local only**, once at phase close — never in `ci` or GitHub Actions ([TECH_DEBT.md](TECH_DEBT.md) Q-2).
 
 ## 4. Formal Technical Reviews (FTRs)
 
-| Gate | Fecha | Resultado | Efecto / salvedades |
+| Gate | Date | Result | Effect / caveats |
 | --- | --- | --- | --- |
-| Phase 0→1 | 2026-10-23 | Checklist verde: D1-D9 coherentes, 95 links, 12 bloques mermaid, lint 420→420 | `spec-rag-engine`/`spec-embeddings` → *Approved*; aprobación de usuario concedida |
-| Phase 2→3 | 2026-10-27 | Checklist verde: 4 contratos en el wire, 5 `E_*`, e2e grabado | `spec-mcp-server`/`spec-markitdown` → *Approved*; Phase 3 liberada |
-| Phase 3→4 | 2026-10-28 | Checklist verde: CP-A..D (6/6 cada uno) + suite local | `spec-installer-wizard` → *Approved*; salvedades: matriz CI no ejecutada, sin release, Windows sin probar |
-| Phase 4→5 | 2026-11-04 / 2026-11-09 | Checklist verde + gate concedido por freeze 40 (`cf17f31`/`2e62e60`) | 5 specs del payload → *Approved*; `obsidian-workspace/` intacto |
-| Phase 5→6 | 2026-11-09 | Checklist con salvedad D-P5-10 | Methodology e2e diferida; runbook entregado |
-| Phase 6.5 | 2026-11-19 | Gate de entrada y cierre cumplidos | Rueda local y H5 en TTY real; salvedades TD-52/TD-53, `uvx` desde PyPI no probado |
-| Phase 6.6–6.8 | — | Sin FTR formal | 6.6/6.7 con checkpoints internos; 6.8 con C8–C12 y GO local sin desplegar |
+| Phase 0→1 | 2026-10-23 | Green: D1-D9 coherent, 95 links, 12 mermaid, lint 420→420 | `spec-rag-engine`/`spec-embeddings` *Approved*; user approval |
+| Phase 2→3 | 2026-10-27 | Green: 4 wire contracts, 5 `E_*`, recorded e2e | `spec-mcp-server`/`spec-markitdown` *Approved* |
+| Phase 3→4 | 2026-10-28 | Green: CP-A..D (6/6) + local suite | `spec-installer-wizard` *Approved*; caveats: no CI matrix/release, Windows untested |
+| Phase 4→5 | 2026-11-04 / 2026-11-09 | Green + freeze 40 (`cf17f31`/`2e62e60`) | 5 payload specs *Approved*; payload intact |
+| Phase 5→6 | 2026-11-09 | Checklist with D-P5-10 caveat | Methodology e2e deferred (TD-31) |
+| Phase 6.5 | 2026-11-19 | Entry and closure gates met | Local wheel and H5 on a real TTY; TD-52/TD-53 caveats, `uvx` from PyPI untested |
+| Phase 6.6–6.8 | — | No formal FTR | 6.6/6.7 with internal checkpoints; 6.8 with C8–C12 and local GO undeployed |
 
 ## 5. Risk Management
 
-| Riesgo | Prob | Impacto | Mitigación | Contingencia |
+| Risk | Prob | Impact | Mitigation | Contingency |
 | --- | --- | --- | --- | --- |
-| Bump roto de cocoindex/lancedb | med | alto | pineos, CI con lock, capa fina TD-1 | pin downgrade; target migration (ADR-002) |
-| Criterio 3 falla en HW mínimo | med | crítico | presupuesto por etapas (spec-mcp-server), ANN tuning | top_k default 3 + re-ranking ligero; revisar ADR-006 (dimensión) |
-| Wizard multi-OS complejo | med | alto | CI matrix temprana (Phase 3), `--resume` | Windows en v1.1 si bloquea (Linux/macOS first) |
-| Skills audit toca `.opencode/` prohibido ahora | baja | medio | diseño (Phase 4) propone vía blueprint; ejecución (Phase 5) autorizada; en el repo padre nunca | mantener inventario actual + TD-7 nota |
-| Renumeración de fases introduce staleness de referencias cruzadas | med | bajo | auditoría grep por ola (tax de D10; rev. 3 la aplica); refs en ADRs congelados se REPORTAN, no se editan | corregir refs en la misma ola; registro en `CHANGELOG.md` |
-| Modelo HF custom inválido/erróneo elegido (D8) | med | medio | portero test-embed + badges D8.2 + warn-never-block (D8.3) | swap rápido vía `tepochcalli config embedder` (D8.4) sin reinstalar |
+| Broken cocoindex/lancedb bump | med | high | pins, CI with lock, thin layer TD-1 | downgrade pin; target migration (ADR-002) |
+| Criterion 3 fails on minimum HW | med | critical | per-stage budget (spec-mcp-server), ANN tuning | default top_k 3 + light re-ranking; review ADR-006 (dimension) |
+| Complex multi-OS wizard | med | high | early CI matrix (Phase 3), `--resume` | Windows in v1.1 if it blocks (Linux/macOS first) |
+| Skills audit touches now-forbidden `.opencode/` | low | medium | design (Phase 4) proposes via blueprint; execution (Phase 5) authorized; never in the parent repo | keep the current inventory + TD-7 note |
+| Phase renumbering introduces cross-reference staleness | med | low | per-wave grep audit (D10 tax; rev. 3 applies it); refs in frozen ADRs are REPORTED, not edited | fix refs in the same wave; record in `CHANGELOG.md` |
+| Invalid/wrong custom HF model chosen (D8) | med | medium | test-embed gatekeeper + D8.2 badges + warn-never-block (D8.3) | fast swap via `uvx tepochcalli config embedder` (D8.4) with no reinstall |
 
 ## 6. Progress Metrics
 
-* Δ-time de refresh p95, latencia search p95, tokens/consulta p95 — post-instalados en fixtures, tendencial por release.
-* Done per layer: flow (filas correctas) → server (contrato) → wizard (VM limpia) → diseño (blueprint Approved) → payload (golden e2e) → aceptación (docs/acceptance/).
+* Refresh Δ-time p95, search latency p95, tokens/query p95 — post-installation on fixtures, trend per release.
+* Done per layer: flow (correct rows) → server (contract) → wizard (clean VM) → design (Approved blueprint) → payload (golden e2e) → acceptance (docs/acceptance/).
 
 ## 7. Schedule and Milestones
 
-* Hitos: M0 (specs aprobadas) → M1 índice vivo → M2 agente cita → M3 un comando instala todo → M4 blueprint workflow Approved (diseño) → M5 payload limpio → M6 v1.
-* Sin fechas comprometidas (proyecto individual); orden de dependencias como grafo de Phases arriba.
+* Milestones: M0 (approved specs) → M1 live index → M2 agent cites → M3 one command installs everything → M4 workflow blueprint Approved (design) → M5 clean payload → M6 v1.
+* No committed dates (individual project); dependency order as the Phases graph above.
 
 ## 8. Change Control and Lessons Learned
 
-* Cualquier desviación de un contrato = ADR nuevo (inmutabilidad Accepted).
-* Cambios de scope solo con aprobación usuario; se registran al final de este documento.
-* Lessons learned: fallas de benches, sorpresas de plataformas y cierres de gate, consolidadas abajo.
+* Any deviation from a contract = new ADR (Accepted immutability).
+* Scope changes only with user approval; recorded at the end of this document.
+* Lessons learned: bench failures, platform surprises and gate closures, consolidated below.
 
-### Lessons learned (consolidadas)
+### Lessons learned (consolidated)
 
-| Fase / fecha | Lección aprendida | Aplicación / referencia |
+| Phase / date | Lesson learned | Application / reference |
 | --- | --- | --- |
-| Phase 1 / 2026-10-21 | Una spec congelada arrastra una API muerta pre-1.0: los hechos de API se re-verifican aunque el contrato esté congelado | D11; corrección sin ADR |
-| Phase 1 / 2026-10-23 | Un gate no puede depender de una tarea posterior (CP-B exigía el test asignado a T9) | Test trasladado a sub-fase B con RED demostrado; T9 lo extendió |
-| Phase 1 | `RecursiveSplitter` mide bytes (1536/192) y el p95 con n=10 es el máximo | Publicar siempre n + método; separar medición y `slow` |
-| Phase 1 | Coste estimado ≠ medido: Docling 49–51 s/30 págs frente a 5–30 s de la spec | TD-2 con la cifra medida; jerarquía `medido > estimado > declarado` |
-| Phase 1 | Un flag de hermeticidad se testea comprobando que se fija (slug de caché de `sentence-transformers` 6.x) | `model_cache.py`, 5 ramas |
-| Phase 1 | fuseblk/NTFS descarta el bit de ejecución y `edit` puede reportar éxito sin persistir | Releer tras editar; invocar con `python -m` (D17) |
-| Phase 1 | El campo es `extend`, no `extends` (ruff 0.17.1) | `a426250`; `extend-exclude` de `.opencode/` |
-| Phase 3 / 2026-10-29 | El informe verde de un subagente no sustituye la verificación propia | Re-corrida en target limpio: clippy E0432 y 7 call sites; `b4ecaeb` |
-| Phase 3.5 | La dieta se mide, no se estima: 1,921 GiB / 135 paquetes y lock 193 → 140 entradas | ADR-011; cifras medidas, mismo bench con n + método |
-| Phase 3.5 | Lo no medido se escribe como no medido: PDF de 30 páginas con markitdown | TD-2 |
-| Phase 3.5 | Un fixture rebasado convierte un test en tautología (golden de merge) | TD-30 |
-| Phase 3.5 / 2026-11-03 | Cierre con FTR aprobado | ADR-009/010/011 *Accepted*; 4 specs enmendadas definitivas |
-| D10 / 2026-10-21 | Pre-D10, «Phase 5» significaba hoy Phase 6 en ADR-002/006/007/008 | ADRs *Accepted* no se reeditan; benchmarks 10k/1k → Phase 6 |
-| D11 / 2026-10-21 | `cocoindex setup` no existe en v1 (`cocoindex==1.0.25`): leerlo como `cocoindex update` | ADR-002 §4.1; estado en `COCOINDEX_DB` |
+| Contract vs reality (Phase 1, D10/D11) | A frozen spec can drag a dead pre-1.0 API; pre-D10 "Phase 5" meant today's Phase 6 | Re-verify API facts vs the pinned version even with the contract frozen (D11: `cocoindex setup` does not exist, read `cocoindex update`); *Accepted* ADRs are not re-edited |
+| Measured, not estimated (Phase 1, 3.5) | Estimates miss real cost; unmeasured items read as measured | Hierarchy `measured > estimated > declared`; publish n + method; write unmeasured as unmeasured (TD-2; ADR-011 diet figures, TD-30) |
+| Gates and benches by design (Phase 1) | A gate cannot depend on a later task; p95 with n=10 is the maximum; `RecursiveSplitter` measures bytes (1536/192) | Put the test where its dependency exists (demonstrated RED); separate measurement from `slow` |
+| Platform/tooling surprises (Phase 1) | fuseblk/NTFS drops the execute bit and `edit` may report success with no persistence; ruff field is `extend`, not `extends`; a hermeticity flag must be checked as set | Re-read after editing; invoke with `python -m` (D17); `extend-exclude` of `.opencode/`; 6.x cache slug in `model_cache.py` |
+| Verify independently (Phase 3) | A subagent's green report does not replace one's own verification | Re-run on a clean target (clippy E0432, 7 call sites; `b4ecaeb`) |
+| Fixture integrity (Phase 3.5) | A rebased fixture turns a test into a tautology (merge golden compared the payload with itself) | TD-30; a golden must diff against a known-good baseline |
+| Closure discipline (Phase 3.5) | — | An approved FTR closes the phase (ADR-009/010/011 *Accepted*; 4 specs definitive) |

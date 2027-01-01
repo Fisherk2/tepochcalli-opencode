@@ -1,38 +1,38 @@
-"""Conversión de fuentes externas a Markdown con markitdown EN PROCESO (D-b, T5).
+"""Conversion of external sources to Markdown with markitdown IN-PROCESS (D-b, T5).
 
-Anclado contra el paquete INSTALADO (`markitdown==0.1.9`, source-driven, no de
-memoria): `MarkItDown().convert(source: str | requests.Response | Path |
-BinaryIO, *, stream_info=None, **kwargs) -> DocumentConverterResult` — en
-0.1.9 el campo activo del resultado es `result.markdown` (`text_content` está
-soft-deprecado en su propio docstring). Sin subproceso y sin cliente MCP
-(decisión D-b del plan §2): la MISMA librería en el MISMO venv, coste cero
-adicional sobre D18.
+Anchored against the INSTALLED package (`markitdown==0.1.10`, source-driven, not from
+memory): `MarkItDown().convert(source: str | requests.Response | Path |
+BinaryIO, *, stream_info=None, **kwargs) -> DocumentConverterResult` — in
+0.1.10 the active result field is `result.markdown` (`text_content` is
+soft-deprecated in its own docstring). No subprocess and no MCP client
+(plan §2 D-b decision): the SAME library in the SAME venv, zero additional
+cost over D18.
 
-Este módulo ES infraestructura (importa `markitdown`, raíz prohibida para el
-dominio y para `tools.*` — test de arquitectura): lo consume SOLO el
-composition root (`server.py`) vía la costura `_convert_seam`.
-`tools/add_source.py` NUNCA lo importa — la desviación `TOOLS → CONV` del
-plan §5 está documentada en el docstring de ese handler.
+This module IS infrastructure (it imports `markitdown`, a forbidden root for the
+domain and for `tools.*` — architecture test): it is consumed ONLY by the
+composition root (`server.py`) via the `_convert_seam` seam.
+`tools/add_source.py` NEVER imports it — the plan §5 `TOOLS → CONV` deviation is
+documented in that handler's docstring.
 
-El markdown resultante se envuelve con el frontmatter de trazabilidad de
-spec-markitdown §Contrato (`source_uri`, `converted_at`): es lo que hace
-citable un documento cuyos offsets no son fiables. `source_uri` va entrecomillado
-como string JSON (URI con `:`/espacios ⇒ YAML válido). Los tests assertan
-SOLO la presencia de `converted_at`, nunca su valor (regla G1: cero
-aserciones dependientes del tiempo).
+The resulting markdown is wrapped with the traceability frontmatter of
+spec-markitdown §Contract (`source_uri`, `converted_at`): it is what makes
+citable a document whose offsets are unreliable. `source_uri` goes quoted
+as a JSON string (URI with `:`/spaces ⇒ valid YAML). Tests assert
+ONLY the presence of `converted_at`, never its value (G1 rule: zero
+time-dependent assertions).
 
-**W-02 (review 5-ejes): prefetch propio de `http(s)`.** El URI crudo ya no va
-directo a markitdown (que hoy sigue redirects automáticos a ciegas):
-`convert_source` fetch-ea con `requests` (`allow_redirects=False`,
-`timeout=(10, 60)`) y re-valida SSRF en CADA hop — el guard del borde cubre el
-URI entrante, pero la respuesta de un redirect podía saltar a la red interna.
-Hops: máx 5, esquemas http/s únicamente; aprobado cada hop, el body se baja con
-el cap de bytes (105 MB ≈ el envelope `convert_base64`) y se entrega a
-markitdown como `Response` (`_markitdown.py:311`). **S1 (rebinding):** el
-hostname se resuelve UNA vez por hop con el mismo canal del guard y la
-conexión se fija a ESA IP (Host/SNI originales) — la segunda resolución que
-hacía `requests` era la ventana del rebinding. Sin dependencia nueva:
-`requests` YA viaja dentro de markitdown (R1/ADR-011).
+**W-02 (5-axis review): own prefetch of `http(s)`.** The raw URI no longer goes
+directly to markitdown (which today blindly follows automatic redirects):
+`convert_source` fetches with `requests` (`allow_redirects=False`,
+`timeout=(10, 60)`) and re-validates SSRF on EACH hop — the edge guard covers the
+incoming URI, but a redirect response could jump into the internal network.
+Hops: max 5, http/s schemes only; each hop approved, the body is downloaded with
+the byte cap (105 MB ≈ the `convert_base64` envelope) and delivered to
+markitdown as a `Response` (`_markitdown.py:311`). **S1 (rebinding):** the
+hostname is resolved ONCE per hop with the same guard channel and the
+connection is pinned to THAT IP (original Host/SNI) — the second resolution
+`requests` used to make was the rebinding window. No new dependency:
+`requests` ALREADY travels inside markitdown (R1/ADR-011).
 """
 
 from __future__ import annotations
@@ -46,29 +46,86 @@ from typing import Final
 from urllib.parse import urljoin, urlsplit, urlunsplit
 
 import requests
-from markitdown import MarkItDown, StreamInfo
+from markitdown import MarkItDown, PdfLimits, ResourceLimitExceeded, StreamInfo
 from markitdown._exceptions import UnsupportedFormatException
+from tepochcalli_flow.config import ExtractionConfig, load_config
 
 from tepochcalli_mcp import formats, paths
 from tepochcalli_mcp.paths import redact_uri
 
 _MAX_REDIRECT_HOPS: Final = 5
-"""Hops de redirect que el conversor sigue: más de 5 es un bucle, no una fuente."""
+"""Redirect hops the converter follows: more than 5 is a loop, not a source."""
 
 _MAX_RESPONSE_BYTES: Final = 105_000_000
-"""Cap del body descargado (W-02/W-08): ~100 MB ≡ el envelope de 140M chars base64."""
+"""Cap of the downloaded body (W-02/W-08): ~100 MB ≡ the 140M-char base64 envelope."""
 
 _FETCH_TIMEOUT: Final = (10.0, 60.0)
-"""Timeout del prefetch W-02: (conexión 10 s, lectura entre paquetes 60 s)."""
+"""W-02 prefetch timeout: (connect 10 s, read between packets 60 s)."""
+
+PDF_MAX_CHARS_PER_PAGE: Final = 100_000
+"""Internal per-page quota of the pin — NOT configurable (outside `[extraction]`)."""
+
+
+def _pdf_limits(extraction: ExtractionConfig) -> PdfLimits:
+    """Effective `PdfLimits`: `max_input_bytes` FOLLOWS the configured `max_file_bytes`.
+
+    Same pattern as `parsers` (each package builds its own; without importing
+    the engine flow from here): the pin's input guard (128 MiB) never
+    binds below a user-raised cap.
+    """
+    return PdfLimits(
+        max_input_bytes=extraction.max_file_bytes,
+        max_chars_per_page=PDF_MAX_CHARS_PER_PAGE,
+        max_total_chars=extraction.max_total_chars,
+        max_output_chars=extraction.max_output_chars,
+    )
+
+
+_PDF_LIMITS: Final = _pdf_limits(ExtractionConfig())
+"""Default engine quotas (no `[extraction]` in the TOML)."""
+
+
+class ExtractionLimitError(Exception):
+    """A `PdfLimits` quota bound on conversion: `limit_kind` + effective value.
+
+    Crosses the worker seam as `LIMIT:<kind>:<chars>` and the handler maps it
+    to an honest `VALIDATION_ERROR` (`errors.extraction_limit_from`) —
+    never to `SOURCE_UNREACHABLE`. The mapped literals are the pin's real ones
+    (`markitdown/_pdf_limits.py` 0.1.10).
+    """
+
+    def __init__(self, limit_kind: str | None, limit_chars: int | None) -> None:
+        """Fix the closed `limit_kind` of the quota; `limit_chars` its effective value."""
+        super().__init__(f"extraction limit exceeded: {limit_kind} ({limit_chars})")
+        self.limit_kind = limit_kind
+        self.limit_chars = limit_chars
+
+
+def _limit_from_message(message: str, extraction: ExtractionConfig) -> ExtractionLimitError:
+    """Translate the pin's `ResourceLimitExceeded` to this layer's typed exception."""
+    if "PDF total character limit exceeded" in message:
+        return ExtractionLimitError("pdf_total_chars", extraction.max_total_chars)
+    if "PDF output character limit exceeded" in message:
+        return ExtractionLimitError("pdf_output_chars", extraction.max_output_chars)
+    if "PDF per-page character limit exceeded" in message:
+        return ExtractionLimitError("pdf_per_page_chars", PDF_MAX_CHARS_PER_PAGE)
+    if "PDF input byte limit exceeded" in message:
+        return ExtractionLimitError("pdf_input_bytes", extraction.max_file_bytes)
+    return ExtractionLimitError(None, None)
+
+
+def _extraction_for(vault_root: Path | None) -> ExtractionConfig:
+    """Effective limits: `load_config(vault_root)` (never raises) or defaults with no vault."""
+    return load_config(vault_root).extraction if vault_root is not None else ExtractionConfig()
 
 
 class _PinnedIPAdapter(requests.adapters.HTTPAdapter):
-    """Adapter TLS que verifica contra el hostname original pese a conectar a la IP fija.
+    """TLS adapter that verifies against the original hostname despite connecting to the fixed IP.
 
-    S1 (rebinding): la conexión va a la IP literal del URL; `server_hostname`
-    baja al `HTTPSConnection` de urllib3 (2.8) para que SNI y la verificación
-    del certificado sigan usando el hostname original — sin esto el cert de un
-    https se contrastaría contra la IP y fallaría siempre.
+    S1 (rebinding): the connection goes to the URL's literal IP; `server_hostname`
+    descends to urllib3's `HTTPSConnection` (2.8) so SNI and certificate
+    verification keep using the original hostname — without this an https cert would be
+    checked against the IP and would always fail.
     """
 
     def __init__(self, hostname: str) -> None:
@@ -77,15 +134,15 @@ class _PinnedIPAdapter(requests.adapters.HTTPAdapter):
 
 
 def _pin_resolved_ip(url: str) -> tuple[str, str, dict[str, str]] | None:
-    """Resuelve el host UNA vez y devuelve (ip_literal, url_fijo, headers) (S1).
+    """Resolve the host ONCE and returns (literal_ip, pinned_url, headers) (S1).
 
-    Rebinding DNS: el guard juzga SU resolución, pero `requests` resolvía DE
-    NUEVO al conectar — una segunda respuesta del DNS podía apuntar a la red
-    interna. Aquí se resuelve con el MISMO canal del guard
-    (`paths._resolve_addresses`), se re-juzga cada IP con
-    `paths._is_internal_address` y la conexión se fija a la primera con el
-    Host original. Host ya-literal, ausente o DNS vacío ⇒ None (requests
-    conecta tal cual, como hoy).
+    DNS rebinding: the guard judges ITS resolution, but `requests` resolved
+    AGAIN on connect — a second DNS response could point into the internal
+    network. Here it resolves with the SAME guard channel
+    (`paths._resolve_addresses`), re-judges each IP with
+    `paths._is_internal_address` and pins the connection to the first with the
+    original Host. Already-literal, absent host or empty DNS ⇒ None (requests
+    connects as-is, as today).
     """
     parts = urlsplit(url)
     host = parts.hostname or ""
@@ -96,7 +153,7 @@ def _pin_resolved_ip(url: str) -> tuple[str, str, dict[str, str]] | None:
     if not host or idx < 0:
         return None
     try:
-        ipaddress.ip_address(host)  # ya es literal: el DNS no interviene, no hay rebinding
+        ipaddress.ip_address(host)  # already literal: DNS does not intervene, no rebinding
         return None
     except ValueError:
         pass
@@ -104,10 +161,10 @@ def _pin_resolved_ip(url: str) -> tuple[str, str, dict[str, str]] | None:
     for address in addresses:
         if paths._is_internal_address(address):
             raise ValueError(
-                f"URI no aceptable: {redact_uri(url)!r} resuelve a una dirección de red interna"
+                f"URI not acceptable: {redact_uri(url)!r} resolves to an internal-network address"
             )
     if not addresses:
-        return None  # sin resolver: requests fallará por su cuenta, como hoy
+        return None  # unresolvable: requests will fail on its own, as today
     literal = f"[{addresses[0]}]" if addresses[0].version == 6 else str(addresses[0])
     pinned_url = urlunsplit(
         (parts.scheme, literal + netloc[idx + width :], parts.path, parts.query, parts.fragment)
@@ -116,11 +173,11 @@ def _pin_resolved_ip(url: str) -> tuple[str, str, dict[str, str]] | None:
 
 
 def _fetch_via(url: str, pinned: tuple[str, str, dict[str, str]] | None) -> requests.Response:
-    """GET del hop: con `pinned`, conecta a la IP fija con el Host original (S1).
+    """GET of the hop: with `pinned`, connects to the fixed IP with the original Host (S1).
 
-    En https el adapter `_PinnedIPAdapter` restaura el server_hostname del
-    hostname original; en http el header Host basta. Con headers vacío no se
-    pasan: `requests` pone los suyos.
+    On https the `_PinnedIPAdapter` adapter restores server_hostname from the
+    original hostname; on http the Host header suffices. With empty headers none are
+    passed: `requests` puts its own.
     """
     if pinned is None:
         return requests.get(url, allow_redirects=False, timeout=_FETCH_TIMEOUT, stream=True)
@@ -143,38 +200,42 @@ def _fetch_via(url: str, pinned: tuple[str, str, dict[str, str]] | None) -> requ
     )
 
 
-def convert_source(uri: str) -> str:
-    """Convierte `uri` (http(s)/file) a Markdown con frontmatter de trazabilidad.
+def convert_source(uri: str, *, vault_root: Path | None = None) -> str:
+    """Convert `uri` (http(s)/file) to Markdown with traceability frontmatter.
 
-    Cualquier fallo —red, formato no soportado, archivo ilegible— sube como
-    excepción markitdown: el handler de `add_source` lo mapea a
-    `SOURCE_UNREACHABLE` y el traceback queda en el log stderr del server,
-    nunca en el payload (spec-mcp-server §Manejo de errores). Los rechazos
-    SSRF de un redirect suben como `paths.VaultPathError` — el handler los
-    mapea a `VALIDATION_ERROR` con el MISMO mensaje del guard del borde.
-    Revisión Phase 2 (eje 4): al frontmatter se redacta con
-    `paths.redact_uri` — credenciales en el URI (userinfo/query secreta)
-    jamás se persisten citadas en el vault.
+    Any failure —network, unsupported format, unreadable file— rises as a
+    markitdown exception: the `add_source` handler maps it to
+    `SOURCE_UNREACHABLE` and the traceback stays in the server stderr log,
+    never in the payload (spec-mcp-server §Error handling). SSRF rejections
+    of a redirect rise as `paths.VaultPathError` — the handler maps them
+    to `VALIDATION_ERROR` with the SAME message as the edge guard.
+    Phase 2 review (axis 4): the frontmatter is redacted with
+    `paths.redact_uri` — credentials in the URI (userinfo/secret query)
+    are never persisted quoted in the vault.
     """
     source: str | requests.Response
     scheme = urlsplit(uri).scheme
     source = _fetch_http(uri) if scheme in ("http", "https") else uri
-    markdown = MarkItDown().convert(source).markdown
+    extraction = _extraction_for(vault_root)
+    try:
+        markdown = MarkItDown(pdf_limits=_pdf_limits(extraction)).convert(source).markdown
+    except ResourceLimitExceeded as exc:
+        raise _limit_from_message(str(exc), extraction) from exc
     redacted = json.dumps(redact_uri(uri), ensure_ascii=False)
     stamp = datetime.now(UTC).isoformat(timespec="seconds")
     return f"---\nsource_uri: {redacted}\nconverted_at: {stamp}\n---\n\n{markdown}\n"
 
 
 def _fetch_http(uri: str) -> requests.Response:
-    """Prefetch W-02: el body descargado y los metadatos del wire, hop a hop.
+    """W-02 prefetch: the downloaded body and the wire metadata, hop by hop.
 
-    Por hop: guard SSRF (`paths._deny_internal_host`, el MISMO guard del borde)
-    ANTES de conectar; `GET` sin redirects automáticos; con un 3xx con
-    `location` se resuelve la URL relativa y se re-juzga el destino siguiente
-    (esquemas no http/s RECHAZADOS). El body se baja con el cap de bytes; el
-    `Response` devuelto conserva headers/URL, así que markitdown
-    (`convert_response`) elige el extractor con el content-type/charset/
-    extension del wire.
+    Per hop: SSRF guard (`paths._deny_internal_host`, the SAME edge guard)
+    BEFORE connecting; `GET` with no automatic redirects; on a 3xx with
+    `location` the relative URL is resolved and the next destination is re-judged
+    (non-http/s schemes REJECTED). The body is downloaded with the byte cap; the
+    returned `Response` keeps headers/URL, so markitdown
+    (`convert_response`) picks the extractor with the wire's content-type/charset/
+    extension.
     """
     url: str = uri
     for _hop in range(_MAX_REDIRECT_HOPS + 1):
@@ -193,18 +254,18 @@ def _fetch_http(uri: str) -> requests.Response:
         target = urljoin(url, location)
         if urlsplit(target).scheme not in ("http", "https"):
             raise ValueError(
-                f"redirect a esquema no aceptado (solo http/https): {target!r} desde {url!r}"
+                f"redirect to an unaccepted scheme (http/https only): {target!r} from {url!r}"
             )
         url = target
-    raise ValueError(f"demasiados redirects (> {_MAX_REDIRECT_HOPS}) desde {uri!r}")
+    raise ValueError(f"too many redirects (> {_MAX_REDIRECT_HOPS}) from {uri!r}")
 
 
 def _drain_body(response: requests.Response) -> None:
-    """Baja el body de `response` AL PROPIO response, con el cap de bytes.
+    """Download the body of `response` INTO the response itself, with the byte cap.
 
-    markitdown (`convert_response`) llama `response.iter_content`: reponiendo
-    el body descargado como `_content`, el cap aplica — un servidor que
-    anuncie gigas no agota la memoria del proceso del vault (W-02/W-08).
+    markitdown (`convert_response`) calls `response.iter_content`: by restoring
+    the downloaded body as `_content`, the cap applies — a server announcing
+    gigabytes does not exhaust the vault process memory (W-02/W-08).
     """
     buffer = bytearray()
     for chunk in response.iter_content(chunk_size=65536):
@@ -212,84 +273,106 @@ def _drain_body(response: requests.Response) -> None:
         if len(buffer) > _MAX_RESPONSE_BYTES:
             response.close()
             raise ValueError(
-                f"La respuesta de {response.url!r} supera el tope de {_MAX_RESPONSE_BYTES} "
-                "bytes (~100 MB); documentos mayores: guardarlos en el vault y usar "
+                f"The response from {response.url!r} exceeds the {_MAX_RESPONSE_BYTES} bytes "
+                "cap (~100 MB); for larger documents: save them in the vault and use "
                 "`convert_document`."
             )
     response.close()
-    # El body YA fue consumido por esta descarga (stream=True): reponerlo como
-    # `_content` hace que `iter_content` de markitdown sirva slices de estos
-    # bytes — cap respetado — conservando headers/URL/charset del wire.
+    # The body was ALREADY consumed by this download (stream=True): restoring it as
+    # `_content` makes markitdown's `iter_content` serve slices of these
+    # bytes — cap respected — keeping the wire's headers/URL/charset.
     response._content = bytes(buffer)
     response._content_consumed = True
 
 
-def convert_local(path: Path, *, source_uri: str, extension_hint: str | None = None) -> str:
-    """Convierte un documento del vault a Markdown, SIN frontmatter (D36/T9).
+def convert_local(
+    path: Path,
+    *,
+    source_uri: str,
+    extension_hint: str | None = None,
+    vault_root: Path | None = None,
+) -> str:
+    """Convert a vault document to Markdown, WITHOUT frontmatter (D36/T9).
 
-    `source_uri` es la entrada tal como la dio el agente: no se usa para leer
-    —la frontera B′ ya resolvió `path`— sino para nombrar el fallo tipado. El
-    artefacto de `add_source` lleva frontmatter de trazabilidad; este no: un
-    `converted_at` haría que dos conversiones idénticas difirieran siempre y
-    D66 (idempotencia) sería inalcanzable.
+    `source_uri` is the input as the agent gave it: it is not used to read
+    —the B′ boundary already resolved `path`— but to name the typed failure. The
+    `add_source` artifact carries traceability frontmatter; this one does not: a
+    `converted_at` would make two identical conversions always differ and
+    D66 (idempotence) would be unreachable.
 
-    W-06 (orden del dueño, 2026-11-03): `extension_hint` es el `format` del
-    handler — pista de conversión real (`StreamInfo.extension`): un fichero
-    SIN extensión + `format=".txt"` se convierte en vez de responder
-    `UnsupportedFormatException` engañoso. El sufijo del DELTINO lo fuerza el
-    handler (`_destination_suffix`); aquí no se toca.
+    W-06 (owner order, 2026-11-03): `extension_hint` is the handler's `format`
+    — real conversion hint (`StreamInfo.extension`): a file
+    with NO extension + `format=".txt"` converts instead of answering
+    misleading `UnsupportedFormatException`. The DESTINATION suffix is forced by the
+    handler (`_destination_suffix`); it is not touched here.
 
-    `UnsupportedFormatException` no cruza la costura: se traduce a
-    `formats.UnsupportedFormatError` (dominio), que el handler mapea a
-    `VALIDATION_ERROR` con el catálogo. Cualquier otro fallo sube como
-    excepción markitdown ⇒ `SOURCE_UNREACHABLE` en el handler.
+    `UnsupportedFormatException` does not cross the seam: it translates to
+    `formats.UnsupportedFormatError` (domain), which the handler maps to
+    `VALIDATION_ERROR` with the catalog. Any other failure rises as a
+    markitdown exception ⇒ `SOURCE_UNREACHABLE` in the handler.
     """
     stream_info = StreamInfo(extension=extension_hint) if extension_hint else None
+    extraction = _extraction_for(vault_root)
     try:
-        return MarkItDown().convert(str(path), stream_info=stream_info).markdown
+        return (
+            MarkItDown(pdf_limits=_pdf_limits(extraction))
+            .convert(str(path), stream_info=stream_info)
+            .markdown
+        )
+    except ResourceLimitExceeded as exc:
+        raise _limit_from_message(str(exc), extraction) from exc
     except UnsupportedFormatException:
         raise _unsupported(source_uri) from None
 
 
-def convert_bytes(data: bytes, *, filename: str | None, extension: str, source_uri: str) -> str:
-    """Convierte bytes en contexto a Markdown, SIN frontmatter (T10/D36).
+def convert_bytes(
+    data: bytes,
+    *,
+    filename: str | None,
+    extension: str,
+    source_uri: str,
+    vault_root: Path | None = None,
+) -> str:
+    """Convert in-context bytes to Markdown, WITHOUT frontmatter (T10/D36).
 
-    Anclado al paquete INSTALADO (`markitdown==0.1.9`): `StreamInfo` es
-    `@dataclass(kw_only=True, frozen=True)` con `extension`/`filename`
-    (`markitdown/_stream_info.py:5-16`) y `MarkItDown().convert(source,
-    *, stream_info=None)` acepta un `BinaryIO` (`_markitdown.py:322-366`,
-    `convert_stream`). `extension` es la pista que elige el extractor — va con
-    punto (`.docx`), igual que la que `convert_local` deriva del path—;
-    `filename` solo refuerza la identidad y el tipo.
+    Anchored to the INSTALLED package (`markitdown==0.1.10`): `StreamInfo` is
+    `@dataclass(kw_only=True, frozen=True)` with `extension`/`filename`
+    (`markitdown/_stream_info.py:5-16`) and `MarkItDown().convert(source,
+    *, stream_info=None)` accepts a `BinaryIO` (`_markitdown.py:322-366`,
+    `convert_stream`). `extension` is the hint that picks the extractor — with
+    dot (`.docx`), just like the one `convert_local` derives from the path—;
+    `filename` only reinforces identity and type.
 
-    `source_uri` nombra el fallo tipado (la entrada tal como llegó); el
-    artefacto no lleva frontmatter: lo haría distinto en cada llamada y D66
-    (idempotencia) sería inalcanzable. Mismo mapeo de error que
+    `source_uri` names the typed failure (the input as it arrived); the
+    artifact carries no frontmatter: it would make it different on every call and D66
+    (idempotence) unreachable. Same error mapping as
     `convert_local`: `UnsupportedFormatException` ⇒ `formats.
-    UnsupportedFormatError`; el resto sube ⇒ `SOURCE_UNREACHABLE` en el borde.
+    UnsupportedFormatError`; the rest rises ⇒ `SOURCE_UNREACHABLE` at the edge.
     """
+    extraction = _extraction_for(vault_root)
     try:
         return (
-            MarkItDown()
+            MarkItDown(pdf_limits=_pdf_limits(extraction))
             .convert(
                 io.BytesIO(data), stream_info=StreamInfo(extension=extension, filename=filename)
             )
             .markdown
         )
+    except ResourceLimitExceeded as exc:
+        raise _limit_from_message(str(exc), extraction) from exc
     except UnsupportedFormatException:
         raise _unsupported(source_uri) from None
 
 
 def _unsupported(source_uri: str) -> formats.UnsupportedFormatError:
-    """Fallo tipado de formato no soportado con el catálogo (mismo template).
+    """Typed unsupported-format failure with the catalog (same template).
 
-    La traducción `UnsupportedFormatException` ⇒ `formats.
-    UnsupportedFormatError` es idéntica en `convert_local` y `convert_bytes`:
-    mensaje con `source_uri` y la lista curada, `from None` para no arrastrar
-    el traceback markitdown al log del server. El handler la mapea a
-    `VALIDATION_ERROR` con el catálogo.
+    The `UnsupportedFormatException` ⇒ `formats.
+    UnsupportedFormatError` translation is identical in `convert_local` and `convert_bytes`:
+    message with `source_uri` and the curated list, `from None` so as not to drag
+    the markitdown traceback into the server log. The handler maps it to
+    `VALIDATION_ERROR` with the catalog.
     """
     return formats.UnsupportedFormatError(
-        f"formato no soportado para {source_uri!r}; "
-        f"usa uno de {', '.join(formats.SUPPORTED_FORMATS)}"
+        f"unsupported format for {source_uri!r}; use one of {', '.join(formats.SUPPORTED_FORMATS)}"
     )

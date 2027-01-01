@@ -1,274 +1,274 @@
-# ADR-009: El conversor escribe a disco y devuelve solo un resumen (sin cuerpo en el wire)
+# ADR-009: The converter writes to disk and returns only a summary (no body on the wire)
 
-* **Status:** Accepted (2026-11-03) — enmendada en sitio la nota de §D38 (rev. 2026-11-03, orden explícita del dueño; precedente ADR-010 rev. 2)
+* **Status:** Accepted (2026-11-03) — the §D38 note amended in place (rev. 2026-11-03, explicit owner order; precedent ADR-010 rev. 2)
 * **Date:** 2026-11-02
-* **Decision Makers:** Dueño del repo, Arquitecto
-* **Consulted:** `docs/diagnosis/fix01-conversor-satura-contexto-llm.md` (defecto reproducido), `markitdown==0.1.9` instalado y `obsidian-workspace/.tepochcalli/mcp/tepochcalli_mcp/convert.py` (API real: `MarkItDown().convert(source).markdown`), `specs/spec-markitdown.md` y `specs/spec-mcp-server.md` (D28/D31/D36/D37/D39/D64/D66/D67; antes `tasks/plan.md` §2.1/§2.2 y §5.5-§5.9)
-* **Informed:** Autor de la skill `tepochcalli-mcp` (H4), mantenedores de `spec-markitdown.md` y `spec-mcp-server.md`, usuarios del vault
-* **Traceability:** `specs/spec-markitdown.md` (D28/D31/D36/D37/D39/D66), `specs/spec-mcp-server.md` (D35/D49/D64) y este ADR §D37/D38 (antes `tasks/plan.md` D28 · D31 · D36 · D37 · D38 · D39 · D49 · D64 · D66 · D35); `docs/BACKLOG.md` H1-H2 (anexo 2026-10-30); diagnosis `fix01`; `specs/spec-markitdown.md` (contrato que este ADR amplía); `docs/SECURITY.md`
+* **Decision Makers:** Repo owner, Architect
+* **Consulted:** `docs/diagnosis/fix01-conversor-satura-contexto-llm.md` (reproduced defect), installed `markitdown==0.1.9` and `obsidian-workspace/.tepochcalli/mcp/tepochcalli_mcp/convert.py` (real API: `MarkItDown().convert(source).markdown`), `specs/spec-markitdown.md` and `specs/spec-mcp-server.md` (D28/D31/D36/D37/D39/D64/D66/D67; formerly `tasks/plan.md` §2.1/§2.2 and §5.5-§5.9)
+* **Informed:** Author of the `tepochcalli-mcp` skill (H4), maintainers of `spec-markitdown.md` and `spec-mcp-server.md`, vault users
+* **Traceability:** `specs/spec-markitdown.md` (D28/D31/D36/D37/D39/D66), `specs/spec-mcp-server.md` (D35/D49/D64) and this ADR §D37/D38 (formerly `tasks/plan.md` D28 · D31 · D36 · D37 · D38 · D39 · D49 · D64 · D66 · D35); `docs/BACKLOG.md` H1-H2 (annex 2026-10-30); diagnosis `fix01`; `specs/spec-markitdown.md` (contract this ADR extends); `docs/SECURITY.md`
 
 ## 1. Context and Problem Statement
 
-La tool `convert_to_markdown` del MCP standalone `markitdown` devuelve el markdown **completo**
-como `content[0].text`: con un documento grande el artefacto entero entra en la ventana de
-contexto, la sesión degenera y se viola el criterio 4 de `docs/BACKLOG.md` (≤2000 tokens por consulta).
-El defecto es de presupuesto, no de excepción: no hay error, solo un agente que intenta
-re-escribir por partes un documento que ya viajó por el wire dos veces
+The `convert_to_markdown` tool of the standalone `markitdown` MCP returns the **complete** markdown
+as `content[0].text`: with a large document the whole artifact enters the context window,
+the session degenerates and criterion 4 of `docs/BACKLOG.md` (≤2000 tokens per query) is violated.
+The defect is one of budget, not of exception: there is no error, only an agent trying to
+re-write in parts a document that already traveled over the wire twice
 (`docs/diagnosis/fix01-conversor-satura-contexto-llm.md` §Root Cause).
 
-El mismo repo ya tiene la disciplina correcta en `add_source` (conversión en proceso, escribe a
-disco, `{written_to, indexed}` en el wire) y en `search` (techo 1600 tokens, `truncated`). Lo que
-falta es **un conversor de propósito general con ese mismo contrato**, separado del camino de
-indexación (D49): el motor indexa los documentos **originales** con la misma librería, y el
-conversor produce el artefacto `.md` que el usuario pide.
+The same repo already has the correct discipline in `add_source` (in-process conversion, writes to
+disk, `{written_to, indexed}` on the wire) and in `search` (1600-token ceiling, `truncated`). What is
+missing is **a general-purpose converter with that same contract**, separate from the indexing
+path (D49): the engine indexes the **original** documents with the same library, and the
+converter produces the `.md` artifact the user requests.
 
 ## 2. Decision Drivers
 
-* El wire no transporta artefactos: el coste en tokens de una tool call es constante respecto al
-  tamaño del documento (criterio 4, `spec-mcp-server` §presupuesto).
-* Un solo MCP y un solo proceso: el venv ya pinea `markitdown` y `convert.py` ya la usa en
-  proceso; un server extra es un proceso más que arrancar, versionar y depurar.
-* Frontera de confianza = el vault (D16/D47): ni lectura ni **escritura** fuera de él.
-* Taxonomía de errores cerrada (D39): el agente debe poder decidir con tres códigos, no con una
-  lista que crece por cada caso de borde.
-* Nunca sobrescribir material del usuario: reintentar debe ser seguro sin parámetro `overwrite`.
-* Una responsabilidad por tool (D35): convertir ≠ indexar; el motor es dueño del Δ.
-* Cero dependencias nuevas (R1/ADR-011): la librería ya está instalada y ya se usa.
+* The wire does not transport artifacts: the token cost of a tool call is constant with respect to the
+  size of the document (criterion 4, `spec-mcp-server` §budget).
+* A single MCP and a single process: the venv already pins `markitdown` and `convert.py` already uses it in
+  process; an extra server is one more process to start, version and debug.
+* Trust boundary = the vault (D16/D47): neither reading nor **writing** outside it.
+* Closed error taxonomy (D39): the agent must be able to decide with three codes, not with a
+  list that grows with each edge case.
+* Never overwrite user material: retrying must be safe without an `overwrite` parameter.
+* One responsibility per tool (D35): converting ≠ indexing; the engine owns the Δ.
+* Zero new dependencies (R1/ADR-011): the library is already installed and already used.
 
 ## 3. Considered Options
 
-* **Option A:** tres tools (`convert_document`, `convert_base64`, `list_formats`) dentro del
-  server `tepochcalli-rag` existente, markitdown **en proceso**, y un resumen de 5 claves como
-  única respuesta posible.
-* **Option B:** mantener el MCP `markitdown` standalone como camino del agente (el defecto
-  actual; D29 lo retira del payload).
-* **Option C:** devolver el markdown completo y confiar en que el agente lo trunque o lo escriba
-  (el defecto diagnosticado en `fix01`).
-* **Option D:** un conversor que además indexa el resultado (fusiona conversión y motor).
+* **Option A:** three tools (`convert_document`, `convert_base64`, `list_formats`) inside the
+  existing `tepochcalli-rag` server, markitdown **in process**, and a 5-key summary as the
+  only possible response.
+* **Option B:** keep the standalone `markitdown` MCP as the agent's path (the current
+  defect; D29 retires it from the payload).
+* **Option C:** return the complete markdown and trust the agent to truncate it or write it
+  (the defect diagnosed in `fix01`).
+* **Option D:** a converter that also indexes the result (merges conversion and engine).
 
 ## 4. Decision Outcome
 
-**Chosen option: Option A**, porque es la única que satisface a la vez el presupuesto de tokens
-(el cuerpo nunca cruza el wire), el mínimo de procesos (markitdown en proceso en el server que ya
-existe) y la frontera de confianza única (entrada y salida validadas en `paths.py`). B reproduce
-el defecto por construcción, C lo deja a la disciplina del modelo (no verificable) y D rompe la
-separación conversión/indexación que D49 fija.
+**Chosen option: Option A**, because it is the only one that simultaneously satisfies the token budget
+(the body never crosses the wire), the process minimum (markitdown in process in the server that already
+exists) and the single trust boundary (input and output validated in `paths.py`). B reproduces
+the defect by construction, C leaves it to the model's discipline (not verifiable) and D breaks the
+conversion/indexing separation that D49 fixes.
 
-### D28 — Las 3 tools viven en `tepochcalli-rag`, con markitdown en proceso
+### D28 — The 3 tools live in `tepochcalli-rag`, with markitdown in process
 
 `convert_document(path, output_path?, format?)`, `convert_base64(data, output_path?, format?,
-filename?)` y `list_formats()` se registran en el paquete `tepochcalli_mcp` del server ya
-existente, junto a `search`/`index_refresh`/`add_source`/`rag_status`. La conversión corre **en
-proceso** con `MarkItDown().convert(...).markdown` — la misma llamada que `convert.py` ya hace
-hoy para `add_source`. Razón: un proceso más es un proceso más que arrancar, versionar y depurar,
-y el venv ya tiene la librería; además el standalone es la fuente del defecto
-(`markitdown_mcp/__main__.py` devuelve el cuerpo, plan OM-1). D29 retira su entrada del payload:
-el conversor tiene un solo camino.
+filename?)` and `list_formats()` are registered in the `tepochcalli_mcp` package of the already
+existing server, alongside `search`/`index_refresh`/`add_source`/`rag_status`. The conversion runs **in
+process** with `MarkItDown().convert(...).markdown` — the same call that `convert.py` already makes
+today for `add_source`. Reason: one more process is one more process to start, version and debug,
+and the venv already has the library; moreover the standalone is the source of the defect
+(`markitdown_mcp/__main__.py` returns the body, plan OM-1). D29 retires its payload entry:
+the converter has a single path.
 
-### D31 — Frontera B′: entrada **y** salida dentro del vault
+### D31 — B′ boundary: input **and** output inside the vault
 
-Todo `path` de entrada y todo `output_path` deben resolver dentro del vault; `..`, ruta absoluta
-externa o symlink que escape ⇒ `VALIDATION_ERROR`. Esto **extiende** D16 —que solo cubría el
-`file:` de entrada vía `paths.resolve_file_uri`— al destino de escritura, con
-`paths.ensure_within` como defensa en profundidad. Razón: escribir fuera del vault es
-*arbitrary file write* (plan OM-2); la frontera del sistema es el vault (D47), no la carpeta
-pedida. La comprobación va **antes** de convertir: no se gasta una conversión de 100 páginas para
-descubrir al escribir que el destino era ilegal.
+Every input `path` and every `output_path` must resolve inside the vault; `..`, an external absolute route
+or an escaping symlink ⇒ `VALIDATION_ERROR`. This **extends** D16 —which only covered the
+input `file:` via `paths.resolve_file_uri`— to the write destination, with
+`paths.ensure_within` as defense in depth. Reason: writing outside the vault is
+*arbitrary file write* (plan OM-2); the system boundary is the vault (D47), not the requested folder.
+The check goes **before** converting: a 100-page conversion is not spent only to
+discover at write time that the destination was illegal.
 
-### D36 — El resumen tiene 5 claves en orden fijo, y el cuerpo nunca viaja
+### D36 — The summary has 5 keys in fixed order, and the body never travels
 
-La respuesta de éxito es exactamente `written_to`, `source_uri`, `bytes`, `chars`, `preview`
-(≤500 caracteres) y, solo cuando aplica, `truncated`. No hay clave `ok`: el resumen **es** la
-confirmación, y el fracaso es un `CallToolResult` de error con `{error:{code,message,details?}}`
-(convención ya congelada en Phase 2: nunca `ToolError`). Objetivo ~200 tokens, techo 1600 con el
-mismo estimador y la misma disciplina que `budget.py`. El resumen se construye **desde el fichero
-escrito** (tamaño real, `preview` leído del disco), no desde el markdown en memoria: así el test
-nuclear —«el cuerpo no aparece en `content[0].text`»— prueba también que el disco es la fuente de
-verdad (mitigación de OM-1).
+The success response is exactly `written_to`, `source_uri`, `bytes`, `chars`, `preview`
+(≤500 characters) and, only when applicable, `truncated`. There is no `ok` key: the summary **is** the
+confirmation, and failure is an error `CallToolResult` with `{error:{code,message,details?}}`
+(convention already frozen in Phase 2: never `ToolError`). Target ~200 tokens, 1600 ceiling with the
+same estimator and the same discipline as `budget.py`. The summary is built **from the written file**
+(real size, `preview` read from disk), not from the in-memory markdown: thus the nuclear test
+—"the body does not appear in `content[0].text`"— also proves that disk is the source of
+truth (mitigation of OM-1).
 
-El cuerpo escrito es el markdown de markitdown, **sin** el frontmatter de trazabilidad que añade
-`add_source`: aquel artefacto es una fuente indexada y este es un documento del usuario. Además,
-un `converted_at` con timestamp haría que dos conversiones idénticas difirieran siempre y D66
-(idempotencia) sería inalcanzable.
+The written body is markitdown's markdown, **without** the traceability frontmatter that
+`add_source` adds: that artifact is an indexed source and this one is a user document. Moreover,
+a `converted_at` with a timestamp would make two identical conversions always differ and D66
+(idempotency) would be unreachable.
 
-### D37 / D38 — Defaults del destino y de `source_uri`
+### D37 / D38 — Defaults of the destination and of `source_uri`
 
-`output_path` omitido ⇒ el destino se deriva del nombre del documento dentro del vault
-(`00-resources/<slug>.md`, reutilizando `paths.slugify_uri`). El destino canónico **no** se
-renombra solo ante colisión: `paths.available_name` se reutiliza para *proponer* el nombre
-alternativo que acompaña al error de D66, porque auto-renombrar (`x-1.md`) rompería la
-idempotencia y llenaría `00-resources/` de duplicados. Razón: H3 fija `00-resources/` como
-convenio default y el agente no debe inventar rutas.
+Omitted `output_path` ⇒ the destination is derived from the document name inside the vault
+(`00-resources/<slug>.md`, reusing `paths.slugify_uri`). The canonical destination does **not** rename itself
+on collision: `paths.available_name` is reused to *propose* the alternative name that
+accompanies D66's error, because auto-renaming (`x-1.md`) would break
+idempotency and fill `00-resources/` with duplicates. Reason: H3 fixes `00-resources/` as the
+default convention and the agent must not invent routes.
 
-`source_uri` refleja la entrada **tal como llegó**: en `convert_document`, la ruta recibida; en
-`convert_base64`, el `filename` si vino. `convert_base64` exige `format` **o** `filename` —sin
-pista de tipo markitdown no puede elegir extractor, y adivinarlo convertiría bytes opacos en
-markdown plausible pero falso—; sin ninguno de los dos es `VALIDATION_ERROR`. En
-`convert_document`, `format` es solo una pista opcional (`StreamInfo(extension=…)`) para nombres
-sin extensión, no un selector de convertidor.
+`source_uri` reflects the input **as it arrived**: in `convert_document`, the received path; in
+`convert_base64`, the `filename` if it came. `convert_base64` requires `format` **or** `filename` —without
+a type hint markitdown cannot choose an extractor, and guessing it would turn opaque bytes into
+plausible but false markdown—; with neither of the two it is `VALIDATION_ERROR`. In
+`convert_document`, `format` is only an optional hint (`StreamInfo(extension=…)`) for names
+without an extension, not a converter selector.
 
-> **Rev. 2026-11-03 (orden del dueño):** en `convert_document`, `format` FUERZA el sufijo del
-> destino (`x.pdf` con contenido Markdown) y actúa como pista de conversión
-> `StreamInfo(extension=…)` — un fichero sin extensión + `format=".txt"` se convierte en vez de
-> responder `UnsupportedFormatException` engañoso. La costura transporta la pista como
+> **Rev. 2026-11-03 (owner's order):** in `convert_document`, `format` FORCES the destination's suffix
+> (`x.pdf` with Markdown content) and acts as a conversion hint
+> `StreamInfo(extension=…)` — a file without an extension + `format=".txt"` is converted instead of
+> replying with a misleading `UnsupportedFormatException`. The seam carries the hint as
 > `convert_local(path, source_uri=…, extension_hint=…)`.
 
-### D39 — La taxonomía de errores no crece
+### D39 — The error taxonomy does not grow
 
-Tres códigos, una respuesta distinta cada uno:
+Three codes, a different response each:
 
-| Código | Cuándo | Qué hace el agente |
+| Code | When | What the agent does |
 | --- | --- | --- |
-| `VALIDATION_ERROR` | ruta fuera del vault o con `..`, formato no soportado, base64 sin pista de tipo, ruta inexistente, tipo equivocado, destino ocupado con contenido distinto | corrige la llamada y reintenta (los `details.suggestions` le bastan) |
-| `SOURCE_UNREACHABLE` | el documento existe y es del tipo pedido pero no se puede convertir: escaneado sin capa de texto, corrupto, cifrado | informa al usuario y ofrece OCR manual o guardar el `.md` a mano |
-| `INTERNAL` | bug nuestro | reporta; el detalle vive en el log, nunca en el payload |
+| `VALIDATION_ERROR` | route outside the vault or with `..`, unsupported format, base64 without a type hint, nonexistent route, wrong type, destination occupied with different content | corrects the call and retries (the `details.suggestions` suffice) |
+| `SOURCE_UNREACHABLE` | the document exists and is of the requested type but cannot be converted: scanned without a text layer, corrupt, encrypted | informs the user and offers manual OCR or saving the `.md` by hand |
+| `INTERNAL` | our bug | reports it; the detail lives in the log, never in the payload |
 
-Razón: el agente necesita tres reacciones, no veinte; un código por caso de borde obligaría a
-re-entrenar prompts y a ampliar `errors.py` en cada iteración. `SYMLINK_ESCAPE` sigue siendo un
-skip tipado **del motor** (D47): en el conversor un symlink que escapa es `VALIDATION_ERROR`.
+Reason: the agent needs three reactions, not twenty; one code per edge case would force
+re-training prompts and widening `errors.py` at every iteration. `SYMLINK_ESCAPE` remains a
+typed skip **of the engine** (D47): in the converter an escaping symlink is `VALIDATION_ERROR`.
 
-### D64 — Existencia y tipo se deciden en el borde MCP, antes de tocar el disco
+### D64 — Existence and type are decided at the MCP edge, before touching disk
 
-`path` inexistente o que es un directorio ⇒ `VALIDATION_ERROR` con `details.suggestions`
-(propuestas por similitud, sin distinguir mayúsculas), decidido en `paths.py` —módulo puro y
-testeable— **antes** de invocar markitdown. Motivo verificado: `localfs.walk_dir` del `cocoindex`
-pineado lanza `ValueError("Path is not a directory: …")` y el `internal_guard` lo convertiría en
-`INTERNAL`, es decir, «fallo interno» por haber escrito mal una ruta. El mismo chequeo cubre el
-padre del `output_path` (debe existir como directorio dentro del vault) por la misma razón: el
-error tiene que ser corregible en un reintento, no un callejón.
+Nonexistent `path`, or one that is a directory ⇒ `VALIDATION_ERROR` with `details.suggestions`
+(proposals by similarity, case-insensitive), decided in `paths.py` —pure, testable module—
+**before** invoking markitdown. Verified reason: the pinned cocoindex `localfs.walk_dir` throws
+`ValueError("Path is not a directory: …")` and the `internal_guard` would turn it into
+`INTERNAL`, i.e. "internal failure" for having written a path wrong. The same check covers the
+parent of `output_path` (must exist as a directory inside the vault) for the same reason: the
+error must be correctable on a retry, not a dead end.
 
-### D66 — Destino existente: idempotencia, nunca sobrescritura
+### D66 — Existing destination: idempotency, never overwriting
 
-Si el destino existe con **contenido idéntico** (mismos bytes) ⇒ éxito: se devuelve el resumen con
-`written_to` y reintentar la misma conversión no falla. Si el contenido **difiere** ⇒
-`VALIDATION_ERROR` con «el destino existe, elige otro `output_path`» y el nombre alternativo
-propuesto. Nunca se sobrescribe material del usuario. Razón: es la única semántica que hace seguro
-reintentar sin añadir un parámetro `overwrite` (YAGNI) y sin que una segunda conversión destruya
-una edición manual del `.md`. El `ok:true` de D66 se expresa como ausencia de error: D36 no tiene
-clave `ok`.
+If the destination exists with **identical content** (same bytes) ⇒ success: the summary is returned with
+`written_to` and retrying the same conversion does not fail. If the content **differs** ⇒
+`VALIDATION_ERROR` with "the destination exists, choose another `output_path`" and the proposed alternative name.
+User material is never overwritten. Reason: it is the only semantics that makes retrying safe
+without adding an `overwrite` parameter (YAGNI) and without a second conversion destroying
+a manual `.md` edit. D66's `ok:true` is expressed as absence of error: D36 has no
+`ok` key.
 
-### D49 — El conversor **no** es el camino de indexación
+### D49 — The converter is **not** the indexing path
 
-El motor indexa los documentos **originales** con markitdown directamente (`parsers.extract_text`,
-D48); el conversor produce el `.md` que el usuario pide. Misma librería, propósitos distintos.
-Razón: convertir-y-luego-indexar crearía un segundo artefacto que hay que mantener sincronizado
-con el original y movería la cita del documento real (D41) a un derivado; además el motor es el
-dueño del Δ y de sus presupuestos (D35, D51), y una tool que indexa dejaría de ser una
-responsabilidad.
+The engine indexes the **original** documents with markitdown directly (`parsers.extract_text`,
+D48); the converter produces the `.md` the user requests. Same library, different purposes.
+Reason: converting-then-indexing would create a second artifact to keep synchronized
+with the original and would move the citation from the real document (D41) to a derivative; moreover the engine is the
+owner of the Δ and its budgets (D35, D51), and a tool that indexes would stop being a single
+responsibility.
 
 ### 4.1 Confirmation
 
-* Test nuclear (contract test): documento sintético de ≥100 000 caracteres con una marca única
-  (`TEPOCHCALLI_BODY_SENTINEL`) ⇒ el markdown escrito en `output_path` **contiene** la marca y
-  `content[0].text` **no** la contiene, y su longitud es ≤ ~4× el techo (1600 tokens estimados).
-* Shape del wire: el JSON de éxito tiene exactamente las claves `written_to`, `source_uri`,
-  `bytes`, `chars`, `preview` (y `truncated` cuando el preview se recorta), en ese orden, y
-  `len(preview) <= 500`; ningún test puede pasar con una sexta clave.
-* `bytes`/`chars` coinciden con `stat()` y `len()` del fichero escrito, no con el buffer en
-  memoria (prueba de que el resumen se construyó desde el disco).
-* Frontera B′: `output_path` con `..`, absoluto externo o symlink que escapa ⇒
-  `VALIDATION_ERROR`, y el fichero externo **no** se crea (aserción sobre el filesystem, no solo
-  sobre el código de error).
-* D64: `path` inexistente y `path` que es un directorio ⇒ `VALIDATION_ERROR` con
-  `details.suggestions`, sin invocar markitdown (espía sobre la costura de conversión).
-* D66: dos llamadas idénticas ⇒ la segunda devuelve el mismo `written_to` y no cambia el mtime del
-  fichero; contenido distinto sobre el mismo destino ⇒ `VALIDATION_ERROR` y el fichero original
-  intacto byte a byte.
-* D39: escaneado sin texto ⇒ `SOURCE_UNREACHABLE`; formato no soportado ⇒ `VALIDATION_ERROR` con
-  la lista de `list_formats`; ningún caso nuevo introduce un código fuera de los tres.
-* D28: `opencode.json` del payload no registra ningún server `markitdown` (test `MANAGED_KEYS`), y
-  el test de arquitectura sigue prohibiendo que `tools/*` importen `markitdown`.
+* Nuclear test (contract test): synthetic document of ≥100 000 characters with a unique sentinel
+  (`TEPOCHCALLI_BODY_SENTINEL`) ⇒ the markdown written to `output_path` **contains** the sentinel and
+  `content[0].text` does **not** contain it, and its length is ≤ ~4× the ceiling (1600 estimated tokens).
+* Wire shape: the success JSON has exactly the keys `written_to`, `source_uri`,
+  `bytes`, `chars`, `preview` (and `truncated` when the preview is trimmed), in that order, and
+  `len(preview) <= 500`; no test may pass with a sixth key.
+* `bytes`/`chars` coincide with `stat()` and `len()` of the written file, not with the in-memory
+  buffer (proof that the summary was built from disk).
+* B′ boundary: `output_path` with `..`, external absolute or escaping symlink ⇒
+  `VALIDATION_ERROR`, and the external file is **not** created (assertion on the filesystem, not only
+  on the error code).
+* D64: nonexistent `path` and `path` that is a directory ⇒ `VALIDATION_ERROR` with
+  `details.suggestions`, without invoking markitdown (spy on the conversion seam).
+* D66: two identical calls ⇒ the second returns the same `written_to` and does not change the file's mtime;
+  different content over the same destination ⇒ `VALIDATION_ERROR` and the original file
+  intact byte for byte.
+* D39: scanned without text ⇒ `SOURCE_UNREACHABLE`; unsupported format ⇒ `VALIDATION_ERROR` with
+  the `list_formats` list; no new case introduces a code outside the three.
+* D28: the payload's `opencode.json` registers no `markitdown` server (`MANAGED_KEYS` test), and
+  the architecture test still forbids `tools/*` from importing `markitdown`.
 
 ## 5. Pros and Cons of the Options
 
-### Option A — 3 tools en `tepochcalli-rag` con resumen de 5 claves (elegida)
+### Option A — 3 tools in `tepochcalli-rag` with a 5-key summary (chosen)
 
-* ✅ **Pros:** coste en tokens constante respecto al tamaño del documento; un solo proceso y un
-  solo venv; reutiliza `paths`, `errors`, `budget` y los contract tests existentes; la frontera
-  B′ queda en un módulo puro; cero dependencias nuevas.
-* ⚠️ **Cons:** tres tools y un contrato más que mantener; el agente pierde el acceso directo al
-  contenido y necesita un `read` para materializarlo; `list_formats` es catálogo curado que puede
-  desincronizarse de markitdown (OM-4).
-* ⚖️ **Neutral:** `spec-markitdown.md` deja de describir la conversión como capacidad exclusiva de
-  `add_source`; se enmienda en T1, no se re-edita un ADR Accepted.
+* ✅ **Pros:** constant token cost with respect to the document size; a single process and a
+  single venv; reuses `paths`, `errors`, `budget` and the existing contract tests; the B′
+  boundary stays in a pure module; zero new dependencies.
+* ⚠️ **Cons:** three tools and one more contract to maintain; the agent loses direct access to the
+  content and needs a `read` to materialize it; `list_formats` is a curated catalog that can
+  desynchronize from markitdown (OM-4).
+* ⚖️ **Neutral:** `spec-markitdown.md` stops describing conversion as an exclusive capability of
+  `add_source`; it is amended in T1, an Accepted ADR is not re-edited.
 
-### Option B — MCP `markitdown` standalone
+### Option B — Standalone `markitdown` MCP
 
-* ✅ **Pros:** cero código nuevo; el paquete upstream ya existe.
-* ⚠️ **Cons:** es exactamente el defecto (`fix01`): devuelve el cuerpo por el wire y escala
-  O(tamaño del documento) en tokens; segundo proceso que arrancar y versionar; superficie sin
-  presupuesto ni frontera de salida (el agente escribe el `.md` a mano, con riesgo de truncado o
-  alucinación); su entrada del payload ya contradice `spec-markitdown.md` §Summary (párrafo del
-  standalone retirado).
-* ⚖️ **Neutral:** D29 lo retira del payload; el paquete queda solo como librería en el venv.
+* ✅ **Pros:** zero new code; the upstream package already exists.
+* ⚠️ **Cons:** it is exactly the defect (`fix01`): it returns the body over the wire and scales
+  O(document size) in tokens; a second process to start and version; surface with no
+  budget or output boundary (the agent writes the `.md` by hand, with truncation or
+  hallucination risk); its payload entry already contradicts `spec-markitdown.md` §Summary (the
+  standalone paragraph retired).
+* ⚖️ **Neutral:** D29 retires it from the payload; the package stays only as a library in the venv.
 
-### Option C — Devolver el markdown completo y que el agente lo trunque
+### Option C — Return the complete markdown and let the agent truncate it
 
-* ✅ **Pros:** una tool, contrato trivial, nada que validar en el servidor.
-* ⚠️ **Cons:** el presupuesto depende del criterio del modelo en cada sesión —no es verificable
-  ni auditable—; el daño es silencioso (no hay error, solo degradación); el contenido cruza el
-  wire dos veces; viola el criterio 4 y la disciplina de `search`/`add_source` ya congelada.
-* ⚖️ **Neutral:** es el comportamiento actual del standalone; se documenta aquí para que no se
-  re-litigue como «arreglo rápido».
+* ✅ **Pros:** one tool, trivial contract, nothing to validate on the server.
+* ⚠️ **Cons:** the budget depends on the model's judgment in each session —not verifiable
+  nor auditable—; the damage is silent (no error, only degradation); the content crosses the
+  wire twice; it violates criterion 4 and the already frozen `search`/`add_source` discipline.
+* ⚖️ **Neutral:** it is the standalone's current behavior; documented here so it is not
+  re-litigated as a "quick fix".
 
-### Option D — Conversor que además indexa
+### Option D — Converter that also indexes
 
-* ✅ **Pros:** una sola llamada resuelve «convierte y úsalo»; menos pasos para el usuario.
-* ⚠️ **Cons:** fusiona dos responsabilidades (D35) y contradice D49: el motor indexaría un
-  derivado en vez del original, con citas sobre un artefacto intermedio; duplica el control del Δ
-  y de los presupuestos del motor; `convert_base64` indexaría material no confiado sin pasar por
+* ✅ **Pros:** a single call resolves "converts and use it"; fewer steps for the user.
+* ⚠️ **Cons:** merges two responsibilities (D35) and contradicts D49: the engine would index a
+  derivative instead of the original, with citations over an intermediate artifact; it duplicates control of the Δ
+  and of the engine's budgets; `convert_base64` would index untrusted material without going through
   `add_source`.
-* ⚖️ **Neutral:** quien quiera las dos cosas encadena `convert_document` + `index_refresh`
-  (o usa `add_source`, que ya hace ambas).
+* ⚖️ **Neutral:** whoever wants both chains `convert_document` + `index_refresh`
+  (or uses `add_source`, which already does both).
 
 ## 6. Consequences
 
-* ✅ **Positives:** convertir un documento de cualquier tamaño cuesta ~200 tokens; la escritura
-  del `.md` deja de depender del modelo (se acaba el truncado/alucinación silenciosa); una sola
-  frontera de validación para lectura y escritura; los errores son corregibles por el agente sin
-  preguntar al usuario.
-* ⚠️ **Negatives / Risks:** **el agente ya no puede leer el markdown desde la respuesta de la
-  tool**: para usar el contenido necesita un `read` del fichero (o `search` si está indexado), es
-  decir, un paso más y un coste que puede volver a saturar el contexto si el fichero es enorme —
-  la skill H4 debe decir «cita la ruta, no reproduzcas el cuerpo». Sin OCR: un escaneado sin capa
-  de texto es `SOURCE_UNREACHABLE` con guía, no una conversión vacía. `list_formats` es dato
-  curado sin API upstream que lo respalde (OM-4). El resumen obliga a que `preview` y `truncated`
-  se calculen sobre el fichero escrito: un bug ahí miente sobre el resultado.
-* ⚖️ **Neutral:** `add_source` sigue siendo el camino de ingesta (convierte, escribe con
-  frontmatter e indexa); el conversor es el camino del artefacto. Dos tools, dos intenciones, una
-  sola librería.
+* ✅ **Positives:** converting a document of any size costs ~200 tokens; writing the
+  `.md` no longer depends on the model (silent truncation/hallucination ends); a single
+  validation boundary for reading and writing; errors are correctable by the agent without
+  asking the user.
+* ⚠️ **Negatives / Risks:** **the agent can no longer read the markdown from the tool response**:
+  to use the content it needs a `read` of the file (or `search` if indexed), i.e.
+  one more step and a cost that can saturate the context again if the file is huge —
+  skill H4 must say "cite the path, do not reproduce the body". No OCR: a scanned document without a text
+  layer is `SOURCE_UNREACHABLE` with guidance, not an empty conversion. `list_formats` is
+  curated data with no upstream API backing it (OM-4). The summary forces `preview` and `truncated`
+  to be computed over the written file: a bug there lies about the result.
+* ⚖️ **Neutral:** `add_source` remains the ingestion path (converts, writes with
+  frontmatter and indexes); the converter is the artifact path. Two tools, two intentions, one
+  single library.
 
 ## 7. Related Decisions
 
-* **ADR-005** — la frontera MCP no cambia: el harness sigue viendo solo JSON-RPC por stdio y este
-  ADR **extiende** el conjunto de tools del mismo server; no hay server nuevo ni puerto nuevo.
-* **ADR-002** — sin daemon ni puerto: la conversión es una llamada en proceso dentro del server
-  que ya se lanza por stdio.
-* **ADR-004** — `markitdown==0.1.9` y sus extras viven en el venv del vault; el conversor no
-  instala nada en runtime.
-* **ADR-009 ↔ ADR-010 ↔ ADR-011** — los tres son el mismo contrato de Phase 3.5 visto por capas:
-  este ADR fija el wire del conversor; ADR-010 fija el índice multi-raíz y la cita
-  vault-relativa (que el conversor no toca: no indexa, D49); ADR-011 fija la política de
-  dependencias que hace que markitdown sea la única librería documento→markdown (D48/D52/D55).
-  Comparten la frontera B′ (D31) y la taxonomía cerrada (D39/D64).
-* **`spec-markitdown.md`** — su contrato de conversión (hoy exclusivo de `add_source`) se enmienda
-  en T1 para incluir las tres tools y el resumen; su §Summary (standalone retirado) queda confirmado
-  por D29. Este ADR no edita la spec.
+* **ADR-005** — the MCP boundary does not change: the harness still sees only JSON-RPC over stdio and this
+  ADR **extends** the same server's tool set; there is no new server nor new port.
+* **ADR-002** — no daemon or port: the conversion is an in-process call inside the server
+  already launched over stdio.
+* **ADR-004** — `markitdown==0.1.9` and its extras live in the vault venv; the converter does not
+  install anything at runtime.
+* **ADR-009 ↔ ADR-010 ↔ ADR-011** — the three are the same Phase 3.5 contract seen by layers:
+  this ADR fixes the converter's wire; ADR-010 fixes the multi-root index and the
+  vault-relative citation (which the converter does not touch: it does not index, D49); ADR-011 fixes the
+  dependency policy that makes markitdown the only document→markdown library (D48/D52/D55).
+  They share the B′ boundary (D31) and the closed taxonomy (D39/D64).
+* **`spec-markitdown.md`** — its conversion contract (today exclusive to `add_source`) is amended
+  in T1 to include the three tools and the summary; its §Summary (standalone retired) is confirmed
+  by D29. This ADR does not edit the spec.
 
 ## 8. Compliance and Review
 
-* **Success metrics:** 0 respuestas de conversión con cuerpo en `content[0].text` (test nuclear
-  permanente); 100% de escrituras dentro del vault; 0 sobrescrituras de ficheros existentes con
-  contenido distinto; coste mediano por conversión ≤ ~250 tokens con independencia del tamaño del
-  documento; `SOURCE_UNREACHABLE` solo por causas reales de conversión (no por rutas mal escritas).
+* **Success metrics:** 0 conversion responses with a body in `content[0].text` (permanent nuclear
+  test); 100% of writes inside the vault; 0 overwrites of existing files with
+  different content; median cost per conversion ≤ ~250 tokens independent of the document size;
+  `SOURCE_UNREACHABLE` only for real conversion causes (not for mistyped routes).
 * **Next review date:** 2027-05-02
-* **Revisit triggers:** (1) markitdown publica una API de formatos soportados ⇒ `list_formats`
-  deja de ser catálogo curado; (2) aparece la necesidad real de conversión en lote (N documentos
-  por llamada) o de streaming ⇒ nuevo contrato, nuevo ADR; (3) se necesita un segundo conversor
-  en proceso (p. ej. anydoc como librería) ⇒ ADR de dependencias (ADR-011), no parche aquí;
-  (4) el motor necesita los `.md` convertidos para citar ⇒ reabre D49; (5) el harness ofrece un
-  canal de artefactos fuera del contexto del modelo ⇒ revisar si el resumen sigue siendo la única
-  forma correcta.
+* **Revisit triggers:** (1) markitdown publishes an API of supported formats ⇒ `list_formats`
+  stops being a curated catalog; (2) a real need for batch conversion (N documents
+  per call) or streaming appears ⇒ new contract, new ADR; (3) a second converter is needed
+  in process (e.g. anydoc as a library) ⇒ dependency ADR (ADR-011), no patch here;
+  (4) the engine needs the converted `.md` files to cite ⇒ reopens D49; (5) the harness offers an
+  artifact channel outside the model's context ⇒ review whether the summary remains the only
+  correct form.
 
 ---
 *Template based on [MADR v4.0](https://adr.github.io/madr/) and [Nygard's ADR format](https://cognitect.com/blog/2011/11/15/documenting-architecture-decisions).*

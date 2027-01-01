@@ -1,8 +1,9 @@
-//! `tepochcalli` sin subcomando: menú V-01…V-04, grafo V-07…V-17 y dispatch.
+//! `tepochcalli` without subcommand: menu V-01…V-04, graph V-07…V-17 and
+//! dispatch.
 //!
-//! Elegir no escribe nada. El grafo pinta cada pantalla con el bloque común
-//! antes de despachar la orden; `--non-interactive` no pregunta nada y sigue
-//! mandando las flags de siempre a los subcomandos.
+//! Choose does not write anything. The graph paints each screen with the
+//! common block before dispatching the order; `--non-interactive` does not
+//! ask anything and continues sending the usual flags to the subcommands.
 
 use std::path::Path;
 
@@ -34,8 +35,8 @@ const HOME_SPEC: FlagSpec = FlagSpec {
     boolean: &["--non-interactive"],
 };
 
-/// Menú → grafo de pantallas → dispatch. Un aborto en cualquier prompt es
-/// 41 sin rollback: todavía no se ha escrito nada. `Exit` no despacha.
+/// Menu → screen graph → dispatch. An abort at any prompt is 41 without
+/// rollback: nothing has been written yet. `Exit` does not dispatch.
 pub(crate) fn run_home_cmd(
     args: Vec<&str>,
     stdout: &mut dyn std::io::Write,
@@ -63,9 +64,9 @@ pub(crate) fn run_home_cmd(
     if !tty_ok(stderr, non_interactive, "tepochcalli") {
         return WizardError::UserAborted.exit_code();
     }
-    // V-05 y el menú son alcance prompt: SIGINT se traduce al token, no mata
-    // el proceso. El guard se retira ANTES de despachar; cada comando pone el
-    // suyo y V-18 registra la salida forzada (130).
+    // V-05 and menu are prompt scope: SIGINT is translated to token, it does
+    // not kill the process. The guard leaves BEFORE dispatching; each command
+    // puts its own and V-18 registers the forced exit (130).
     let prompt = CancelToken::new();
     let mut prompt_guard = Some(SigintGuard::new(&prompt));
     let tty = TtyUi;
@@ -78,7 +79,7 @@ pub(crate) fn run_home_cmd(
         &*ui,
         vault.as_deref(),
         "tepochcalli",
-        "tepochcalli --vault <directory> --non-interactive <subcommand>",
+        "uvx tepochcalli --vault <directory> --non-interactive <subcommand>",
     ) {
         Ok(raw) => raw,
         Err(code) => return code,
@@ -93,9 +94,10 @@ pub(crate) fn run_home_cmd(
     };
 
     let http = UreqHttpClient::new();
-    // Código de un fallo ya compensado en esta sesión de menú: la operación
-    // fallida vuelve al menú (guía V‑18) y el código se entrega al elegir
-    // Exit, para no perder el contrato de salida del subcomando (D‑B).
+    // Code for a failure already cleared in this menu session: the failed
+    // operation returns to the menu (guide V‑18) and the code is delivered
+    // when choosing Exit, so as not to lose the exit contract of the
+    // subcommand (D‑B).
     let mut pending_exit: Option<u8> = None;
     'menu: loop {
         let view = home_view(path);
@@ -109,7 +111,7 @@ pub(crate) fn run_home_cmd(
                         phase: None,
                         context: "menu selection failed",
                         missing: "a subcommand",
-                        usage: "tepochcalli install|update|uninstall|config embedder …",
+                        usage: "uvx tepochcalli install|update|remove|config embedder …",
                     },
                     err,
                     Some(path),
@@ -134,12 +136,12 @@ pub(crate) fn run_home_cmd(
             drop(prompt_guard.take());
             dispatch(target, args, stdout, stderr)
         } else {
-            // V-07 se pregunta antes de saber el submenú: es el único paso
-            // que no está en `graph` (que arranca justo después).
+            // V-07 wonders before knowing the submenu: it is the only step
+            // that is not in `graph` (which starts right after).
             let sub = if action == MenuAction::ChangeEmbedder {
                 match ask_submenu(&*ui, &view) {
                     Ok(Some(sub)) => Some(sub),
-                    Ok(None) => continue 'menu, // «Cancelar» ⇒ menú, sin escribir.
+                    Ok(None) => continue 'menu, // "Cancel" ⇒ menu, without writing.
                     Err(_) => return report_cancel(&*ui, "tepochcalli"),
                 }
             } else {
@@ -149,8 +151,9 @@ pub(crate) fn run_home_cmd(
             let mut result = None;
             for step in graph(action, sub) {
                 match step {
-                    // V-07 se pintó antes de calcular el grafo; si aparece
-                    // aquí es una ruta sin submenú: volver al menú, sin writes.
+                    // V-07 was painted before calculating the graph; If it
+                    // appears here it is a path without a submenu: return to
+                    // the menu, without writes.
                     VStep::ChangeEmbedderMenu => continue 'menu,
                     VStep::InstallMode | VStep::ChangeMode => {
                         let install = step == VStep::InstallMode;
@@ -169,16 +172,18 @@ pub(crate) fn run_home_cmd(
                             &http,
                         ) {
                             Ok(true) => {}
-                            Ok(false) => continue 'menu, // «Cancel» ⇒ menú.
-                            // Esc en V-11/V-12 vuelve al menú sin escribir nada.
+                            Ok(false) => continue 'menu, // "Cancel" ⇒ menu.
+                            // Esc in V-11/V-12 returns to the menu without
+                            // typing anything.
                             Err(_) if take_back_requested() => continue 'menu,
                             Err(_) => return report_cancel(&*ui, "tepochcalli"),
                         }
                     }
                     VStep::Confirm => {
-                        // El peso a descargar ya se sondeó tras teclear el ID
-                        // en V-11/V-12: va integrado en esta misma pantalla
-                        // (sin segundo panel que limpie V-05).
+                        // The weight to be downloaded was already polled
+                        // after typing the ID in V-11/V-12: it is integrated
+                        // into this same screen (without a second panel to
+                        // clear V-05).
                         let download_line = if matches!(
                             mode,
                             Some((
@@ -198,7 +203,7 @@ pub(crate) fn run_home_cmd(
                             .confirm_action(&format!("Do you want to {}?", action.verb_phrase()))
                         {
                             Ok(true) if !prompt.is_cancelled() => {}
-                            Ok(false) => continue 'menu, // «No» no toca nada.
+                            Ok(false) => continue 'menu, // “No” doesn't touch anything.
                             _ => return report_cancel(&*ui, "tepochcalli"),
                         }
                     }
@@ -218,16 +223,18 @@ pub(crate) fn run_home_cmd(
                             Ok(None) => continue 'menu,
                             Err(_) => return report_cancel(&*ui, "tepochcalli"),
                         }
-                        // V-08 no descarga ni re-indexa: no hay dispatch.
+                        // V-08 does not download or re-index: there is no
+                        // dispatch.
                         result = Some(0);
                     }
                     VStep::DeleteModel => {
-                        // «Eliminar Modelo Local»: D1–D3 (borra el snapshot
-                        // activo y vacía la config, sin auto-GC que retirar).
-                        // Sin panel previo: la cabecera de la operación la
-                        // pinta `run_stages` (vault + ficheros + aviso) y
-                        // persiste sobre la barra — pintarla aquí era doble
-                        // pintado que el dispatch borraba al entrar.
+                        // “Delete Local Model”: D1–D3 (delete the active
+                        // snapshot and empty the config, without auto-GC to
+                        // remove). Without previous panel: the header of the
+                        // operation is painted by `run_stages` (vault + files
+                        // + warning) and persists on the bar — painting it
+                        // here was a double painting that dispatch deleted
+                        // when entering.
                         preselect_choice(EmbedderChoice::ConfigureLater, &SysHostProbe);
                         drop(prompt_guard.take());
                         result = Some(dispatch(target, args.clone(), stdout, stderr));
@@ -236,19 +243,22 @@ pub(crate) fn run_home_cmd(
                     | VStep::UpdateProgress
                     | VStep::RemoveProgress
                     | VStep::Download => {
-                        // Idem: sin doble pintado; la cabecera vive en la barra.
+                        // Idem: without double painting; The head lives in the
+                        // bar.
                         drop(prompt_guard.take());
                         result = Some(dispatch(target, args.clone(), stdout, stderr));
                     }
                     VStep::Summary => {
-                        // El subcomando ya emitió su panel de fallo y compensó:
-                        // pintar V-17 con «completed successfully» sería mentir.
+                        // The subcommand has already issued its failure panel
+                        // and compensated: painting V-17 with “completed
+                        // successfully” would be lying.
                         let succeeded = result == Some(0);
                         if !succeeded {
-                            // V‑18 compensó (o la operación falló sin tocar
-                            // nada): vuelve al menú principal según el estado
-                            // ya materializado en el vault, y el código queda
-                            // pendiente para al salir por Exit (D‑B).
+                            // V‑18 compensated (or the operation failed
+                            // without touching anything): returns to the main
+                            // menu according to the state already
+                            // materialized in the vault, and the code is
+                            // pending when exiting through Exit (D‑B).
                             pending_exit = next_pending(
                                 pending_exit,
                                 result.unwrap_or_else(|| WizardError::Internal.exit_code()),
@@ -256,15 +266,16 @@ pub(crate) fn run_home_cmd(
                             prompt_guard = Some(SigintGuard::new(&prompt));
                             continue 'menu;
                         }
-                        // Éxito: lo pendiente se salda (salir ya es 0).
+                        // Success: pending is settled (exit is now 0).
                         pending_exit = next_pending(pending_exit, 0);
-                        // El Summary describe el estado TRAS operar: la
-                        // `view` del menú es de antes (precedente:
-                        // `rollback_screen` recalcula en install_lifecycle).
+                        // The Summary describes the state AFTER operating:
+                        // the menu `view` is from before (previous:
+                        // `rollback_screen` recalculates in
+                        // install_lifecycle).
                         let fresh = home_view(path);
-                        // Nota V-17 de la guía: solo si ESTA corrida eligió
-                        // «Configure later» en V-14; el venv se comprueba en
-                        // disco tras operar (la vista es fresca).
+                        // Guide Note V-17: Only if THIS run chose “Configure
+                        // later” in V-14; the venv is checked to disk after
+                        // operating (the view is fresh).
                         let configure_later = action == MenuAction::Install
                             && matches!(mode, Some((EmbedderChoice::ConfigureLater, _)));
                         let venv_present = path.join(".tepochcalli/venv").is_dir();
@@ -303,15 +314,15 @@ pub(crate) fn run_home_cmd(
     }
 }
 
-/// Próximo código pendiente tras una operación del menú: un fallo lo fija
-/// (sobrevive al retorno al menú hasta salir por Exit) y un éxito lo salda.
-/// Pura para pinar la decisión sin conducir el menú entero.
+/// Next pending code after a menu operation: a failure sets it (it survives
+/// the return to the menu until exiting via Exit) and a success clears it.
+/// Pure to make the decision without driving the entire menu.
 fn next_pending(_pending: Option<u8>, result: u8) -> Option<u8> {
     (result != 0).then_some(result)
 }
 
-/// Dispatch de la orden ya confirmada. Los guardes de fase son propios de
-/// cada subcomando; aquí solo se entrega el argv resuelto.
+/// Dispatch of the order already confirmed. Phase guards are specific to
+/// each subcommand; only the resolved argv is delivered here.
 fn dispatch(
     target: Target,
     args: Vec<&str>,
@@ -326,7 +337,8 @@ fn dispatch(
     }
 }
 
-/// H11/V-17: la despedida se imprime al cerrar, sin esperar tecla.
+/// H11/V-17: the farewell is printed when closing, without waiting
+/// for a key.
 fn write_farewell(action: MenuAction, stdout: &mut dyn std::io::Write) {
     if action == MenuAction::Exit {
         return;
@@ -483,7 +495,7 @@ mod tests {
             let text = String::from_utf8(out).expect("utf8 farewell");
             assert!(
                 text.trim_end() == "Thank you for using Tepochcalli.",
-                "{action:?} farewell debe agradecer sin pedir tecla, got: {text:?}"
+                "{action:?} farewell must thank without asking for a key, got: {text:?}"
             );
         }
     }
@@ -495,17 +507,21 @@ mod tests {
         assert!(out.is_empty(), "Exit must write nothing, got: {out:?}");
     }
 
-    /// D‑B: tras compensar, el menú vuelve pero el código espera a Exit;
-    /// un éxito posterior lo salda y salir vuelve a ser 0.
+    /// D‑B: after compensating, the menu returns but the code waits for Exit;
+    /// a later success settles it and exiting returns to 0.
     #[test]
     fn un_fallo_compensado_espera_en_pending_hasta_salir() {
         let after_failure = next_pending(None, WizardError::PhaseFailed.exit_code());
         assert_eq!(after_failure, Some(42));
-        assert_eq!(after_failure.unwrap_or(0), 42, "Exit entrega el pendiente");
+        assert_eq!(
+            after_failure.unwrap_or(0),
+            42,
+            "Exit delivers the pending one"
+        );
         assert_eq!(
             next_pending(after_failure, 0),
             None,
-            "el éxito posterior salda la deuda"
+            "the later success settles the debt"
         );
         assert_eq!(next_pending(None, 0), None);
     }

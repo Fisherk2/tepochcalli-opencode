@@ -1,9 +1,10 @@
-//! Estimación pre-descarga vía API de HF (D8.1).
+//! Pre-discharge estimation via HF API (D8.1).
 //!
-//! El wizard NUNCA presenta una estimación como promesa: `Provenance` califica
-//! la cifra y el gate sigue siendo la verdad de campo. La API no es solo una
-//! cifra: de ella sale el SHA-40 que se pinea, así que sin respuesta no hay
-//! pick local (el error se propaga tipado, nunca se escribe `local` sin pin).
+//! The wizard NEVER presents an estimate as a promise: `Provenance` qualifies
+//! the figure and the gate remains the ground truth. The API is not just a
+//! cipher: it outputs the SHA-40 that is pinned, so without a response there
+//! is no local pick (the error is propagated by type, `local` is never written
+//! without a pin).
 
 use serde_json::Value;
 
@@ -17,8 +18,8 @@ use super::text::is_plausible_hf_id;
 /// HF API base for pre-download estimates (D8.1).
 pub(super) const HF_API_BASE: &str = "https://huggingface.co/api/models/";
 
-/// URL de metadatos del repo. `?blobs=true` es obligatorio: sin el flag la
-/// API no devuelve `siblings[].size` (medido 2026-12-03).
+/// Repo metadata URL. `?blobs=true` is required: without the flag the API
+/// does not return `siblings[].size` (measured 2026-12-03).
 fn metadata_url(id: &str) -> String {
     format!("{HF_API_BASE}{id}?blobs=true")
 }
@@ -28,8 +29,8 @@ const BYTES_PER_PARAM: f64 = 4.0;
 const RESIDENT_OVERHEAD: f64 = 1.3;
 pub(super) const BYTES_PER_MB: f64 = 1_000_000.0;
 
-/// Bytes → MB enteros (truncado). Una sola fórmula para todos los paneles:
-/// I2/I3 e id libre muestran la MISMA cifra para el mismo RSS medido.
+/// Bytes → Whole MB (truncated). A single formula for all panels: I2/I3
+/// and free id show the SAME figure for the same measured RSS.
 pub(super) fn measured_mb(bytes: u64) -> u64 {
     (bytes as f64 / BYTES_PER_MB) as u64
 }
@@ -38,20 +39,20 @@ const EMBEDDING_TAGS: &[&str] = &[
     "sentence-similarity",
     "feature-extraction",
     "sentence-transformers",
-    // ADR-020 §4.4: filtro de SUGERENCIA de V-11, no guarda de seguridad.
+    // ADR-020 §4.4: V-11 HINT filter, no safety guard.
     "embeddings",
     "text-embeddings-inference",
     "text-embeddings",
     "embedding",
 ];
 
-/// Sufijos de los ficheros de pesos que aproximan los parámetros publicados.
+/// Suffixes of the weight files that approximate the published parameters.
 const WEIGHT_SUFFIXES: &[&str] = &[".safetensors", ".bin", ".pt", ".ckpt", ".pth"];
 
-/// Formatos alternativos que la descarga real NO baja (globs en minúsculas).
-/// Espejo de `model_store.py::_HEAVY_FORMAT_GLOBS` (incluye el fix pendiente
-/// `openvino_model.*`): la cifra del panel es la descarga FILTRADA, no el total
-/// del repo. Los pesos `model.safetensors`/`pytorch_model.bin` sí entran.
+/// Alternative formats that the current download does NOT download (lowercase
+/// globs). Mirror of `model_store.py::_HEAVY_FORMAT_GLOBS` (includes pending
+/// fix `openvino_model.*`): the figure in the panel is the LEAKED download, not
+/// the total repo. The `model.safetensors`/`pytorch_model.bin` weights do fit.
 const HEAVY_FORMAT_GLOBS: &[&str] = &[
     "onnx/*",
     "openvino/*",
@@ -61,8 +62,8 @@ const HEAVY_FORMAT_GLOBS: &[&str] = &[
     "*.msgpack",
 ];
 
-/// `fnmatch` mínimo (solo `*`, que casa cualquier secuencia incluido `/`),
-/// suficiente para los globs de [`HEAVY_FORMAT_GLOBS`] sin añadir dependencia.
+/// Minimal `fnmatch` (only `*`, which matches any sequence including `/`),
+/// sufficient for [`HEAVY_FORMAT_GLOBS`] globs without adding dependency.
 fn glob_match(pattern: &str, name: &str) -> bool {
     let pat: Vec<char> = pattern.chars().collect();
     let txt: Vec<char> = name.chars().collect();
@@ -89,7 +90,7 @@ fn glob_match(pattern: &str, name: &str) -> bool {
     p == pat.len()
 }
 
-/// `true` para onnx/openvino/tf(`.h5`)/flax(`.msgpack`): no se descargan.
+/// `true` for onnx/openvino/tf(`.h5`)/flax(`.msgpack`): not downloaded.
 fn is_heavy_format(path: &str) -> bool {
     let lowered = path.to_ascii_lowercase();
     HEAVY_FORMAT_GLOBS
@@ -100,16 +101,17 @@ fn is_heavy_format(path: &str) -> bool {
 /// HF metadata reading for the free-id estimate (D8.1). `embedding_tag` is
 /// `None` when the metadata carries no tag signal at all (the gate then
 /// decides); `Some(false)` with a positive tag signal rejects before any
-/// download. Missing fetch degrades to "sin dato", never an install failure.
+/// download. Missing fetch degrades to `unknown (offline)`, never an install failure.
 pub(super) struct HfEstimate {
     pub(super) gated: bool,
     pub(super) embedding_tag: Option<bool>,
-    /// SHA de la revisión que sirve HF para este repo: el pin que I2 pasa al
-    /// gate y escribe en `[embedding].revision` (D59).
+    /// SHA of the revision that HF serves for this repo: the pin that I2
+    /// passes to the gate and writes to `[embedding].revision` (D59).
     pub(super) sha: Option<String>,
     ram_mb: Option<u64>,
     disk_mb: Option<u64>,
-    /// Nº de ficheros que la descarga filtrada baja (los con `size`).
+    /// Number of files that the filtered download lowers (those with
+    /// `size`).
     files: Option<u64>,
 }
 
@@ -117,8 +119,9 @@ fn sibling_size(sibling: &Value) -> Option<u64> {
     sibling.get("size").and_then(Value::as_u64)
 }
 
-/// Suma y número de los `siblings` que la descarga real incluye (excluye
-/// [`is_heavy_format`]); `None` si no hay ninguno con `size` conocido.
+/// Sum and number of `siblings` that the current download includes
+/// (excludes [`is_heavy_format`]); `None` if there is none with known
+/// `size`.
 fn filtered_sizes(siblings: Option<&[Value]>) -> (Option<u64>, Option<u64>) {
     let Some(siblings) = siblings else {
         return (None, None);
@@ -146,7 +149,7 @@ fn filtered_sizes(siblings: Option<&[Value]>) -> (Option<u64>, Option<u64>) {
     }
 }
 
-/// Parámetros declarados por `safetensors.parameters.total`, si existen.
+/// Parameters declared by `safetensors.parameters.total`, if they exist.
 fn parameters_total(root: &Value) -> Option<f64> {
     let total = root.get("safetensors")?.get("parameters")?.get("total")?;
     total
@@ -155,10 +158,10 @@ fn parameters_total(root: &Value) -> Option<f64> {
         .or_else(|| total.as_f64())
 }
 
-/// Fallback para repos sin `safetensors` (p. ej. `BAAI/bge-m3`): suma los pesos
-/// publicados y asume fp32. Es una SOBREESTIMACIÓN deliberada (fp16 pesa la
-/// mitad): para un badge que avisa «no te cabe», avisar de más es el error
-/// correcto. Sin tamaños ⇒ `None`, nunca una cifra inventada.
+/// Fallback for repos without `safetensors` (e.g. `BAAI/bge-m3`): sums
+/// published weights and assumes fp32. It is a deliberate OVERESTIMATION (fp16
+/// weighs half): for a badge that warns "it doesn't fit", over-warning is the
+/// correct mistake. No sizes ⇒ `None`, never an invented figure.
 fn weights_ram_mb(siblings: Option<&[Value]>) -> Option<u64> {
     let (total, found) = siblings?
         .iter()
@@ -167,7 +170,8 @@ fn weights_ram_mb(siblings: Option<&[Value]>) -> Option<u64> {
                 .get("rfilename")
                 .and_then(Value::as_str)
                 .unwrap_or_default();
-            // Los formatos pesados no se cargan: tampoco cuentan como peso.
+            // Heavy formats are not loaded: they do not count as weight
+            // either.
             if is_heavy_format(name) {
                 return (sum, found);
             }
@@ -180,9 +184,9 @@ fn weights_ram_mb(siblings: Option<&[Value]>) -> Option<u64> {
     found.then_some((total as f64 * RESIDENT_OVERHEAD / BYTES_PER_MB) as u64)
 }
 
-/// Lee la respuesta de la API de HF con `serde_json` (un solo parseo). Un
-/// cuerpo malformado o de otra forma deja todos los campos en `None`: nunca
-/// un pánico ni una cifra inventada.
+/// Read the HF API response with `serde_json` (single parse). A malformed
+/// or otherwise body leaves all fields set to 'None': never a panic or a
+/// made-up figure.
 pub(super) fn parse_hf_metadata(body: &[u8]) -> HfEstimate {
     let Ok(root) = serde_json::from_slice::<Value>(body) else {
         return HfEstimate {
@@ -249,8 +253,8 @@ pub(super) fn estimate_row(estimate: &HfEstimate) -> String {
     format!("💾 {disk} ({provenance}) · 🧠 {ram} ({provenance}) · 🎮 unknown")
 }
 
-/// Bytes → "635 MB" (<1000) o "1.3 GB" (≥1000, un decimal). Una sola escala
-/// para la descarga y el espacio libre, como el ejemplo del contrato.
+/// Bytes → "635 MB" (<1000) or "1.3 GB" (≥1000, one decimal). A single
+/// scale for download and free space, like the contract example.
 fn human_size(mb: u64) -> String {
     if mb >= 1000 {
         format!("{:.1} GB", mb as f64 / 1000.0)
@@ -259,10 +263,10 @@ fn human_size(mb: u64) -> String {
     }
 }
 
-/// Línea de descarga mostrada ANTES de que empiece la descarga: cifra
-/// FILTRADA (misma respuesta HF que el plan ya parsea — sin segunda red) y
-/// espacio libre exigido (2× la descarga para extracción + snapshot). Sin
-/// `size` conocido ⇒ `unknown (offline)`, nunca un cero inventado.
+/// Download line shown BEFORE the download begins: LEAKED figure (same HF
+/// response that the plan already parses — no second network) and free
+/// space required (2× the download for extraction + snapshot). No known
+/// `size` ⇒ `unknown (offline)`, never an invented zero.
 #[must_use]
 pub(super) fn download_line(estimate: &HfEstimate) -> String {
     let Some(disk_mb) = estimate.disk_mb else {
@@ -278,9 +282,9 @@ pub(super) fn download_line(estimate: &HfEstimate) -> String {
     )
 }
 
-/// Sonda los metadatos del modelo ya tecleado en V-11 y devuelve la línea de
-/// descarga para mostrarla ANTES de confirmar. Usa el presupuesto corto del
-/// puerto (`get_bounded`); sin respuesta ⇒ `unknown (offline)`, nunca un cero.
+/// Probes the metadata of the model already typed in V-11 and returns the
+/// download line to display BEFORE committing. Use short port budget
+/// (`get_bounded`); no answer ⇒ `unknown (offline)`, never a zero.
 #[must_use]
 pub(super) fn probe_download_line(http: &dyn HttpClient, id: &str) -> String {
     match http.get_bounded(&metadata_url(id)) {
@@ -289,11 +293,12 @@ pub(super) fn probe_download_line(http: &dyn HttpClient, id: &str) -> String {
     }
 }
 
-/// Clasifica el modelo **estimado** contra el hardware del host (D8.2). Mismos
-/// umbrales que el catálogo retirado: ≥1.5× el peso residente ⇒ `Recommended`,
-/// ≥1× ⇒ `Viable`, si no `NotRecommended`; sin cifra de RAM ⇒ `Unknown` (nunca
-/// una cifra inventada). Un modelo que no cabe en la RAM total del host queda
-/// `NotRecommended` sin GPU — aviso, no bloqueo (D8.3).
+/// Ranks the **estimated** model against the host hardware (D8.2). Same
+/// thresholds as the retired catalog: ≥1.5× the resident weight ⇒
+/// `Recommended`, ≥1× ⇒ `Viable`, otherwise `NotRecommended`; no RAM number ⇒
+/// `Unknown` (never a made-up number). A model that does not fit into the
+/// total RAM of the host is `NotRecommended` without GPU — warning, not
+/// blocking (D8.3).
 #[must_use]
 pub(super) fn badge_for_estimate(
     estimate: &HfEstimate,
@@ -303,8 +308,8 @@ pub(super) fn badge_for_estimate(
         disk_mb: estimate.disk_mb,
         ram_mb: estimate.ram_mb,
     };
-    // `rec_ram_gb` sale del peso residente estimado: el modelo ya no declara
-    // un mínimo, así que la cifra medida es el único presupuesto real.
+    // `rec_ram_gb` exits the estimated resident weight: the model no longer
+    // declares a minimum, so the measured figure is the only real budget.
     let Some(ram_mb) = estimate.ram_mb else {
         return (Badge::Unknown, resource);
     };
@@ -326,8 +331,8 @@ pub(super) fn badge_for_estimate(
     (badge, resource)
 }
 
-/// Una línea para la confirmación previa a la descarga: marcador, etiqueta y
-/// motivo con las cifras que se conocen (nunca una inventada).
+/// A line for confirmation prior to download: marker, label and motif with
+/// the figures that are known (never an invented one).
 #[must_use]
 pub(super) fn badge_row(estimate: &HfEstimate, facts: &HostFacts) -> String {
     use super::embedder_options::{badge_label, recommendation_marker};
@@ -369,26 +374,27 @@ pub(super) fn badge_row(estimate: &HfEstimate, facts: &HostFacts) -> String {
     )
 }
 
-/// Datos que establece un id libre antes del gate (ADR-020 §4.4-4.5): modelo,
-/// revisión pineada, token de una descarga `gated` (solo al env del hijo) y
-/// dispositivo ya decidido por la fila de V-10. El gate y su consentimiento
-/// quedan en el caller.
+/// Data that establishes a free id before the gate (ADR-020 §4.4-4.5): model,
+/// pinned revision, token of a `gated` download (only to the child env) and
+/// device already decided by the V-10 queue. The gate and its consent remain
+/// in the caller.
 pub(super) struct FreeId {
     pub(super) id: String,
-    /// SHA-40 que HF sirve para este repo: es el único `revision` que puede
-    /// escribirse (`None` no existe — sin catálogo no hay SHA de reserva).
+    /// SHA-40 that HF is used for this repo: it is the only `revision`
+    /// that can be written (`None` does not exist — without a catalog there
+    /// is no backup SHA).
     pub(super) revision: String,
     pub(super) token: Option<String>,
     pub(super) device: String,
-    /// Metadata leída de HF: alimenta la clasificación previa a la descarga.
+    /// Metadata read from HF: feeds pre-download classification.
     pub(super) estimate: HfEstimate,
 }
 
-/// Única implementación de la política del id libre, compartida por I2 y el
-/// cambio (C1): plausible → estimación HF → pin SHA-40 → rechazo no-embeddings →
-/// panel `gated`/token. El dispositivo llega decidido (V-10: no se vuelve a
-/// preguntar). Un `ModelInvalid` vuelve sin tocar disco; el caller decide si
-/// añade su panel de re-entrada.
+/// Only implementation of the free id policy, shared by I2 and change (C1):
+/// plausible → HF estimation → SHA-40 pin → no-embeddings rejection →
+/// `gated`/token panel. The device arrives determined (V-10: no further
+/// question). A `ModelInvalid` returns without touching disk; The caller decides
+/// whether to add his re-entry panel.
 pub(super) fn probe_free_id(
     ui: &dyn Ui,
     http: &dyn HttpClient,
@@ -399,8 +405,9 @@ pub(super) fn probe_free_id(
         "HuggingFace model id (recommended: ibm-granite/granite-embedding-311m-multilingual-r2)",
     )?;
     if !is_plausible_hf_id(&id) {
-        // El motivo lo declara quien lo diagnostica; el caller solo declara la
-        // consecuencia (una causa por panel, sin generalizar a «no embeddings»).
+        // The reason is declared by the person who diagnoses it; The caller only
+        // declares the consequence (one cause per panel, without generalizing to
+        // "no embeddings").
         ui.panel(
             "Invalid model ID",
             "A HuggingFace id looks like org/model, with no URL or spaces.",
@@ -410,9 +417,9 @@ pub(super) fn probe_free_id(
     probe_free_id_named(ui, http, device, &id, None)
 }
 
-/// Igual que [`probe_free_id`] con el id ya decidido por `--model`: sin prompt.
-/// V-11 no valida en el borde; los builders revalidan id y revisión. `--revision`
-/// gana al SHA de la API; sin ella, la metadata debe traer un SHA-40 o no se escribe config.
+/// Same as [`probe_free_id`] with the id already decided by `--model`: no prompt. V-11 does
+/// not validate on the edge; builders revalidate id and revision. `--revision` beats the API
+/// SHA; Without it, the metadata must have a SHA-40 or config will not be written.
 pub(super) fn probe_free_id_named(
     ui: &dyn Ui,
     http: &dyn HttpClient,
@@ -420,10 +427,11 @@ pub(super) fn probe_free_id_named(
     id: &str,
     revision: Option<&str>,
 ) -> Result<FreeId, WizardError> {
-    // La revisión pineada es el `sha` del repo (provenance del snapshot). Sin
-    // API no hay SHA de reserva: escribir `local` sin `revision` degradaba el
-    // read path a `none` mientras el panel decía `local` (ADR-020 §4.1/C5.5),
-    // así que la causa de red se propaga tipada en vez de seguir sin pin.
+    // The pinned revision is the `sha` of the repo (provenance of the
+    // snapshot). Without API there is no fallback SHA: writing `local`
+    // without `revision` degraded the read path to `none` while the panel
+    // said `local` (ADR-020 §4.1/C5.5), so the network cause is propagated
+    // typed instead of still unpinned.
     let estimate = match http.get(&metadata_url(id)) {
         Ok(body) => parse_hf_metadata(&body),
         Err(err) => {
@@ -435,8 +443,8 @@ pub(super) fn probe_free_id_named(
                 );
                 return Err(err);
             }
-            // `--revision` explícita: la API no hacía falta para el pin; el
-            // badge se queda «sin dato» y el gate sigue siendo la verdad.
+            // `--revision` explicit: API was not needed for the pin; the
+            // badge remains "without data" and the gate remains the truth.
             HfEstimate {
                 gated: false,
                 embedding_tag: None,
@@ -451,8 +459,8 @@ pub(super) fn probe_free_id_named(
         .map(str::to_string)
         .or_else(|| estimate.sha.clone().filter(|sha| is_sha40_revision(sha)));
     let Some(revision) = pinned else {
-        // Guarda antes del gate (primer connect de descarga): un sha que no
-        // sea commit de 40 hex vuelve sin spawn (ADR-020 §4.5).
+        // Save before gate (first flush connect): a 40 hex non-commit sha
+        // returns without spawn (ADR-020 §4.5).
         ui.panel(
             "Revision not pinnable",
             "The HF API did not return a 40-hex SHA: rejected before connecting (ADR-020 §4.5).",
@@ -492,22 +500,24 @@ mod tests {
         badge_for_estimate, badge_row, download_line, estimate_row, parse_hf_metadata, HfEstimate,
     };
     use crate::domain::{Badge, ResourceFacts};
-    use crate::ports::{GpuInfo, GpuVendor, HostFacts};
+    use crate::ports::{GpuInfo, GpuProbeOutcome, GpuVendor, HostFacts};
 
     fn host(total: f64, avail: f64, gpu: bool) -> HostFacts {
+        let gpus = if gpu {
+            vec![GpuInfo {
+                name: "nvidia".to_string(),
+                vendor: GpuVendor::Nvidia,
+                compute_capability: None,
+                gfx_arch: None,
+            }]
+        } else {
+            Vec::new()
+        };
         HostFacts {
             ram_total_gb: Some(total),
             ram_available_gb: Some(avail),
-            gpus: if gpu {
-                vec![GpuInfo {
-                    name: "nvidia".to_string(),
-                    vendor: GpuVendor::Nvidia,
-                    compute_capability: None,
-                    gfx_arch: None,
-                }]
-            } else {
-                Vec::new()
-            },
+            gpu_probe_outcome: GpuProbeOutcome::from_probe(false, &gpus),
+            gpus,
         }
     }
 
@@ -522,20 +532,20 @@ mod tests {
         }
     }
 
-    /// D8.2 con los umbrales del catálogo retirado, ahora sobre el peso
-    /// **estimado**: 1 GiB residente en 16 GB ⇒ ✅; en 1 GB ⇒ ⚠️; en 0.5 GB ⇒ ⛔.
+    /// D8.2 with the retired catalog's thresholds, now over the estimated
+    /// **weight**: 1 GiB resident in 16 GB ⇒ ✅; in 1 GB ⇒ ⚠️; in 0.5 GB ⇒ ⛔.
     #[test]
     fn badge_classifies_the_estimate_against_the_host_ram() {
         let est = estimate(Some(1024));
         assert_eq!(
             badge_for_estimate(&est, &host(16.0, 16.0, false)).0,
             Badge::Recommended,
-            "holgado: ≥1.5× el peso residente"
+            "roomy: ≥1.5× the resident weight"
         );
         assert_eq!(
             badge_for_estimate(&est, &host(1.0, 1.0, false)).0,
             Badge::Viable,
-            "justo: entra pero sin margen"
+            "tight: fits but with no margin"
         );
         assert_eq!(
             badge_for_estimate(&est, &host(0.5, 0.5, false)).0,
@@ -551,8 +561,8 @@ mod tests {
         );
     }
 
-    /// Sin cifra de RAM del modelo no se clasifica ni se inventa el número:
-    /// `Unknown` y los facts quedan en `None`.
+    /// With no model RAM figure it is neither classified nor is the number invented:
+    /// `Unknown` and the facts stay `None`.
     #[test]
     fn badge_without_an_estimate_is_unknown_and_carries_no_figure() {
         let (badge, resource) = badge_for_estimate(&estimate(None), &host(16.0, 16.0, false));
@@ -563,11 +573,11 @@ mod tests {
             row.contains("❔") && row.contains("not classified"),
             "row: {row}"
         );
-        assert!(!row.contains("resident"), "no se inventa cifra: {row}");
+        assert!(!row.contains("resident"), "no figure is invented: {row}");
     }
 
-    /// D8.3: un modelo que no cabe en la RAM del host y sin GPU se marca ⛔ con
-    /// aviso explícito, no un bloqueo (la fila de V-10 ya decidió el modo).
+    /// D8.3: a model that does not fit in the host RAM and with no GPU is marked ⛔ with an
+    /// explicit warning, not a block (the V-10 row already decided the mode).
     #[test]
     fn badge_warns_about_a_model_larger_than_host_ram_without_gpu() {
         let est = estimate(Some(32 * 1024));
@@ -576,7 +586,7 @@ mod tests {
         let row = badge_row(&est, &host(16.0, 16.0, false));
         assert!(
             row.contains("no GPU detected") && row.contains("warning"),
-            "D8.3: aviso, no bloqueo: {row}"
+            "D8.3: warning, not a block: {row}"
         );
         let with_gpu = badge_row(&est, &host(16.0, 16.0, true));
         assert!(!with_gpu.contains("no GPU detected"), "{with_gpu}");
@@ -608,17 +618,17 @@ mod tests {
         assert_eq!(tagless.ram_mb, None);
     }
 
-    /// HF real devuelve `"auto"`/`"manual"`, no solo `true`: cualquier valor
-    /// distinto de `false` significa repo gated (el retirado swap leía el
-    /// literal `"gated":true` y no ofrecía token en esos ids).
+    /// Real HF returns `"auto"`/`"manual"`, not only `true`: any value
+    /// other than `false` means a gated repo (the retired swap read the
+    /// literal `"gated":true` and offered no token for those ids).
     #[test]
     fn hf_metadata_marks_auto_gated_repos() {
         assert!(parse_hf_metadata(br#"{"gated":"auto","tags":["text-generation"]}"#).gated);
         assert!(parse_hf_metadata(br#"{"gated":"manual","tags":["text-generation"]}"#).gated);
     }
 
-    /// La respuesta real trae `cardData` antes que `safetensors`; un lector por
-    /// substring tomaba el primer `"total"` y daba 0 MB.
+    /// The real answer brings `cardData` before `safetensors`; a substring reader
+    /// took the first `"total"` and gave 0 MB.
     #[test]
     fn card_data_parameters_do_not_shadow_safetensors_total() {
         let estimate = parse_hf_metadata(
@@ -628,12 +638,12 @@ mod tests {
         assert_eq!(
             estimate.ram_mb,
             Some(36400),
-            "la cifra sale de safetensors, no de cardData"
+            "the figure comes from safetensors, not from cardData"
         );
     }
 
-    /// Nombres de fichero con `[` y `]`: el lector por substring cortaba el
-    /// array en el primer `]` del nombre y perdía el `size`.
+    /// File names with `[` and `]`: the substring reader cut the
+    /// array at the name's first `]` and lost the `size`.
     #[test]
     fn sibling_filename_brackets_do_not_truncate_the_size_list() {
         let estimate =
@@ -641,8 +651,8 @@ mod tests {
         assert_eq!(estimate.disk_mb, Some(1000));
     }
 
-    /// bge-m3 no publica `safetensors`: el fallback suma los pesos publicados y
-    /// asume fp32, así que SOBREESTIMA a propósito (fp16 pesa la mitad).
+    /// bge-m3 publishes no `safetensors`: the fallback sums the published weights and
+    /// assumes fp32, so it OVERESTIMATES on purpose (fp16 weighs half).
     #[test]
     fn ram_falls_back_to_published_weights_when_safetensors_is_absent() {
         let weights = parse_hf_metadata(
@@ -652,10 +662,10 @@ mod tests {
         );
         assert_eq!(weights.ram_mb, Some(2951), "2270000000 × 1.3 / 1e6");
         let no_sizes = parse_hf_metadata(br#"{"siblings":[{"rfilename":"pytorch_model.bin"}]}"#);
-        assert_eq!(no_sizes.ram_mb, None, "sin tamaño no se inventa cifra");
+        assert_eq!(no_sizes.ram_mb, None, "with no size no figure is invented");
     }
 
-    /// Un cuerpo malformado deja todos los campos sin dato: ni pánico ni
+    /// A malformed body leaves all fields with no data: neither panic nor
     /// cifra inventada.
     #[test]
     fn malformed_metadata_degrades_to_no_data() {
@@ -668,9 +678,9 @@ mod tests {
         assert_eq!(est.files, None);
     }
 
-    /// La cifra mostrada es la descarga FILTRADA (espejo de
-    /// `model_store.py::_HEAVY_FORMAT_GLOBS`), no el total del repo: onnx y
-    /// openvino NO se bajan, los pesos sí.
+    /// The shown figure is the FILTERED download (mirror of
+    /// `model_store.py::_HEAVY_FORMAT_GLOBS`), not the repo total: onnx and
+    /// openvino are NOT downloaded, the weights are.
     #[test]
     fn download_size_is_the_filtered_download_not_the_whole_repo() {
         let est = parse_hf_metadata(
@@ -683,7 +693,7 @@ mod tests {
                 {"rfilename":"onnx/model.onnx","size":650000000}
             ]}"#,
         );
-        // 600e6 + 2000 + 17e6 = 617_002_000 bytes ⇒ 617 MB, 3 ficheros.
+        // 600e6 + 2000 + 17e6 = 617_002_000 bytes ⇒ 617 MB, 3 files.
         assert_eq!(est.disk_mb, Some(617));
         assert_eq!(est.files, Some(3));
         let line = download_line(&est);
@@ -695,9 +705,9 @@ mod tests {
         );
     }
 
-    /// El peso cambia con el modelo elegido: nunca una constante. Dos repos
-    /// sintéticos distintos (≈300 MB y 2 GB, uno con `openvino_model.*` en la
-    /// raíz) dan cifras distintas y correctas; sin `size` ⇒ `unknown (offline)`.
+    /// The weight changes with the chosen model: never a constant. Two different
+    /// synthetic repos (≈300 MB and 2 GB, one with `openvino_model.*` at the
+    /// root) give different, correct figures; with no `size` ⇒ `unknown (offline)`.
     #[test]
     fn download_line_is_per_model_and_never_a_constant() {
         let a = parse_hf_metadata(
@@ -713,28 +723,28 @@ mod tests {
         );
         let la = download_line(&a);
         let lb = download_line(&b);
-        // A: 291 MB en 2 ficheros, 582 MB de espacio (2×).
+        // A: 291 MB in 2 files, 582 MB of space (2×).
         assert!(la.contains("291 MB") && la.contains("2 files"), "{la}");
         assert!(la.contains("582 MB"), "{la}");
-        // B: 2.0 GB en 1 fichero, 4.0 GB de espacio.
+        // B: 2.0 GB in 1 file, 4.0 GB of space.
         assert!(lb.contains("2.0 GB") && lb.contains("1 file"), "{lb}");
         assert!(lb.contains("4.0 GB"), "{lb}");
         assert_ne!(
             la, lb,
-            "dos modelos distintos ⇒ cifras distintas, no una constante"
+            "two different models ⇒ different figures, not a constant"
         );
-        // Sin tamaños ⇒ unknown, nunca un cero inventado.
+        // With no sizes ⇒ unknown, never an invented zero.
         let c = parse_hf_metadata(br#"{"siblings":[{"rfilename":"model.safetensors"}]}"#);
         assert_eq!(download_line(&c), "Download: unknown (offline)");
     }
 
-    /// Sin `?blobs=true` la API no devuelve `siblings[].size` (medido
-    /// 2026-12-03): `disk_mb` quedaría siempre `None`.
+    /// Without `?blobs=true` the API does not return `siblings[].size` (measured
+    /// 2026-12-03): `disk_mb` would always stay `None`.
     #[test]
     fn metadata_url_asks_for_blob_sizes() {
         assert!(
             super::metadata_url("BAAI/bge-m3").ends_with("?blobs=true"),
-            "sin ?blobs=true no llega ningún tamaño de fichero"
+            "with no ?blobs=true no file size arrives"
         );
     }
 }

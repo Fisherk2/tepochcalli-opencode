@@ -1,8 +1,8 @@
-"""Traza de progreso: solo los binarios se trazan (TD-2 opción B).
+"""Progress trace: only binaries are traced (TD-2 option B).
 
-La regla que se pina aquí es la de NO ruido: un vault de 10 000 notas no puede
-producir 10 000 líneas de log. El resto del comportamiento (una línea por PDF
-en stderr, JSON intacto, stdout limpio) se demuestra end-to-end en
+The rule pinned here is the NO-noise one: a vault of 10 000 notes cannot
+produce 10 000 log lines. The rest of the behaviour (one line per PDF
+on stderr, intact JSON, clean stdout) is proven end-to-end in
 `tests/integration/test_mcp_refresh_progress.py`.
 """
 
@@ -15,7 +15,7 @@ from tepochcalli_flow import progress
 
 
 def test_is_binary_covers_exactly_the_markitdown_formats() -> None:
-    """Las 5 extensiones de markitdown son binarias; el resto, no."""
+    """The 5 markitdown extensions are binary; the rest are not."""
     assert all(
         progress.is_binary(f"libros/x.{kind}") for kind in ("pdf", "docx", "pptx", "xlsx", "xls")
     )
@@ -25,12 +25,12 @@ def test_is_binary_covers_exactly_the_markitdown_formats() -> None:
 
 
 def test_extension_match_ignores_case() -> None:
-    """`EJEMPLO.PDF` es el mismo documento que `ejemplo.pdf`."""
+    """`EJEMPLO.PDF` is the same document as `ejemplo.pdf`."""
     assert progress.is_binary("LIBRO.PDF")
 
 
 def test_markdown_documents_emit_no_trace(caplog: pytest.LogCaptureFixture) -> None:
-    """Ni al empezar ni al terminar: los `.md` no generan línea."""
+    """Neither at start nor at end: `.md` files generate no line."""
     with caplog.at_level(logging.INFO, logger=progress.__name__):
         progress.extraction_started("nota.md")
         progress.extraction_finished("nota.md", 3)

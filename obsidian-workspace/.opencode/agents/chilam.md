@@ -27,7 +27,7 @@ permissions:
     resource: "pochteca"
     effect: deny
   - action: subagent
-    resource: "itzamna"
+    resource: "kukulkan"
     effect: deny
   - action: subagent
     resource: "tlacuilo"

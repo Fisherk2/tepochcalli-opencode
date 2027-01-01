@@ -1,213 +1,220 @@
-# ADR-011: Fijar la política de dependencias en dos librerías con un ledger de no-reinvención
+# ADR-011: Fix the dependency policy in two libraries with a no-reinvention ledger
 
 * **Status:** Accepted (2026-11-03)
 * **Date:** 2026-11-02
-* **Decision Makers:** Product Owner (dueño del repo), Arquitecto
-* **Consulted:** Backend instalado (`cocoindex==1.0.25`, `markitdown==0.1.9`), `specs/spec-rag-engine.md` §Fuentes y `specs/spec-markitdown.md` §Catálogo de formatos (antes tasks/plan.md §2.1-§2.2 y §5.6)
-* **Informed:** Mantenedores del flow y del MCP `tepochcalli-rag`, autor del wizard (ADR-003/004)
-* **Traceability:** docs/BACKLOG.md (criterios 1-7), specs/spec-rag-engine.md (D53/D58-D62), specs/spec-mcp-server.md, specs/spec-embeddings.md (D59), specs/spec-markitdown.md (D55), este ADR §§4.2-4.7 (D52-D63; antes tasks/plan.md D52-D56/D58-D63), docs/TECH_DEBT.md TD-16 (D56)
+* **Decision Makers:** Product Owner (repo owner), Architect
+* **Consulted:** Installed backend (`cocoindex==1.0.25`, `markitdown==0.1.9`), `specs/spec-rag-engine.md` §Sources and `specs/spec-markitdown.md` §Format catalog (formerly tasks/plan.md §2.1-§2.2 and §5.6)
+* **Informed:** Maintainers of the flow and the MCP `tepochcalli-rag`, author of the wizard (ADR-003/004)
+* **Traceability:** docs/BACKLOG.md (criteria 1-7), specs/spec-rag-engine.md (D53/D58-D62), specs/spec-mcp-server.md, specs/spec-embeddings.md (D59), specs/spec-markitdown.md (D55), this ADR §§4.2-4.7 (D52-D63; formerly tasks/plan.md D52-D56/D58-D63), docs/TECH_DEBT.md TD-16 (D56)
 
 ## 1. Context and Problem Statement
 
-El venv del payload ocupa 2,3 GB y arrastra dos stacks completos que el producto no usa: `docling`
-(con `opencv` y `rapidocr`) dejó de ser el extractor del motor, y `markitdown-mcp` solo se usaba por
-su librería, con el extra `[all]` metiendo parsers de audio, vídeo y Azure que nunca se invocan.
-¿Cómo se fija una regla que impida que cada revisión futura vuelva a engordar el venv, y que además
-deje escrito por qué el código propio que rodea al backend no es «duplicación a eliminar»?
+The payload venv occupies 2.3 GB and drags two complete stacks the product does not use: `docling`
+(with `opencv` and `rapidocr`) stopped being the engine's extractor, and `markitdown-mcp` was used only for
+its library, with the `[all]` extra pulling in audio, video and Azure parsers that are never invoked.
+How is a rule fixed that prevents every future revision from fattening the venv again, and that also
+writes down why the project's own code around the backend is not "duplication to be removed"?
 
 ## 2. Decision Drivers
 
-* Coste de instalación y de disco para el usuario (`docs/TRD.md` presupuesta 1-2 GB de venv).
-* RSS pico del ciclo Δ, que compite con Obsidian en la misma máquina de 8 GB.
-* Superficie de ataque: cada parser de formato es un decodificador de entrada no confiable.
-* Una sola librería por responsabilidad: un motor RAG y un extractor documento→markdown.
-* R1 de AGENTS.md: no reinventar lo que el backend ya da; y a la inversa, no borrar lo que el
-  backend no da.
-* El índice debe invalidarse cuando cambia **nuestra** lógica de parseo o troceo, no solo el fichero.
-* El binario que indexa y el que incrusta la query deben ser el mismo (criterio 5: citas correctas).
-* Sin daemons ni watchers (ADR-002).
+* Installation and disk cost for the user (`docs/TRD.md` budgets 1-2 GB of venv).
+* Peak RSS of the Δ cycle, competing with Obsidian on the same 8 GB machine.
+* Attack surface: every format parser is an untrusted-input decoder.
+* One library per responsibility: a RAG engine and a document→markdown extractor.
+* R1 of AGENTS.md: do not reinvent what the backend already gives; and conversely, do not delete what the
+  backend does not give.
+* The index must be invalidated when **our** parsing or chunking logic changes, not only the file.
+* The binary that indexes and the one that embeds the query must be the same (criterion 5: correct citations).
+* No daemons or watchers (ADR-002).
 
 ## 3. Considered Options
 
-* **Option A:** Dos librerías funcionales (`cocoindex[lancedb,sentence-transformers]` +
-  `markitdown[...]`), más lo que arrastran, con un **ledger explícito** de lo que se delega y lo que
-  se conserva con su razón.
-* **Option B:** Mantener `markitdown[all]` por comodidad, aceptando todos los extractores.
-* **Option C:** Mantener `docling` como extractor de PDF de calidad (jerarquía de headings).
-* **Option D:** Escribir un extractor propio sobre `pypdf`/`python-docx` para no depender de
+* **Option A:** Two functional libraries (`cocoindex[lancedb,sentence-transformers]` +
+  `markitdown[...]`), plus what they drag in, with an **explicit ledger** of what is delegated and what
+  is kept with its reason.
+* **Option B:** Keep `markitdown[all]` for convenience, accepting all the extractors.
+* **Option C:** Keep `docling` as the quality PDF extractor (heading hierarchy).
+* **Option D:** Write our own extractor over `pypdf`/`python-docx` to not depend on
   `markitdown`.
 
 ## 4. Decision Outcome
 
-**Chosen option:** A. Delega todo lo que el backend hace bien (parseo, chunking, memoización,
-escritura del índice) y conserva —documentado— solo lo que el backend no ofrece; cualquier
-dependencia nueva exige un ADR nuevo.
+**Chosen option:** A. It delegates everything the backend does well (parsing, chunking, memoization,
+index writing) and keeps —documented— only what the backend does not offer; any
+new dependency requires a new ADR.
 
 ### 4.1 Confirmation
 
-* `uv tree` (desde `.tepochcalli/`) **no muestra** `docling`, `docling-ibm-models`, `torchvision` ni
-  `markitdown-mcp`; el comando falla el gate si aparecen.
+* `uv tree` (from `.tepochcalli/`) **does not show** `docling`, `docling-ibm-models`, `torchvision` or
+  `markitdown-mcp`; the command fails the gate if they appear.
 * `uv run python -c "import markitdown, importlib.metadata as m; print(m.version('markitdown'))"`
-  imprime `0.1.9` con el lock nuevo, sin red.
-* `du -sh venv/` ≤ **1,95 GB** y `uv lock --check` + `uv sync --frozen` en verde.
-* `grep -rn "litellm\." mcp/ flow/` no devuelve nada; `pyproject.toml` declara `litellm` **solo** en
+  prints `0.1.9` with the new lock, with no network.
+* `du -sh venv/` ≤ **1.95 GB** and `uv lock --check` + `uv sync --frozen` green.
+* `grep -rn "litellm\." mcp/ flow/` returns nothing; `pyproject.toml` declares `litellm` **only** in
   `[tool.uv] constraint-dependencies`.
-* Test de change detection: editar `parsers.extract_text`, reejecutar el refresh y comprobar que el
-  fichero se re-indexa (hoy no lo hace: el memo queda obsoleto en silencio).
-* Test del embedder único: `write` y `read` resuelven **el mismo path** de modelo (`Path.resolve()`).
-* Revisión de PR: toda dependencia nueva sin ADR-011 rectificado ⇒ cambio rechazado.
+* Change-detection test: edit `parsers.extract_text`, rerun the refresh and check that the
+  file is re-indexed (today it is not: the memo goes silently stale).
+* Single-embedder test: `write` and `read` resolve **the same path** of model (`Path.resolve()`).
+* PR review: any new dependency without rectified ADR-011 ⇒ change rejected.
 
-### 4.2 La regla de oro (D52)
+### 4.2 The golden rule (D52)
 
-Dos librerías **funcionales** y nada más por cuenta propia:
+Two **functional** libraries and nothing else on our own account:
 
-| Librería | Rol | Lo que arrastra |
+| Library | Role | What it drags in |
 | --- | --- | --- |
-| `cocoindex[lancedb,sentence-transformers]==1.0.25` | El motor: walk, memo, chunking, escritura del índice | `torch` (CPU pineado), `lancedb`, `pyarrow`, `sentence-transformers` |
-| `markitdown[docx,pptx,xlsx,xls,pdf]==0.1.9` | El extractor documento→markdown | `mammoth`+`lxml`, `python-pptx`, `openpyxl`, `xlrd`, `pdfminer.six`+`pdfplumber`, `pandas`+`numpy` (los dos últimos, vía los extras `xlsx`/`xls`; verificado en el `METADATA` instalado) |
+| `cocoindex[lancedb,sentence-transformers]==1.0.25` | The engine: walk, memo, chunking, index writing | `torch` (pinned CPU), `lancedb`, `pyarrow`, `sentence-transformers` |
+| `markitdown[docx,pptx,xlsx,xls,pdf]==0.1.9` | The document→markdown extractor | `mammoth`+`lxml`, `python-pptx`, `openpyxl`, `xlrd`, `pdfminer.six`+`pdfplumber`, `pandas`+`numpy` (the last two via the `xlsx`/`xls` extras; verified in the installed `METADATA`) |
 
-Más las dos que son contrato o plataforma, no funcionalidad de producto: `mcp==2.3.0` (el wire) y
-`torch==2.14.1` (pin del índice CPU; sin declaración directa uv arrastra el stack CUDA de ~5 GB).
-Cualquier otra dependencia exige **ADR nuevo** que la justifique; la regla no se relaja «porque es
-pequeña».
+Plus the two that are contract or platform, not product functionality: `mcp==2.3.0` (the wire) and
+`torch==2.14.1` (CPU index pin; without a direct declaration uv drags in the ~5 GB CUDA stack).
+Any other dependency requires a **new ADR** justifying it; the rule is not relaxed "because it is
+small".
 
-### 4.3 Extractor y formatos (D53, D54, D55)
+### 4.3 Extractor and formats (D53, D54, D55)
 
-* **D53 — `docling` fuera:** el motor ya parsea con `markitdown` (D48). Ahorro **≈225 MB**
-  (`opencv` 153, `docling_parse` 33, `rapidocr` 32) y **≈2,0 GB de RSS pico** en el ciclo Δ.
-  `torchvision` sale con él (solo lo traía `docling-ibm-models`, −7 MB).
-* **D55 — `markitdown-mcp` fuera:** solo usábamos la **librería**; el server aportaba ~2 MB más
-  `starlette`/`uvicorn` y un segundo proceso MCP que el payload ya no registra. Extras
-  **granulares** `[docx,pptx,xlsx,xls,pdf]` en vez de `[all]`: **−125 MB** (Azure 63,
+* **D53 — `docling` out:** the engine already parses with `markitdown` (D48). Saving **≈225 MB**
+  (`opencv` 153, `docling_parse` 33, `rapidocr` 32) and **≈2.0 GB of peak RSS** in the Δ cycle.
+  `torchvision` leaves with it (only `docling-ibm-models` brought it, −7 MB).
+* **D55 — `markitdown-mcp` out:** we only used the **library**; the server contributed ~2 MB plus
+  `starlette`/`uvicorn` and a second MCP process that the payload no longer registers. Granular
+  extras `[docx,pptx,xlsx,xls,pdf]` instead of `[all]`: **−125 MB** (Azure 63,
   `speech_recognition` 43, YouTube 3, `pydub`/`olefile`).
-* **D54 — el PDF pierde la jerarquía de headings:** `markitdown` extrae texto plano, así que
-  `heading` queda **nulo** en las citas de PDF. Es un coste **afirmado y medido en el FTR**, no un
-  efecto colateral: el criterio 5 se apoya en `source_path`, `doc_kind` y los offsets de carácter
-  (`offsets_ref="extract"`), no en el heading. Recuperar la jerarquía (docling u otro extractor)
-  exige revertir este ADR con uno nuevo que pague los 225 MB y los 2,0 GB de RSS.
+* **D54 — the PDF loses the heading hierarchy:** `markitdown` extracts plain text, so
+  `heading` becomes **null** in PDF citations. It is an **asserted and measured-at-the-FTR cost**, not a
+  side effect: criterion 5 rests on `source_path`, `doc_kind` and the character offsets
+  (`offsets_ref="extract"`), not on the heading. Recovering the hierarchy (docling or another extractor)
+  requires reverting this ADR with a new one that pays the 225 MB and the 2.0 GB of RSS.
 
-### 4.4 Change detection sobre nuestra propia lógica (D58, D60)
+### 4.4 Change detection on our own logic (D58, D60)
 
-* **D58:** `extract_text`, `chunk_document` y los helpers de cita se decoran con `@coco.fn` (sin
-  `memo=True`). Sin el decorador, un helper es **invisible** al fingerprint: cambiar el parser **no
-  invalida** el memo del fichero y el índice queda obsoleto en silencio — un bug real, no una
-  precaución estética. Con el decorador, la lógica entra en la identidad del memo.
-* **D60:** `@coco.fn.as_async` en lugar de saltos a hilo manuales, y **batching** de embeddings según
-  la op. El event loop del server no se bloquea durante el refresh, y el batching es del backend, no
-  código nuestro.
+* **D58:** `extract_text`, `chunk_document` and the citation helpers are decorated with `@coco.fn` (without
+  `memo=True`). Without the decorator, a helper is **invisible** to the fingerprint: changing the parser does **not**
+  invalidate the file memo and the index goes silently stale — a real bug, not an
+  aesthetic precaution. With the decorator, the logic enters the memo identity.
+* **D60:** `@coco.fn.as_async` instead of manual thread hops, and **batching** of embeddings per the
+  op. The server event loop is not blocked during the refresh, and batching is the backend's, not
+  our code.
 
-### 4.5 Un solo embedder (D59, D61)
+### 4.5 A single embedder (D59, D61)
 
-* **D59:** write y read usan **la misma** implementación,
-  `cocoindex.ops.sentence_transformers.SentenceTransformerEmbedder`, y el modelo se referencia por
-  **ruta local materializada** `<models>/<slug>@<sha>/`. El bug que cierra: hoy write usa la op sin
-  `revision` (⇒ «main») y read usa `SentenceTransformer(revision=MODEL_REVISION)`; si el upstream
-  mueve `main`, el binario que indexa y el que incrusta la query **no son el mismo fichero** y el
-  espacio vectorial se desalinea sin error visible. La op acepta «name **or path**» ⇒ la ruta local
-  es el pin, sin inventar API. Snapshot ausente ⇒ `E_MODEL_INVALID` con guía; **nunca** descarga
-  silenciosa de otro modelo.
-* **D61:** **sin** memo de embeddings por chunk. El coste está cuantificado: ~6 KB/vector ⇒ ~600 MB
-  por 100k chunks para cubrir reruns raros, cuando el memo por fichero ya cubre el caso estable. Se
-  re-embebe el chunk cuando cambia el fichero; es más barato que mantener una caché coherente.
+* **D59:** write and read use **the same** implementation,
+  `cocoindex.ops.sentence_transformers.SentenceTransformerEmbedder`, and the model is referenced by
+  **materialized local path** `<models>/<slug>@<sha>/`. The bug it closes: today write uses the op without
+  `revision` (⇒ "main") and read uses `SentenceTransformer(revision=MODEL_REVISION)`; if upstream
+  moves `main`, the binary that indexes and the one that embeds the query **are not the same file** and the
+  vector space misaligns with no visible error. The op accepts "name **or path**" ⇒ the local path
+  is the pin, without inventing an API. Missing snapshot ⇒ `E_MODEL_INVALID` with guidance; **never** a
+  silent download of another model.
+* **D61:** **no** per-chunk embedding memo. The cost is quantified: ~6 KB/vector ⇒ ~600 MB
+  per 100k chunks to cover rare reruns, when the per-file memo already covers the steady case. The
+  chunk is re-embedded when the file changes; it is cheaper than maintaining a coherent cache.
 
-### 4.6 LiteLLM como feature, no como dependencia directa (D56)
+### 4.6 LiteLLM as a feature, not a direct dependency (D56)
 
-`litellm` sale de `dependencies`; la op `cocoindex.ops.litellm.LiteLLMEmbedder` lo aporta vía
-`cocoindex[litellm]` y nuestro código deja de llamarlo. El extra de cocoindex declara
-`litellm>=1.81.0` **sin techo**, así que quitar la declaración a secas dejaría a uv resolver la
-serie comprometida: el pin de seguridad se expresa como restricción de resolución, no como
-dependencia —`[tool.uv] constraint-dependencies = ["litellm>=1.106.2,<1.107.0"]`
-(GHSA-92x9-889m-jgmw)— que alcanza a **toda** la gráfica. Los ~129 MB siguen (el paquete lo necesita
-la op); lo que desaparece es nuestra declaración y nuestro código. La op aporta además reintentos con
-backoff (1 s, ×2, tope 30 s) dentro de una ventana de `timeout` de 10 min ⇒ **cierra TD-16**.
+`litellm` leaves `dependencies`; the op `cocoindex.ops.litellm.LiteLLMEmbedder` supplies it via
+`cocoindex[litellm]` and our code stops calling it. The cocoindex extra declares
+`litellm>=1.81.0` **with no ceiling**, so simply removing the declaration would leave uv resolving the
+compromised series: the security pin is expressed as a resolution constraint, not as a
+dependency —`[tool.uv] constraint-dependencies = ["litellm>=1.106.2,<1.107.0"]`
+(GHSA-92x9-889m-jgmw)— reaching the **whole** graph. The ~129 MB stay (the op needs the
+package); what disappears is our declaration and our code. The op additionally provides retries with
+backoff (1 s, ×2, 30 s cap) inside a `timeout` window of 10 min ⇒ **closes TD-16**.
 
-### 4.7 Ledger de no-reinvención (D63)
+### 4.7 No-reinvention ledger (D63)
 
-Ninguna revisión futura puede «optimizar» una de estas piezas hacia el backend sin leer esta tabla:
+No future revision may "optimize" one of these pieces toward the backend without reading this table:
 
-| Conservamos | Por qué NO se delega |
+| We keep | Why it is NOT delegated |
 | --- | --- |
-| El lector ANN + FTS + fusión RRF (`adapters/lancedb_reader.py`) | El conector de cocoindex es **solo de escritura**: no hay API de búsqueda. Sin lector propio no existe `search`. |
-| `heading_before` y los metadatos de cita (`citation.py`) | CocoIndex no produce `heading`: entrega texto y offsets del chunk, no la estructura del documento. |
-| Los skips tipados (`SkippedSource`, `source.py`) | El conector se traga rotos e ilegibles **en silencio**; sin motivo tipado el usuario no sabe qué quedó fuera. |
-| `paths.py` (frontera D16/B′) | Es la única puerta de `file:` y de las raíces; el conector no valida containment, tipo ni extensión. |
-| `write_atomic` (escritura idempotente del conversor) | `declare_file` es *target state* del índice, no una escritura atómica con idempotencia en disco. |
-| El estimador de tokens (`budget.py`, `chars/4 + 25`, techo 1600) | No hay equivalente en el backend: el presupuesto es contrato de wire (criterio 4). |
-| La ausencia de watchers | ADR-002 los prohíbe: el live-watch de `localfs` abriría un proceso residente. |
+| The ANN + FTS + RRF fusion reader (`adapters/lancedb_reader.py`) | The cocoindex connector is **write-only**: there is no search API. Without our own reader there is no `search`. |
+| `heading_before` and the citation metadata (`citation.py`) | CocoIndex does not produce `heading`: it delivers chunk text and offsets, not the document structure. |
+| The typed skips (`SkippedSource`, `source.py`) | The connector swallows broken and unreadable files **in silence**; with no typed reason the user does not know what was left out. |
+| `paths.py` (D16/B′ boundary) | It is the only gate for `file:` and for roots; the connector validates neither containment, type nor extension. |
+| `write_atomic` (idempotent converter writing) | `declare_file` is *target state* of the index, not an atomic write with on-disk idempotency. |
+| The token estimator (`budget.py`, `chars/4 + 25`, 1600 ceiling) | There is no backend equivalent: the budget is a wire contract (criterion 4). |
+| The absence of watchers | ADR-002 forbids them: `localfs` live-watch would open a resident process. |
 
-**Método:** cada fila se verificó leyendo el backend **instalado** (`cocoindex==1.0.25`,
-`markitdown==0.1.9`), no de memoria ni de la documentación de PyPI. Si una versión futura gana la
-capacidad (p. ej. API de búsqueda en el conector), se abre ADR que la adopte y **borre** nuestra
-pieza; hasta entonces, la fila es la razón de ser del código.
+**Method:** each row was verified by reading the **installed** backend (`cocoindex==1.0.25`,
+`markitdown==0.1.9`), not from memory or the PyPI documentation. If a future version gains the
+capability (e.g. a search API in the connector), an ADR is opened that adopts it and **deletes** our
+piece; until then, the row is the reason for the code to exist.
 
 ## 5. Pros and Cons of the Options
 
-### Option A — Dos librerías + ledger (elegida)
+### Option A — Two libraries + ledger (chosen)
 
-* ✅ **Pros:** venv 2,3 GB → **≈1,95 GB** (−350 MB, 624 → ~560 paquetes) y −2,0 GB de RSS pico;
-  una sola librería por responsabilidad; la superficie de ataque se reduce a los formatos que el
-  producto ofrece; el ledger impide que el código propio se borre por error y que se añada de más.
-* ⚠️ **Cons:** el ledger hay que mantenerlo; la política es estrecha y a veces habrá que decir «no»
-  a una librería cómoda; el ahorro (350 MB) es real pero modesto frente a los 1,95 GB que quedan.
-* ⚖️ **Neutral:** el extractor pasa a ser una dependencia de terceros con salida versionada.
+* ✅ **Pros:** venv 2.3 GB → **≈1.95 GB** (−350 MB, 624 → ~560 packages) and −2.0 GB of peak RSS;
+  one library per responsibility; the attack surface shrinks to the formats the
+  product offers; the ledger prevents our own code from being deleted by mistake and from being added excessively.
+* ⚠️ **Cons:** the ledger must be maintained; the policy is narrow and sometimes one must say "no"
+  to a comfortable library; the saving (350 MB) is real but modest against the 1.95 GB that remain.
+* ⚖️ **Neutral:** the extractor becomes a third-party dependency with versioned output.
 
 ### Option B — `markitdown[all]`
 
-* ✅ **Pros:** cero decisiones: cualquier formato entra sin tocar el pyproject.
-* ⚠️ **Cons:** **−125 MB** de extractores que nunca se invocan (Azure 63, `speech_recognition` 43,
-  YouTube 3, `pydub`/`olefile`), y cada uno es un decodificador de entrada no confiable sin uso:
-  superficie de ataque pura. Además contradice la regla de que el catálogo de formatos es dato
-  curado.
-* ⚖️ **Neutral:** añadir un formato nuevo sería gratis, pero también invisible en revisión.
+* ✅ **Pros:** zero decisions: any format enters without touching the pyproject.
+* ⚠️ **Cons:** **−125 MB** of extractors that are never invoked (Azure 63, `speech_recognition` 43,
+  YouTube 3, `pydub`/`olefile`), and each one is an unused untrusted-input decoder:
+  pure attack surface. Moreover it contradicts the rule that the format catalog is curated
+  data.
+* ⚖️ **Neutral:** adding a new format would be free, but also invisible in review.
 
-### Option C — Mantener `docling`
+### Option C — Keep `docling`
 
-* ✅ **Pros:** jerarquía de headings en PDF y mejor extracción de tablas.
-* ⚠️ **Cons:** **≈225 MB** (opencv 153, docling_parse 33, rapidocr 32) y **≈2,0 GB de RSS pico** en
-  el Δ para una jerarquía que el criterio 5 **no exige**; dos caminos de parseo que producen texto
-  distinto para el mismo fichero (el índice y el `.md` del conversor dejarían de coincidir).
-* ⚖️ **Neutral:** el coste se mide y se acepta (D54); revertir exige ADR.
+* ✅ **Pros:** heading hierarchy in PDF and better table extraction.
+* ⚠️ **Cons:** **≈225 MB** (opencv 153, docling_parse 33, rapidocr 32) and **≈2.0 GB of peak RSS** in
+  the Δ for a hierarchy that criterion 5 **does not require**; two parsing paths producing different text
+  for the same file (the index and the converter's `.md` would stop coinciding).
+* ⚖️ **Neutral:** the cost is measured and accepted (D54); reverting requires an ADR.
 
-### Option D — Extractor propio (`pypdf`/`python-docx`)
+### Option D — Own extractor (`pypdf`/`python-docx`)
 
-* ✅ **Pros:** superficie mínima y control total del texto extraído.
-* ⚠️ **Cons:** reinventar la rueda (R1): perderíamos los cinco formatos que `markitdown` ya cubre y
-  el mantenimiento de cada parser sería nuestro, para siempre, en cada versión de cada formato.
-* ⚖️ **Neutral:** ninguna ventaja que A no tenga ya.
+* ✅ **Pros:** minimal surface and total control of the extracted text.
+* ⚠️ **Cons:** reinventing the wheel (R1): we would lose the five formats `markitdown` already covers and
+  maintenance of each parser would be ours, forever, across every version of every format.
+* ⚖️ **Neutral:** no advantage that A does not already have.
 
 ## 6. Consequences
 
-* ✅ **Positives:** instalación más ligera y rápida; menos RSS compitiendo con Obsidian; un solo
-  camino de parseo ⇒ el texto indexado y el `.md` convertido coinciden; TD-16 cerrado; el bug de
-  desalineación de embeddings desaparece por construcción.
-* ⚠️ **Negatives / Risks:** **el PDF pierde los headings** (`heading` nulo; coste afirmado en el
-  FTR); **un formato nuevo exige un ADR** (no hay «añado el extra y ya»); el extractor es de
-  terceros y **puede cambiar su salida entre versiones menores** (OM-3: `MarkItDown().convert` y
-  `result.markdown` se anclan contra la fuente instalada, nunca contra memoria); sin OCR (fuera de
-  alcance v1) y sin audio/vídeo, que ahora ni siquiera están instalados.
-* ⚖️ **Neutral:** el catálogo de formatos pasa a ser un dato curado (`list_formats`), no la lista de
-  extras del lock.
+* ✅ **Positives:** lighter and faster installation; less RSS competing with Obsidian; a single
+  parsing path ⇒ the indexed text and the converted `.md` coincide; TD-16 closed; the
+  embedding misalignment bug disappears by construction.
+* ⚠️ **Negatives / Risks:** **the PDF loses the headings** (`heading` null; cost asserted in the
+  FTR); **a new format requires an ADR** (there is no "I add the extra and done"); the extractor is from
+  third parties and **may change its output between minor versions** (OM-3: `MarkItDown().convert` and
+  `result.markdown` are anchored against the installed source, never against memory); no OCR (out of
+  v1 scope) and no audio/video, which are now not even installed.
+* ⚖️ **Neutral:** the format catalog becomes curated data (`list_formats`), not the lock's
+  extras list.
 
 ## 7. Related Decisions
 
-* **ADR-001** — el motor es cocoindex; este ADR fija qué se le delega y qué no (D63).
-* **ADR-002** — sin daemon: de ahí la fila de watchers del ledger.
-* **ADR-004** — uv + venv + lockfile: el vehículo donde se aplica la dieta y el `constraint-dependencies`.
-* **ADR-006 / ADR-007 / ADR-008** — el modelo de embeddings y su selección; D59 los materializa como
-  ruta local estable, y la provenance (`<slug>@<sha>`) es la que ya declaraba la config.
-* **ADR-009** (conversor markitdown en proceso) y **ADR-010** (índice multi-raíz y cita
-  vault-relativa) — redactados en el mismo hito; comparten con este ADR la regla de una sola librería
-  de extracción y el contrato de cita.
+* **ADR-001** — the engine is cocoindex; this ADR fixes what is delegated to it and what is not (D63).
+* **ADR-002** — no daemon: hence the watchers row of the ledger.
+* **ADR-004** — uv + venv + lockfile: the vehicle where the diet and the `constraint-dependencies` apply.
+* **ADR-006 / ADR-007 / ADR-008** — the embedding model and its selection; D59 materializes them as a
+  stable local path, and the provenance (`<slug>@<sha>`) is the one the config already declared.
+* **ADR-009** (in-process markitdown converter) and **ADR-010** (multi-root index and
+  vault-relative citation) — written in the same milestone; they share with this ADR the rule of a single
+  extraction library and the citation contract.
 
 ## 8. Compliance and Review
 
-* **Success metrics:** venv ≤ 1,95 GB medido; 0 dependencias fuera de la regla sin ADR; Δ p95 < 30 s
-  con el RSS pico nuevo publicado; 0 incidentes de desalineación de embeddings; TD-16 cerrada.
+* **Success metrics:** venv ≤ 1.95 GB measured; 0 dependencies outside the rule without an ADR; Δ p95 < 30 s
+  with the new peak RSS published; 0 embedding misalignment incidents; TD-16 closed.
 * **Next review date:** 2027-05-02
-* **Revisit triggers:** (a) el criterio 5 pasa a exigir headings en PDF; (b) un formato que el
-  producto necesite no está cubierto por los extras granulares; (c) `cocoindex` gana API de búsqueda
-  o de extracción que vacíe una fila del ledger; (d) el ahorro real medido en T13 se aleja del
-  presupuesto de 1,95 GB.
+* **Revisit triggers:** (a) criterion 5 comes to require headings in PDF; (b) a format the
+  product needs is not covered by the granular extras; (c) `cocoindex` gains a search API
+  or an extraction API that empties a ledger row; (d) the real saving measured in T13 drifts from the
+  1.95 GB budget.
+
+## Amendment 2026-12-21 (beta.24 cycle) — partial supersession
+
+Owner authorization 2026-12-21: partially outdated Accepted ADRs may be edited; original text above remains intact.
+
+* **Superseded (values only):** the §4.2 pin values and the §4.6 `litellm` pin → [ADR-029](adr-029-refresco-pins-beta20.md) (beta.20 full refresh; current pins live in `obsidian-workspace/.tepochcalli/pyproject.toml`, including `[tool.uv] constraint-dependencies`).
+* **Remains in force:** the two-library policy (cocoindex + markitdown), the no-reinvention ledger and the pin/refresh mechanism.
 
 ---
-*Basado en [MADR v4.0](https://adr.github.io/madr/) y el formato de Nygard.*
+*Based on [MADR v4.0](https://adr.github.io/madr/) and Nygard's format.*

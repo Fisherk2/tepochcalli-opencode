@@ -1,6 +1,6 @@
-//! Tipos compartidos del embedder (S3/S6): evidencia del gate, plan resuelto y
-//! buzón de preselección. Rompe el ciclo `embedder_menu ↔ embedder_flow`:
-//! ambos dependen de estos tipos y ninguno del otro.
+//! Shared embedder types (S3/S6): gate evidence, resolved plan and
+//! preselection mailbox. Breaks the `embedder_menu ↔ embedder_flow` cycle:
+//! both depend on these types and neither on the other.
 
 use std::cell::RefCell;
 
@@ -15,7 +15,8 @@ pub enum Provenance {
     Measured,
     /// Formula over HF API metadata (`params × 4 B × 1.3`).
     Estimated,
-    /// Sin cifra de este host: la ruta no mide (API externa / degradada).
+    /// No cipher for this host: Route not measured (external/degraded
+    /// API).
     Declared,
 }
 
@@ -41,13 +42,27 @@ pub struct Phase6Deps<'a> {
     pub proc: &'a dyn CommandRunner,
     /// HF API estimates for free ids (D8.1).
     pub http: &'a dyn HttpClient,
-    /// Cancelación de la descarga en curso (R-offline-2): la dispara el
-    /// watcher de `Ui::run_cancellable`; la UI no decide el resultado.
-    /// Clon del token de la corrida.
+    /// Canceling download in progress (R-offline-2): triggered by
+    /// `Ui::run_cancellable` watcher; the UI does not decide the
+    /// outcome. Bullfight token clone.
     pub cancel: CancelToken,
-    /// Flag `--non-interactive` del CLI (explícito, nunca argv global): sin
-    /// TTY el guard de `custom_code` deniega en vez de preguntar (ADR-020 §4.4).
+    /// CLI flag `--non-interactive` (explicit, never global argv): without TTY
+    /// the `custom_code` guard denies instead of asking (ADR-020 §4.4).
     pub non_interactive: bool,
+}
+
+/// Evidence from the last successful manual probe (beta.17 S8): measured
+/// dims and latency of the single F1.3 call. It travels from the mailbox to
+/// the builder (`external_config`), which persists it as `last_probe_dims`/
+/// `last_probe_latency_ms` for `rag_status.last_probe` to publish it. `None`
+/// in entire string = never tried (or skipped/failed): no keys.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LastProbe {
+    /// Dimensions of the first vector returned by the
+    /// endpoint.
+    pub dims: u32,
+    /// Measured call latency, in milliseconds.
+    pub latency_ms: u64,
 }
 
 /// What the install established: the `[embedding]` choice plus gate evidence.
@@ -57,29 +72,37 @@ pub struct Phase6Report {
     pub provider: String,
     /// HF id or external model name (`None` for path 5).
     pub model: Option<String>,
-    /// SHA de la revisión pineada (`[embedding].revision`, D59): es la que el
-    /// gate materializó y la que el read path necesita para resolver el MISMO
-    /// snapshot. `None` cuando no se conoce (la API de HF no respondió) o no
-    /// aplica (paths 4-5).
+    /// SHA of the pinned revision (`[embedding].revision`, D59): it is the
+    /// one that the gate materialized and the one that the read path needs to
+    /// resolve the SAME snapshot. `None` when not known (HF API did not
+    /// respond) or not applicable (paths 4-5).
     pub revision: Option<String>,
-    /// Dispositivo escrito en `[embedding].device` (H9, ADR-015): `None` para
-    /// los paths 4-5, que no llevan embedder local.
+    /// Device written in `[embedding].device` (H9, ADR-015): `None` for paths
+    /// 4-5, which do not have a local embedder.
     pub device: Option<String>,
-    /// Vendor GPU de la fila elegida (ADR-028): SOLO en memoria (el TOML no
-    /// lo guarda; `device = "cuda"` cubre NVIDIA y AMD vía HIP). `None` en
-    /// CPU/API/diferida y en los reportes releídos del TOML (resume/Update
-    /// resuelven por precedencia de sonda en el caller del sync).
+    /// Vendor GPU of the chosen row (ADR-028): ONLY in memory (the TOML
+    /// does not save it; `device = "cuda"` covers NVIDIA and AMD via HIP).
+    /// `None` in CPU/API/deferred and in reread TOML reports (resume/Update
+    /// resolve by probe precedence in the sync caller).
     pub vendor: Option<GpuVendor>,
     /// Gate-measured dims (`None` for paths 4-5).
     pub dims: Option<u32>,
     /// Gate-measured RSS peak in bytes (`None` for paths 4-5).
     pub rss_peak_bytes: Option<u64>,
+    /// API endpoint base URL (beta.17, F1.1): only in memory between
+    /// external pick and config write; `None` = no base (LiteLLM derived by
+    /// id prefix, previous behavior intact).
+    pub api_base: Option<String>,
+    /// Evidence of successful manual probe (S8): the TOML is persisted;
+    /// `None` = no probe (skip/failure/no UI), zero `last_probe_*` keys.
+    pub last_probe: Option<LastProbe>,
 }
 
 impl Phase6Report {
-    /// Ruta local ya decidida, sin evidencia de gate: `dims`/`rss_peak_bytes`
-    /// quedan a `None` hasta que I5 (o el propio flujo) los mida. `Phase6Report`
-    /// vive en `application` (no en `domain`), así que el constructor vive aquí.
+    /// Local path already decided, without evidence of gate:
+    /// `dims`/`rss_peak_bytes` are set to `None` until I5 (or the flow itself)
+    /// measures them. `Phase6Report` lives in `application` (not `domain`), so
+    /// the constructor lives here.
     #[must_use]
     pub fn pending_local(model: String, revision: Option<String>, device: Option<String>) -> Self {
         Self {
@@ -90,6 +113,8 @@ impl Phase6Report {
             vendor: None,
             dims: None,
             rss_peak_bytes: None,
+            api_base: None,
+            last_probe: None,
         }
     }
 
@@ -105,59 +130,71 @@ impl Phase6Report {
             vendor: None,
             dims: None,
             rss_peak_bytes: None,
+            api_base: None,
+            last_probe: None,
         }
     }
 }
 
-/// Modelo ya decidido por `--model` (install y `config embedder`): el ID no
-/// se pregunta y la revisión explícita gana al SHA que sirva la API.
+/// Model already decided by `--model` (install and `config embedder`): the
+/// ID is not asked and the explicit revision wins over the SHA serving the
+/// API.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PresetModel {
-    /// Id de HuggingFace, validado en el borde del CLI.
+    /// HuggingFace ID, validated at the CLI edge.
     pub model: String,
-    /// `--revision` (40 hex) o `None` para que la metadata fije el SHA.
+    /// `--revision` (40 hex) or `None` for the metadata to set the SHA.
     pub revision: Option<String>,
     /// Dispositivo resuelto (`cuda[:N]` configurado, o `cpu`).
     pub device: String,
-    /// Clave de V-12: viaja solo en memoria hasta la config gitignored.
+    /// V-12 key: Travel only in memory to the gitignored config.
     pub api_key: Option<String>,
+    /// V-12 (beta.17) optional base URL: `None` = empty field, no
+    /// `api_base` is written in the TOML (absence = previous behavior).
+    pub api_base: Option<String>,
+    /// Evidence of successful manual probe (S8): `Some` only if the user
+    /// tested on V-12 and the call answered; the builder persists it.
+    pub last_probe: Option<LastProbe>,
 }
 
-/// Contenido del buzón: la fila de V-10 con sus hechos y, si `--model` llegó
-/// por flag, el modelo ya decidido (sin menú ni prompt de ID).
+/// Mailbox contents: the V-10 row with its facts and, if `--model` arrived
+/// by flag, the model already decided (without menu or ID prompt).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Preselected {
-    /// Fila de V-10 (con GPU el device puede ser CUDA).
+    /// Row of V-10 (with GPU the device can be CUDA).
     pub choice: EmbedderChoice,
-    /// Hechos del host de la corrida (L5-1: un probe por ejecución).
+    /// Run host facts (L5-1: one probe per run).
     pub facts: HostFacts,
-    /// `--model`, si el usuario ya decidió el ID.
+    /// `--model`, if the user has already decided
+    /// on the ID.
     pub preset: Option<PresetModel>,
 }
 
 thread_local! {
-    /// Buzón de una sola lectura para la elección temprana: el mismo patrón
-    /// que `take_gate_stage`, para no cambiar la firma pública de `run_phase6`
-    /// ni la de `run_f6_or_degraded`. Lo vacían el install y el cambio.
+    /// Read-only mailbox for early election: same pattern as
+    /// `take_gate_stage`, so as not to change the public signature of
+    /// `run_phase6` or `run_f6_or_degraded`. The install and the change empty
+    /// it.
     static PRESELECTED: RefCell<Option<Preselected>> = const {
         RefCell::new(None)
     };
 }
 
-/// Guarda la elección para que I2/I3 (o el cambio C1–C3) la consuman una vez.
+/// Saves the election for I2/I3 (or the C1–C3 switch) to consume once.
 pub(super) fn store_preselected(preselected: Preselected) {
     PRESELECTED.with(|cell| *cell.borrow_mut() = Some(preselected));
 }
 
-/// Toma (y vacía) la elección hecha antes de I1; `None` si no hubo preselección
-/// (resume con I3 hecha, o llamada directa a `run_phase6`).
+/// Takes (and empties) the choice made before I1; `None` if there was no
+/// preselection (resume with I3 done, or direct call to `run_phase6`).
 #[must_use]
 pub fn take_preselected() -> Option<Preselected> {
     PRESELECTED.with(RefCell::take)
 }
 
-/// `true` cuando el CLI ya pintó V-14/V-10 y dejó la respuesta en el buzón.
-/// Se consulta sin consumir: `run_phases` decide así si debe preguntar.
+/// `true` when the CLI has already painted V-14/V-10 and left the response
+/// in the mailbox. It is queried without consuming: `run_phases` thus
+/// decides whether to ask.
 #[must_use]
 pub fn has_preselected() -> bool {
     PRESELECTED.with(|cell| cell.borrow().is_some())

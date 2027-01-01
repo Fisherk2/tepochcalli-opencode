@@ -1,4 +1,4 @@
-"""Generador multi-página del bench T2: 30 páginas con xref REAL y texto extraíble."""
+"""Multi-page generator of the T2 bench: 30 pages with a REAL xref and extractable text."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ GEN_PATH = TESTS_DIR / "fixtures" / "pdf" / "gen_fixture_pdf.py"
 
 
 def _generator() -> ModuleType:
-    """Carga el generador por ruta (no es un paquete; mismo patrón que el e2e bulk)."""
+    """Load the generator by path (it is not a package; same pattern as the bulk e2e)."""
     spec = importlib.util.spec_from_file_location("gen_fixture_pdf_t2", GEN_PATH)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
@@ -21,7 +21,7 @@ def _generator() -> ModuleType:
 
 
 def test_multipage_pdf_xref_resolves_and_text_is_present() -> None:
-    """El PDF de 30 páginas no es un dummy: cada offset del xref apunta a su objeto."""
+    """The 30-page PDF is no dummy: every xref offset points at its object."""
     pdf = _generator().build_multipage_pdf(30)
 
     assert pdf.startswith(b"%PDF-1.4")
@@ -29,7 +29,7 @@ def test_multipage_pdf_xref_resolves_and_text_is_present() -> None:
     assert pdf.count(b"/Type /Page ") == 30
 
     startxref = re.search(rb"startxref\n(\d+)\n%%EOF\n$", pdf)
-    assert startxref is not None, "falta startxref/%%EOF al final"
+    assert startxref is not None, "missing startxref/%%EOF at the end"
     xref_start = int(startxref.group(1))
     assert pdf[xref_start : xref_start + 4] == b"xref"
 

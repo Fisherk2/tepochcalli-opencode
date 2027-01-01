@@ -1,32 +1,41 @@
-# Plantilla de configuración del flow Tepochcalli (spec-embeddings.md §"Estructura
-# de `tepochcalli.toml` (config/)", D11).
+# Tepochcalli flow configuration template (spec-embeddings.md §"Structure
+# of `tepochcalli.toml` (config/)", D11).
 #
-# El archivo REAL vive en `.tepochcalli/tepochcalli.toml`, está en .gitignore
-# y NUNCA se commitea (puede contener la variable de una API key). Para usar esta
-# plantilla, desde este directorio `.tepochcalli/`:
+# The REAL file lives at `.tepochcalli/tepochcalli.toml`, is in .gitignore
+# and is NEVER committed (it may contain an API key variable). To use this
+# template, from this `.tepochcalli/` directory:
 #   install -m 600 tepochcalli.toml.example tepochcalli.toml
-# `install -m 600` es obligatorio, no un detalle: heredar el 0644 del `.example`
-# deja la API key legible por cualquier usuario del host, y ADR-021 exige 600
-# para una clave en claro. Si ya creaste el fichero con `cp`, ejecuta
+# `install -m 600` is mandatory, not a detail: inheriting the 0644 of the `.example`
+# leaves the API key readable by any user on the host, and ADR-021 requires 600
+# for a plaintext key. If you already created the file with `cp`, run
 # `chmod 600 .tepochcalli/tepochcalli.toml`.
 #
-# Claves ausentes = default; TOML malformado o claves desconocidas = warning + default
-# (el loader nunca lanza; ver flow/tepochcalli_flow/config.py).
-# Sin modelo declarado, el RAG queda degradado: provider = "none" (E_NO_EMBEDDER).
-# No hay modelo ni revisión por defecto: declara SIEMPRE los tuyos.
+# Missing keys = default; malformed TOML or unknown keys = warning + default
+# (the loader never throws; see flow/tepochcalli_flow/config.py).
+# With no model declared, the RAG stays degraded: provider = "none" (E_NO_EMBEDDER).
+# There is no default model or revision: ALWAYS declare your own.
 
 [embedding]
 provider = "none"             # none | local | litellm
-# model = "<id-de-modelo-HF>"  # p. ej. org/nombre; sin comillas vacías ni default
-# revision = "<sha-de-40-hex>" # commit SHA del modelo local, nunca branch/tag
-device = "cpu"                # Solo provider="local": SentenceTransformer(..., device=). Opciones: "cpu" | "cuda" | "cuda:N" (p. ej. "cuda:0") | "mps" | "auto" (delega la detección). Valores de PyTorch/sentence-transformers: el loader no los valida; sin soporte falla al cargar el modelo, no al configurar.
-# provider = "litellm"
-# model = "openai/text-embedding-3-small"   # el prefijo antes de "/" es el proveedor (openai/, cohere/, voyage/, ollama/...); NO es una URL: el loader rechaza "://", "http" y "@"
-# api_key_env = "TEPOCHCALLI_EMBED_API_KEY"  # NOMBRE de la variable de entorno; gana sobre api_key
-# api_key = "sk-..."                         # clave literal alternativa (la escribe el wizard; el fichero real está en .gitignore)
-# No hay campo de endpoint en este TOML: LiteLLM usa el default del proveedor (openai/ → https://api.openai.com/v1).
-# Endpoint custom (Ollama/vLLM/proxy): declarar OPENAI_BASE_URL u OLLAMA_API_BASE en opencode.json → mcp.servers["tepochcalli-rag"].environment. No va en el TOML.
+# model = "org/name"  # local: Hugging Face id; litellm: provider/model (no URL; loader rejects ://, http, @); no default
+# revision = "<40-hex-sha>" # local model commit SHA, never branch/tag
+device = "cpu"                # Only provider="local": SentenceTransformer(..., device=). Options: "cpu" | "cuda" | "cuda:N" (e.g. "cuda:0") | "mps" | "auto" (delegates detection). Exact loader-accepted values (lowercase): cpu | cuda | cuda:N (integer N ≥0) | mps | auto; anything else ⇒ warning in the log + device = "cpu" (provider/model left intact).
+# env_name_api_key = "TEPOCHCALLI_EMBED_API_KEY"  # name of the environment variable holding the key (the literal value goes in api_key); pattern ^[A-Za-z_][A-Za-z0-9_]*$; invalid ⇒ warning + default
+# api_key = "sk-..."                         # literal key VALUE (written by the wizard; the real file is in .gitignore with 600 permissions)
+# api_base = "https://opencode.ai/inference/go/openai/v1"  # optional OpenAI-compatible endpoint: https (http loopback only), no userinfo/query/fragment or /embeddings suffix; the effective model becomes openai/<id>
+# api_version = "2024-10-21"  # Azure route only (the model is the deployment); absent on any other route
 
 [chunking]
-max_chunk_size = 1536         # unidad: BYTES, no chars (el splitter mide bytes) — ver F4, spec-rag-engine.md §Chunking
-overlap = 192                 # 12,5% de max_chunk_size (mismo ratio que el 128/1024 original en chars)
+max_chunk_size = 1536         # unit: BYTES, not chars (the splitter measures bytes) — see F4, spec-rag-engine.md §Chunking. Allowed range [256, 32768] bytes; default 1536. Non-integer or out of range (bool/float/str/zero/negative/huge) ⇒ warning in the log + default 1536 for that field (the loader never throws; valid siblings are respected except the pair, see below)
+overlap = 192                 # unit: BYTES, not chars. Allowed range [0, 32767] bytes; default 192 (12.5% of max_chunk_size, same ratio as the original 128/1024 in chars). Non-integer or out of range ⇒ warning + default 192. Pair interaction: overlap must be LESS than the effective max_chunk_size; if overlap >= max_chunk_size, warning + BOTH defaults are restored (1536/192), with no intermediate values
+
+# Per-file limits (spec-embeddings.md §Structure). Keys shown commented out:
+# copying the example does not change defaults — uncomment to override.
+# Out of range/wrong type ⇒ warning + field default (sibling keys left intact).
+# Interactions: (a) glyphs >2× max_output_chars does not help: the output binds;
+# (b) max_file_bytes also governs PdfLimits.max_input_bytes.
+# max_chars_per_page=100000 is internal, not configurable.
+[extraction]
+# max_file_bytes = 104857600   # bytes per file in the walk (F5); allowed range [1048576, 1073741824]; default 104857600 (100 MiB)
+# max_total_chars = 20000000   # PDF glyphs counted in the two passes (≈half the output); allowed range [1000000, 200000000]; default 20000000
+# max_output_chars = 10000000  # PDF/markdown output chars; allowed range [1000000, 100000000]; default 10000000

@@ -1,78 +1,78 @@
-# Corpus de escala reutilizable con manifiesto (Phase 6 · T1)
+# Reusable scale corpus with manifest (Phase 6 · T1)
 
-> **Fecha:** 2026-11-12 · **Fase:** Phase 6 — E2E Acceptance · **Calpulli:** T1
-> **Estado:** entregado; **sin commit** (lo integra el orquestador).
-> **Fuente de verdad:** `docs/BACKLOG.md §1 / C6` (criterio vigente; antes `tasks/plan.md` §5 T1 y `tasks/todo.md` T1) · `docs/acceptance/protocol.md` §1 (host).
-> **Jerarquía de evidencia (D8):** todas las cifras de este documento son **`medido`** en el host de
-> referencia (btrfs/NVMe, `/tmp/opencode`) con el intérprete pineado del venv; cada una lleva su comando.
+> **Date:** 2026-11-12 · **Phase:** Phase 6 — E2E Acceptance · **Calpulli:** T1
+> **Status:** delivered; **no commit** (the orchestrator integrates it).
+> **Source of truth:** `docs/BACKLOG.md §1 / C6` (current criterion; formerly `tasks/plan.md` §5 T1 and `tasks/todo.md` T1) · `docs/acceptance/protocol.md` §1 (host).
+> **Evidence hierarchy (D8):** all the figures in this document are **`measured`** on the reference
+> host (btrfs/NVMe, `/tmp/opencode`) with the pinned venv interpreter; each carries its command.
 
-## 1. Qué se materializó
+## 1. What was materialized
 
-| Hecho | Valor |
+| Fact | Value |
 | --- | --- |
-| Notas markdown | **10 000** en **10 subdirs** `00-resources/notas-00…09` (1 000 cada uno) |
-| PDFs | **1 000** de 1 página, PDF-1.4 válido (xref computado, texto extraíble), en `00-resources/pdfs/` |
-| Semilla | **20261103** (la misma del bench `bench_delta_scale.py`; ahora es `DEFAULT_SEED` del generador) |
+| Markdown notes | **10 000** in **10 subdirs** `00-resources/notas-00…09` (1 000 each) |
+| PDFs | **1 000** of 1 page, valid PDF-1.4 (computed xref, extractable text), in `00-resources/pdfs/` |
+| Seed | **20261103** (the same as the `bench_delta_scale.py` bench; now it is the generator's `DEFAULT_SEED`) |
 | `generator_version` | **"1"** |
-| Manifiesto | `corpus-manifest.json` en la **raíz** del corpus (fuera de `00-resources/`, no indexable) |
-| Raíz materializada | `/tmp/opencode/phase6-corpus` (btrfs: `df -T /tmp/opencode` → `/dev/nvme0n1p3 btrfs`) |
-| Ficheros en disco | **11 001** (`find -type f` + `wc -l`: 11 000 del corpus + el manifiesto) |
+| Manifest | `corpus-manifest.json` at the corpus **root** (outside `00-resources/`, not indexable) |
+| Materialized root | `/tmp/opencode/phase6-corpus` (btrfs: `df -T /tmp/opencode` → `/dev/nvme0n1p3 btrfs`) |
+| Files on disk | **11 001** (`find -type f` + `wc -l`: 11 000 from the corpus + the manifest) |
 
-El generador vive en **un solo sitio**, `tests/support/corpus.py`, y lo consumen los tres clientes:
-el bench de escala (lo **importa**, ya no duplica la lógica), el CLI del propio módulo y los tests
-del manifiesto.
+The generator lives in **one single place**, `tests/support/corpus.py`, and is consumed by the three clients:
+the scale bench (it **imports** it, it no longer duplicates the logic), the module's own CLI and the
+manifest tests.
 
-## 2. Tiempo de materialización, tamaño y hash
+## 2. Materialization time, size and hash
 
-| Medición | Valor | Método (comando) |
+| Measurement | Value | Method (command) |
 | --- | --- | --- |
-| Materialización fría #1 | **2 677 ms** | reloj **monotónico** (`time.monotonic()`) dentro del CLI |
-| Materialización fría #2 (dir nuevo) | **2 276 ms** (2,403 s de pared) | `time.monotonic()` + `time` del shell |
-| Verificación de un corpus ya materializado | **1 348–1 495 ms** | el mismo CLI en modo reutilización (hashea 11 000 ficheros) |
-| Tamaño aparente del corpus | **10 586 197 B** (10,1 MiB) en 11 000 ficheros | `totals.bytes` del manifiesto |
-| Tamaño en disco | **45 M** | `du -sh /tmp/opencode/phase6-corpus` |
-| Manifiesto | **1 623 185 B** (1,5 MiB) | `stat -c %s corpus-manifest.json` |
+| Cold materialization #1 | **2 677 ms** | **monotonic** clock (`time.monotonic()`) inside the CLI |
+| Cold materialization #2 (new dir) | **2 276 ms** (2,403 s wall) | `time.monotonic()` + shell `time` |
+| Verification of an already-materialized corpus | **1 348–1 495 ms** | the same CLI in reuse mode (hashes 11 000 files) |
+| Apparent corpus size | **10 586 197 B** (10,1 MiB) in 11 000 files | manifest's `totals.bytes` |
+| Size on disk | **45 M** | `du -sh /tmp/opencode/phase6-corpus` |
+| Manifest | **1 623 185 B** (1,5 MiB) | `stat -c %s corpus-manifest.json` |
 
-Los 45 M de `du` frente a los ~11,7 MiB aparentes (`du -sb` → 12 209 382 B) son el coste de bloque
-en btrfs para ficheros de ~0,5-1,2 KB: **no** es un defecto del corpus, es cómo el FS redondea.
-La materialización inicial es de segundos, no de los ~10 min que costaba la indexación en frío:
-lo caro es el índice, no el corpus.
+The 45 M of `du` against the ~11,7 MiB apparent (`du -sb` → 12 209 382 B) are the block cost
+on btrfs for ~0,5-1,2 KB files: **not** a corpus defect, it is how the FS rounds.
+Initial materialization takes seconds, not the ~10 min that cold indexing cost:
+what is expensive is the index, not the corpus.
 
-## 3. Reproducibilidad — hashes
+## 3. Reproducibility — hashes
 
-| Artefacto | Valor |
+| Artifact | Value |
 | --- | --- |
-| `tree_sha256` (sha256 de las líneas `<sha256>  <ruta>` ordenadas) | `27a20c0563902ca304128aff3d30c63ce6454e8802061f7e19226a0e4983ecd2` |
-| `sha256` del fichero `corpus-manifest.json` | `559a2362cfd4a54a7d666e547d2e9c85fb8cc6e92c0d3bde1cbbd4e53c85e5b8` |
+| `tree_sha256` (sha256 of the sorted `<sha256>  <path>` lines) | `27a20c0563902ca304128aff3d30c63ce6454e8802061f7e19226a0e4983ecd2` |
+| `sha256` of the `corpus-manifest.json` file | `559a2362cfd4a54a7d666e547d2e9c85fb8cc6e92c0d3bde1cbbd4e53c85e5b8` |
 
-Evidencia de que es **el mismo corpus** y no una carpeta parecida:
+Evidence that it is **the same corpus** and not a similar folder:
 
-1. **Tres materializaciones** (dos completas + una de medición) dieron el **mismo**
-   `tree_sha256` y el **mismo** `sha256` de manifiesto; la segunda se materializó en
-   `/tmp/opencode/phase6-corpus-b` y `cmp` de los dos JSON canónicos salió idéntico
-   (`manifiestos byte a byte idénticos`). El directorio `-b` se borró después (lo creó ese script).
-2. **Contraste con el generador anterior:** el `_seed_corpus` que vivía dentro de
-   `bench_delta_scale.py` en `HEAD` se ejecutó aparte y los **11 000** `sha256sum` de los dos
-   árboles son byte a byte iguales (`cmp` de las listas → OK). El refactor **no cambió un byte**
-   de lo que el bench materializaba; solo le quitó la lógica duplicada.
-3. El manifiesto **no contiene** timestamps, rutas absolutas ni orden de escritura: es
-   `json.dumps(sort_keys=True, separators=(",", ":"))` sobre `files` ordenado por ruta. Por eso
-   dos carpetas distintas producen el mismo texto.
+1. **Three materializations** (two complete + one measurement run) gave the **same**
+   `tree_sha256` and the **same** manifest `sha256`; the second was materialized at
+   `/tmp/opencode/phase6-corpus-b` and `cmp` of the two canonical JSONs came out identical
+   (`manifiestos byte a byte idénticos`). The `-b` directory was deleted afterwards (that script created it).
+2. **Contrast with the previous generator:** the `_seed_corpus` that lived inside
+   `bench_delta_scale.py` at `HEAD` was run separately and the **11 000** `sha256sum`s of the two
+   trees are byte-for-byte equal (`cmp` of the lists → OK). The refactor **did not change a single byte**
+   of what the bench materialized; it only removed the duplicated logic from it.
+3. The manifest **contains no** timestamps, absolute paths or write order: it is
+   `json.dumps(sort_keys=True, separators=(",", ":"))` over `files` sorted by path. That is why
+   two different folders produce the same text.
 
-## 4. Reutilización sin reindexar
+## 4. Reuse with no re-indexing
 
-`materialize_or_verify(root, ...)` es la puerta de los calpullis que necesitan el corpus
-(T4/T5): si encuentra `corpus-manifest.json`, **verifica** los hashes y se salta la
-materialización (1,3-1,5 s, medido arriba); si no lo encuentra, materializa.
+`materialize_or_verify(root, ...)` is the gate of the calpullis that need the corpus
+(T4/T5): if it finds `corpus-manifest.json`, it **verifies** the hashes and skips
+materialization (1,3-1,5 s, measured above); if it does not find it, it materializes.
 
-Contrato defensivo (probado en el test y a mano sobre el corpus real):
+Defensive contract (tested in the test and by hand on the real corpus):
 
-* corpus íntegro ⇒ `reused: true`, **cero escrituras** (los `mtime_ns` de la muestra no cambian);
-* un fichero alterado ⇒ `RuntimeError: corpus alterado en … (2 discrepancias): tamaño distinto …
-  sha256 distinto …` y **no se regenera en silencio** (el fichero manipulado sigue como estaba);
-* manifiesto de otra seed/cuenta ⇒ `RuntimeError` (no se pisa un corpus ajeno ni se borra nada).
+* intact corpus ⇒ `reused: true`, **zero writes** (the sample's `mtime_ns` do not change);
+* one altered file ⇒ `RuntimeError: corpus alterado en … (2 discrepancias): tamaño distinto …
+  sha256 distinto …` and **it is not silently regenerated** (the tampered file stays as it was);
+* manifest from another seed/count ⇒ `RuntimeError` (another's corpus is not overwritten nor is anything deleted).
 
-## 5. Forma del manifiesto
+## 5. Shape of the manifest
 
 ```json
 {"files":[{"bytes":907,"kind":"md","path":"00-resources/notas-00/nota-00000.md","sha256":"…"}],
@@ -81,12 +81,12 @@ Contrato defensivo (probado en el test y a mano sobre el corpus real):
  "tree_sha256":"27a20c…3ecd2"}
 ```
 
-`path` es **relativo a la raíz del corpus** (POSIX), `kind` ∈ `md|pdf`. Cambiar el contenido
-generado obliga a subir `GENERATOR_VERSION`, que es lo que invalida manifiestos viejos.
+`path` is **relative to the corpus root** (POSIX), `kind` ∈ `md|pdf`. Changing the generated content
+forces raising `GENERATOR_VERSION`, which is what invalidates old manifests.
 
-## 6. Guarda de no-interferencia
+## 6. Non-interference guard
 
-`obsidian-workspace/.tepochcalli/{db,models}` **no existen** en este checkout, antes ni después:
+`obsidian-workspace/.tepochcalli/{db,models}` **do not exist** in this checkout, before or after:
 
 ```text
 stat: cannot statx '…/obsidian-workspace/.tepochcalli/db': No such file or directory
@@ -95,92 +95,92 @@ stat: cannot statx '…/obsidian-workspace/.tepochcalli/models': No such file or
 (vacío = el corpus no tocó el payload)
 ```
 
-El corpus escribe **solo** bajo `--root`; el manifiesto va a la raíz de esa misma `--root`. No
-hay ninguna ruta de escritura hacia el payload: el bench conserva su comprobación final y esta
-medición la repite (`find obsidian-workspace -newer <marca>` vacío).
+The corpus writes **only** under `--root`; the manifest goes to the root of that same `--root`. There is
+no write path towards the payload: the bench keeps its final check and this
+measurement repeats it (`find obsidian-workspace -newer <marca>` empty).
 
-## 7. TDD: rojo antes del módulo
+## 7. TDD: red before the module
 
-Test escrito primero (`tests/support/test_corpus_manifest.py`, corpus diminuto 5 md + 3 pdf):
+Test written first (`tests/support/test_corpus_manifest.py`, tiny corpus 5 md + 3 pdf):
 
 ```text
 $ cd obsidian-workspace/.tepochcalli && uv run python -m pytest ../../tests/support/test_corpus_manifest.py -q
 E   ModuleNotFoundError: No module named 'corpus'
 ERROR ../../tests/support/test_corpus_manifest.py
-!!!!!!!!!!!!!!!!!!! Interrupted: 1 error during collection !!!!!!!!!!!!!!!!!!!!
+!!!!!!!!!!!!!!!!!!!! Interrupted: 1 error during collection !!!!!!!!!!!!!!!!!!!!
 ```
 
-Verde tras crear `tests/support/corpus.py`:
+Green after creating `tests/support/corpus.py`:
 
 ```text
 5 passed in 0.23s
 ```
 
-Cubre: (a) una entrada por fichero con `path`/`sha256`/`bytes`/`kind` + `seed`,
-`generator_version` y `totals`; (b) misma seed ⇒ JSON canónico y hash de árbol idénticos;
-(c) manifiesto válido ⇒ reutilización con `mtime_ns` intactos; (d) manifiesto ausente ⇒
-materializa; (e) fichero alterado ⇒ discrepancias y `RuntimeError` sin regenerar.
+Covers: (a) one entry per file with `path`/`sha256`/`bytes`/`kind` + `seed`,
+`generator_version` and `totals`; (b) same seed ⇒ identical canonical JSON and tree hash;
+(c) valid manifest ⇒ reuse with `mtime_ns` intact; (d) missing manifest ⇒
+materializes; (e) altered file ⇒ discrepancies and `RuntimeError` with no regeneration.
 
-`tests/support/` se añadió a `testpaths` en `obsidian-workspace/.tepochcalli/pyproject.toml`
-(**una línea**): sin ella el gate no recolectaría el test del manifiesto. No se tocó ningún
-fichero de contenido del payload (`.opencode/`, `AGENTS.md`, `opencode.json`).
+`tests/support/` was added to `testpaths` in `obsidian-workspace/.tepochcalli/pyproject.toml`
+(**one line**): without it the gate would not collect the manifest test. No payload content
+file was touched (`.opencode/`, `AGENTS.md`, `opencode.json`).
 
-## 8. Estado de los gates
+## 8. State of the gates
 
-| Gate | Resultado |
+| Gate | Result |
 | --- | --- |
 | `just python-lint` (`ruff check .`) | **All checks passed** |
 | `just python-fmt-check` | **171 files already formatted** |
-| `just python-typecheck` (`mypy --strict`, 40 ficheros) | **Success: no issues found** |
+| `just python-typecheck` (`mypy --strict`, 40 files) | **Success: no issues found** |
 | `just md-lint` | **0 issues** |
-| Suite completa (receta de la época: `python-test`; hoy `just ci`) | **747 passed, 3 deselected, 63 failed** |
-| `just rust-ci` | **no ejecutable en este checkout** (ver abajo) |
-| bench de escala | sigue **fuera** de `just ci` (no es `test_*`; runtime dominado por la indexación en frío) |
+| Full suite (recipe of the time: `python-test`; today `just ci`) | **747 passed, 3 deselected, 63 failed** |
+| `just rust-ci` | **not executable in this checkout** (see below) |
+| Scale bench | still **outside** `just ci` (it is not `test_*`; runtime dominated by cold indexing) |
 
-**Los 63 fallos de esa corrida (receta de la época: `python-test`) son pre-existentes y ajenos a T1** — todos en
-`test_payload_permissions.py` (62) y `test_opencode_payload_registration.py` (1), que leen los
-bloques `permissions` de `obsidian-workspace/.opencode/agents/*.md` y esperan `deny` donde hoy
-hay `ask` (p. ej. `.env` en `itzamna.md`, que no declara reglas `read`). Verificado en un
-worktree **limpio** en `HEAD` (`c2d19c9`, `/tmp/opencode/t1-pristine`, borrado después):
-**63 failed, 26 passed en 3,51 s** — el mismo rojo, sin una sola línea mía en el árbol. No se
-corrige aquí: el payload está **congelado** (D-P6-1) y el arreglo pertenece a su dueño. Queda
-declarado como hallazgo abierto para el FTR.
+**The 63 failures of that run (recipe of the time: `python-test`) are pre-existing and unrelated to T1** — all in
+`test_payload_permissions.py` (62) and `test_opencode_payload_registration.py` (1), which read the
+`permissions` blocks of `obsidian-workspace/.opencode/agents/*.md` and expect `deny` where today
+there is `ask` (e.g. `.env` in `kukulkan.md`, which declares no `read` rules). Verified in a
+**clean** worktree at `HEAD` (`c2d19c9`, `/tmp/opencode/t1-pristine`, deleted afterwards):
+**63 failed, 26 passed in 3,51 s** — the same red, with not a single line of mine in the tree. It is not
+fixed here: the payload is **frozen** (D-P6-1) and the fix belongs to its owner. It stays
+declared as an open finding for the FTR.
 
-**`rust-ci` no corre en este checkout:** `cargo clippy` falla compilando `libc 0.2.191` con
+**`rust-ci` does not run in this checkout:** `cargo clippy` fails compiling `libc 0.2.191` with
 `could not execute process … /build-script-build (never executed): Permission denied (os error 13)`.
-El repo vive en `fuseblk` (NTFS-3G) y el binario de build-script no es ejecutable ahí — es el
-límite de entorno ya conocido del montaje, no un efecto de T1 (que no toca `crates/`:
-`git status` no muestra ningún fichero de Rust). Por eso **`just quality` como receta completa
-no puede salir verde en este checkout**; se ejecutaron sus mitades ejecutables una a una
-(arriba) y el lado Rust se declara **no ejecutado**, no verde.
+The repo lives on `fuseblk` (NTFS-3G) and the build-script binary is not executable there — it is the
+already-known environment limit of the mount, not an effect of T1 (which does not touch `crates/`:
+`git status` shows no Rust file). That is why **`just quality` as a complete recipe
+cannot come out green in this checkout**; its executable halves were run one by one
+(above) and the Rust side is declared **not executed**, not green.
 
-## 9. Comandos
+## 9. Commands
 
 ```bash
-# materializar (o reutilizar si el manifiesto verifica) el corpus completo.
-# `UV_PROJECT_ENVIRONMENT=venv` es el quirk documentado del Justfile: sin él
-# `uv` crea `.tepochcalli/.venv` (1,9 GB) en vez de reutilizar el venv del payload.
+# materialize (or reuse if the manifest verifies) the complete corpus.
+# `UV_PROJECT_ENVIRONMENT=venv` is the Justfile's documented quirk: without it
+# `uv` creates `.tepochcalli/.venv` (1,9 GB) instead of reusing the payload venv.
 UV_PROJECT_ENVIRONMENT=venv uv run --project obsidian-workspace/.tepochcalli \
     python tests/support/corpus.py \
     --root /tmp/opencode/phase6-corpus --md 10000 --pdf 1000 --seed 20261103
 
-# equivalente sin `uv` (el intérprete pineado del payload, el de las mediciones)
+# equivalent with no `uv` (the payload's pinned interpreter, the one of the measurements)
 obsidian-workspace/.tepochcalli/venv/bin/python tests/support/corpus.py \
     --root /tmp/opencode/phase6-corpus --md 10000 --pdf 1000 --seed 20261103
 
-# test del manifiesto (diminuto, <2 s, sí está en `just ci`)
+# manifest test (tiny, <2 s, it is in `just ci`)
 just python-test-file corpus_manifest
 
-# el bench de escala sigue igual de invocable (--dir/--keep intactos) y ahora importa el generador
+# the scale bench remains equally invocable (--dir/--keep intact) and now imports the generator
 cd obsidian-workspace/.tepochcalli && uv run python ../../tests/benchmarks/bench_delta_scale.py --dir /tmp/opencode
 ```
 
-## 10. Lo que este calpulli NO hace
+## 10. What this calpulli does NOT do
 
-* No indexa el corpus (eso es T4/T5): aquí solo se materializa y se verifica.
-* No publica cifras de Δ ni de `search` (criterios 2 y 3): esos números son de otros calpullis.
-* No toca `docs/TRD.md`, `docs/BACKLOG.md`, `README.md` ni el payload de contenido.
-* No commitea: deja 4 ficheros de código/config para el orquestador
+* It does not index the corpus (that is T4/T5): here it is only materialized and verified.
+* It does not publish Δ or `search` figures (criteria 2 and 3): those numbers belong to other calpullis.
+* It does not touch `docs/TRD.md`, `docs/BACKLOG.md`, `README.md` or the content payload.
+* It does not commit: it leaves 4 code/config files for the orchestrator
   (`tests/support/corpus.py`, `tests/support/test_corpus_manifest.py`,
-  `tests/benchmarks/bench_delta_scale.py` y la línea de `testpaths` en
-  `obsidian-workspace/.tepochcalli/pyproject.toml`) más este informe.
+  `tests/benchmarks/bench_delta_scale.py` and the `testpaths` line in
+  `obsidian-workspace/.tepochcalli/pyproject.toml`) plus this report.

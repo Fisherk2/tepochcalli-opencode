@@ -1,144 +1,144 @@
-# ADR-017: Instalación filesystem-agnóstica — ejecutables en el state dir del SO y vault por directorio corriente
+# ADR-017: Filesystem-agnostic installation — executables in the OS state dir and vault by current directory
 
-* **Status:** Accepted 2026-11-24 (orden del dueño)
+* **Status:** Accepted 2026-11-24 (owner's order)
 * **Date:** 2026-11-24
-* **Age:** 2026-11-24 (decisión vigente desde la orden del dueño)
-* **Decision Makers:** Fisherk2 (dueño del repo; orden de 2026-11-24); Arquitecto (redacción)
-* **Consulted:** invariante de codice-opencode `InstallUseCaseBase.ts:59-105`, `AtomicStager.ts:452-550`, `ADR-011:30`, `symlinks.ts:17-21` (<https://github.com/Fisherk2/codice-opencode/tree/main/src>); [ADR-004](adr-004-uv-venv-aislado.md) §3/§4/§7 (uv + venv local), [ADR-003](deprecated/adr-003-distribucion-cargo-dist.md) (backend de release), [ADR-014](adr-014-distribucion-uvx-pypi.md) (canal `uvx`)
-* **Informed:** autor del wizard (Rust, `crates/tepochcalli/`), mantenedores de `specs/spec-installer-wizard.md` y `specs/spec-vault-structure.md`, usuarios del vault
-* **Traceability:** [spec-installer-wizard](../../specs/spec-installer-wizard.md) §Enmienda 2026-11-24; [spec-vault-structure](../../specs/spec-vault-structure.md) §Layout de `.tepochcalli/` (D2); [CHANGELOG.md](../../CHANGELOG.md) (fila 2026-11-24)
+* **Age:** 2026-11-24 (decision in force since the owner's order)
+* **Decision Makers:** Fisherk2 (repo owner; order of 2026-11-24); Architect (drafting)
+* **Consulted:** codice-opencode invariant `InstallUseCaseBase.ts:59-105`, `AtomicStager.ts:452-550`, `ADR-011:30`, `symlinks.ts:17-21` (<https://github.com/Fisherk2/codice-opencode/tree/main/src>); [ADR-004](adr-004-uv-venv-aislado.md) §3/§4/§7 (uv + local venv), [ADR-003](deprecated/adr-003-distribucion-cargo-dist.md) (release backend), [ADR-014](adr-014-distribucion-uvx-pypi.md) (`uvx` channel)
+* **Informed:** author of the wizard (Rust, `crates/tepochcalli/`), maintainers of `specs/spec-installer-wizard.md` and `specs/spec-vault-structure.md`, vault users
+* **Traceability:** [spec-installer-wizard](../../specs/spec-installer-wizard.md) §Amendment 2026-11-24; [spec-vault-structure](../../specs/spec-vault-structure.md) §Layout of `.tepochcalli/` (D2); [CHANGELOG.md](../../CHANGELOG.md) (2026-11-24 row)
 
-> **Nota de alcance:** este ADR **REFINA** la ubicación física descrita en [ADR-004](adr-004-uv-venv-aislado.md)
-> §3 (opción «uv con venv del proyecto»), §4 (booteo de `uv` en `.tepochcalli/bin/`) y §7
-> (relación con ADR-003), y se relaciona con ADR-003/ADR-014. **La decisión de fondo de ADR-004
-> (uv + venv local, usuario sin Python en el host) permanece intacta**, igual que el canal `uvx`.
-> ADR-003, ADR-004 y ADR-014 quedan **byte-idénticos**; no se reeditan ADRs *Accepted*.
+> **Scope note:** this ADR **REFINES** the physical location described in [ADR-004](adr-004-uv-venv-aislado.md)
+> §3 ("uv with project venv" option), §4 (bootstrapping of `uv` in `.tepochcalli/bin/`) and §7
+> (relationship with ADR-003), and relates to ADR-003/ADR-014. **ADR-004's substantive decision
+> (uv + local venv, user with no Python on the host) remains intact**, as does the `uvx` channel.
+> ADR-003, ADR-004 and ADR-014 stay **byte-identical**; *Accepted* ADRs are not re-edited.
 
 ## 1. Context and Problem Statement
 
-El mounting de desarrollo del repo es fuseblk/NTFS-3G: `chmod` sobre los ficheros del vault es un
-no-op y ejecutar un binario desde el vault falla con `Permission denied (os error 13)` (el mismo
-límite que obligó a fijar `CARGO_TARGET_DIR` bajo `/tmp/opencode/`). ADR-004 §3/§4 sitúa el binario
-`uv` en `<vault>/.tepochcalli/bin/` y lo ejecuta desde ahí; esa ubicación no es filesystem-agnóstica.
+The repo's development mount is fuseblk/NTFS-3G: `chmod` over vault files is a
+no-op and executing a binary from the vault fails with `Permission denied (os error 13)` (the same
+limit that forced pinning `CARGO_TARGET_DIR` under `/tmp/opencode/`). ADR-004 §3/§4 places the
+`uv` binary in `<vault>/.tepochcalli/bin/` and executes it from there; that location is not filesystem-agnostic.
 
-Existen dos fuerzas adicionales en la preparación de `0.1.0-beta.2`:
+There are two additional forces in the preparation of `0.1.0-beta.2`:
 
-1. `resolve_vault_dir` preguntaba al usuario el destino aunque el proceso ya corriera dentro del
-   vault destino; la TUI añadía fricción a una operación que puede deducirse del cwd.
-2. Las fases F3/F4/F5/F7 no mostraban la barra indeterminada ya existente (`Ui::run_cancellable`),
-   mientras F6 y el mirror sí son prompts interactivos que deben conservarse.
+1. `resolve_vault_dir` asked the user for the destination even though the process already ran inside the
+   destination vault; the TUI added friction to an operation deducible from the cwd.
+2. Phases F3/F4/F5/F7 did not show the already existing indeterminate bar (`Ui::run_cancellable`),
+   while F6 and the mirror are interactive prompts that must be kept.
 
 ## 2. Decision Drivers
 
-* **Filesystem-agnóstico:** el vault puede residir en NTFS-3G/fuseblk sin exigir bit de ejecución.
-* **Cero cambio de contrato:** `Phase4Report.uv`, F5, `resume.rs` y la ruta runtime de
-  `opencode.json` siguen apuntando a `.tepochcalli/bin/uv` / `.tepochcalli/venv/`.
-* **Cero dependencia nueva:** reutilizar `state_dir()` (ya usado por los logs de fallo), el
-  verificador SHA-256 y la barra `Ui::run_cancellable` existentes.
-* **UX sin fricción:** el destino por omisión es el directorio corriente; `--vault <dir>` sigue
-  ganando; los prompts interactivos de F6/mirror no se tocan.
-* **Rollback sin pérdida:** la compensación de F4 no puede borrar el state root, porque los logs
-  viven allí.
+* **Filesystem-agnostic:** the vault may reside on NTFS-3G/fuseblk with no execute-bit requirement.
+* **Zero contract change:** `Phase4Report.uv`, F5, `resume.rs` and the runtime path of
+  `opencode.json` keep pointing to `.tepochcalli/bin/uv` / `.tepochcalli/venv/`.
+* **Zero new dependency:** reuse `state_dir()` (already used by failure logs), the
+  existing SHA-256 verifier and the `Ui::run_cancellable` bar.
+* **Friction-free UX:** the default destination is the current directory; `--vault <dir>` still
+  wins; the F6/mirror interactive prompts are untouched.
+* **No-loss rollback:** F4 compensation must not delete the state root, because the logs
+  live there.
 
 ## 3. Considered Options
 
-* **Ejecutables en el state root del SO + enlace simbólico en el vault (elegida):** `uv` se
-  descarga, se verifica con SHA-256, se hace ejecutable y se ejecuta desde
-  `application::failure::state_dir()`; `<vault>/.tepochcalli/bin/uv` es un symlink Unix al binario
-  real (en Windows se conserva la copia `.exe`).
-* **Ejecutar `uv` desde `.tepochcalli/bin/` con `chmod +x` (estatus quo de ADR-004):** rechazada —
-  en el mount NTFS-3G el bit no se fija y la ejecución falla.
-* **Copiar `uv` al vault sin bit de ejecución y ejecutarlo mediante un loader intermedio:**
-  rechazada — añade una capa nueva sin beneficio frente al symlink y rompe la invariante de Codice.
-* **Exigir `--vault` siempre:** rechazada — el usuario que ya está dentro del vault destino no debe
-  repetir la ruta.
+* **Executables in the OS state root + symbolic link in the vault (chosen):** `uv` is
+  downloaded, verified with SHA-256, made executable and executed from
+  `application::failure::state_dir()`; `<vault>/.tepochcalli/bin/uv` is a Unix symlink to the real binary
+  (on Windows the `.exe` copy is kept).
+* **Execute `uv` from `.tepochcalli/bin/` with `chmod +x` (ADR-004 status quo):** rejected —
+  on the NTFS-3G mount the bit does not stick and execution fails.
+* **Copy `uv` to the vault with no execute bit and execute it via an intermediate loader:**
+  rejected — it adds a new layer with no benefit over the symlink and breaks Codice's invariant.
+* **Require `--vault` always:** rejected — the user already inside the destination vault must not
+  repeat the path.
 
 ## 4. Decision Outcome
 
-**Chosen option: ejecutables en el state root del SO + symlink en el vault**, porque satisface la
-invariante extraída de codice-opencode: *«los ejecutables viven en la raíz de runner/caché fuera del
-destino; el destino recibe solo ficheros de datos y symlinks — nunca se requiere un bit de
-ejecución dentro del destino»* (`InstallUseCaseBase.ts:59-105`, `AtomicStager.ts:452-550`,
-`ADR-011:30`, `symlinks.ts:17-21`). Aterrizaje en Tepochcalli:
+**Chosen option: executables in the OS state root + symlink in the vault**, because it satisfies the
+invariant drawn from codice-opencode: *"executables live in the runner/cache root outside the
+destination; the destination receives only data files and symlinks — an execute bit inside the
+destination is never required"* (`InstallUseCaseBase.ts:59-105`, `AtomicStager.ts:452-550`,
+`ADR-011:30`, `symlinks.ts:17-21`). Landing in Tepochcalli:
 
-* `application::failure::state_dir()` — `$XDG_STATE_HOME/tepochcalli` o
-  `$HOME/.local/state/tepochcalli` en POSIX; `%LOCALAPPDATA%/tepochcalli` en Windows — aloja el
-  `uv` verificado, chmoddeado y ejecutado; si no hay `HOME`/XDG, cae a `std::env::temp_dir()`
-  (**no garantizado exec-capable**: limitación declarada, no promesa).
-* `<vault>/.tepochcalli/bin/uv` es un **symlink Unix** a ese binario (`std::os::unix::fs::symlink`
-  en `application/installer.rs`); en Windows se mantiene la copia `.exe`. La ruta pública sigue
-  siendo la misma: `Phase4Report.uv`, F5, `resume.rs` y `opencode.json` no cambian.
-* `compensate_phase4` retira `bin/` del vault, `bin/` del state root y `.uv-stage`, **nunca el state
-  root** (logs). No toca `models/`, `db/` ni `config/`.
-* `resolve_vault_dir` no pregunta: sin `--vault` o con valor en blanco ⇒ `current_dir()` absoluto;
-  `--vault <dir>` sigue ganando. Help: `vault directory (default: current directory)`.
-* F3/F4/F5/F7 usan la barra indeterminada existente (`Ui::run_cancellable`), con el vault destino
-  en el título; F6/mirror siguen siendo prompts interactivos; las líneas de estado quedan fuera de
-  la pantalla alternativa.
+* `application::failure::state_dir()` — `$XDG_STATE_HOME/tepochcalli` or
+  `$HOME/.local/state/tepochcalli` on POSIX; `%LOCALAPPDATA%/tepochcalli` on Windows — houses the
+  verified, chmodded and executed `uv`; with no `HOME`/XDG it falls to `std::env::temp_dir()`
+  (**not guaranteed exec-capable**: declared limitation, not a promise).
+* `<vault>/.tepochcalli/bin/uv` is a **Unix symlink** to that binary (`std::os::unix::fs::symlink`
+  in `application/installer.rs`); on Windows the `.exe` copy is kept. The public path remains
+  the same: `Phase4Report.uv`, F5, `resume.rs` and `opencode.json` do not change.
+* `compensate_phase4` removes `bin/` from the vault, `bin/` from the state root and `.uv-stage`, **never the state
+  root** (logs). It touches neither `models/`, `db/` nor `config/`.
+* `resolve_vault_dir` does not ask: no `--vault` or blank value ⇒ absolute `current_dir()`;
+  `--vault <dir>` still wins. Help: `vault directory (default: current directory)`.
+* F3/F4/F5/F7 use the existing indeterminate bar (`Ui::run_cancellable`), with the destination vault
+  in the title; F6/mirror remain interactive prompts; status lines stay out of the
+  alternate screen.
 
 ### 4.1 Confirmation
 
-Instalación real sobre el montaje fuseblk/NTFS-3G: **exit 0**, F4+F5 en verde y
-`venv/bin/python` → CPython 3.12.14. Citas de código (sin cambios documentales en él):
+Real installation over the fuseblk/NTFS-3G mount: **exit 0**, F4+F5 green and
+`venv/bin/python` → CPython 3.12.14. Code citations (no documentary changes to it):
 `application/prereqs.rs:97-107` (cwd), `application/installer.rs:167-173, 184-193, 387-402,
-444-456` (symlink, report y compensación), `application/failure.rs:11-36` (`state_dir()`),
-`cli/usage.rs:34,49,61,72,86` (help), `cli/install_phases.rs:150,244,266,316` (barras).
+444-456` (symlink, report and compensation), `application/failure.rs:11-36` (`state_dir()`),
+`cli/usage.rs:34,49,61,72,86` (help), `cli/install_phases.rs:150,244,266,316` (bars).
 
 ## 5. Pros and Cons of the Options
 
-### Ejecutables en el state root + symlink (elegida)
+### Executables in the state root + symlink (chosen)
 
-* ✅ **Pros:** el vault recibe solo datos y un enlace; instala en NTFS-3G sin `chmod`; reutiliza
-  `state_dir()` y el SHA-256 ya existentes; contrato MCP y rutas públicas intactos.
-* ⚠️ **Cons:** el ejecutable real queda fuera del vault (no viaja con él); el symlink necesita un
-  state root exec-capable; en Windows se mantiene una copia `.exe` por rama ya existente.
-* ⚖️ **Neutral:** el directorio `.tepochcalli/bin/` sigue visible y gitignored como antes.
+* ✅ **Pros:** the vault receives only data and a link; installs on NTFS-3G with no `chmod`; reuses
+  `state_dir()` and the already existing SHA-256; MCP contract and public paths intact.
+* ⚠️ **Cons:** the real executable stays outside the vault (it does not travel with it); the symlink needs an
+  exec-capable state root; on Windows an `.exe` copy is kept by an already existing branch.
+* ⚖️ **Neutral:** the `.tepochcalli/bin/` directory stays visible and gitignored as before.
 
-### `chmod` dentro del vault
+### `chmod` inside the vault
 
-* ✅ **Pros:** un solo árbol autocontenido.
-* ⚠️ **Cons:** `Permission denied` en el mount real del repo; contradice la invariante de Codice.
+* ✅ **Pros:** a single self-contained tree.
+* ⚠️ **Cons:** `Permission denied` on the repo's real mount; contradicts Codice's invariant.
 * ⚖️ **Neutral:** —
 
-### Loader intermedio / `--vault` obligatorio
+### Intermediate loader / mandatory `--vault`
 
-* ✅ **Pros:** no mueven el ejecutable (loader) / hacen explícito el destino (`--vault`).
-* ⚠️ **Cons:** nueva capa de ejecución; o fricción innecesaria cuando el cwd ya es el vault.
+* ✅ **Pros:** they do not move the executable (loader) / they make the destination explicit (`--vault`).
+* ⚠️ **Cons:** a new execution layer; or unnecessary friction when the cwd already is the vault.
 * ⚖️ **Neutral:** —
 
 ## 6. Consequences
 
-* ✅ **Positives:** instalación filesystem-agnóstica verificada en el mount problemático; H6 sigue
-  mostrando progreso y destino sin preguntar de más; rollback de F4 no destruye logs.
-* ⚠️ **Negatives / Risks:** si `HOME` y `XDG_STATE_HOME` no están definidos, `state_dir()` cae a
-  `temp_dir()`, sin garantía de ejecución; un vault copiado a otra máquina necesita re-bootstrap de
-  `uv` (ya era así con el venv, ADR-004 §6).
-* ⚠️ **Limitación declarada (cancelación solo visual):** en F3/F4/F5/F7 la barra `Ui::run_cancellable`
-  usa un `CancelToken` nuevo, pero las APIs de esas fases no aceptan token: Esc/Ctrl+C cancela la
-  pantalla y marca el token sin detener los subprocesos, así que el trabajo continúa y la fase puede
-  completarse. La cancelación que sí detiene el trabajo sigue en F6 (descarga del modelo,
-  `embedder_gate.rs`) y en update/uninstall/reindex; ampliarla exige ensanchar las APIs de fase y
-  queda diferida.
-* ⚖️ **Neutral:** no cambia canal (`uvx`, ADR-014), backend de release (ADR-003), venv pineado ni
-  los contratos de `tepochcalli-rag`; la topología de cuatro capas queda intacta.
+* ✅ **Positives:** filesystem-agnostic installation verified on the problematic mount; H6 keeps
+  showing progress and destination without asking extra; F4 rollback does not destroy logs.
+* ⚠️ **Negatives / Risks:** if `HOME` and `XDG_STATE_HOME` are undefined, `state_dir()` falls to
+  `temp_dir()`, with no execution guarantee; a vault copied to another machine needs a `uv`
+  re-bootstrap (already so with the venv, ADR-004 §6).
+* ⚠️ **Declared limitation (visual-only cancellation):** on F3/F4/F5/F7 the `Ui::run_cancellable` bar
+  uses a new `CancelToken`, but those phases' APIs accept no token: Esc/Ctrl+C cancels the
+  screen and marks the token without stopping the subprocesses, so the work continues and the phase may
+  complete. The cancellation that does stop the work remains on F6 (model download,
+  `embedder_gate.rs`) and on update/uninstall/reindex; widening it requires widening the phase APIs and
+  is deferred.
+* ⚖️ **Neutral:** it changes neither channel (`uvx`, ADR-014), nor release backend (ADR-003), nor pinned venv nor
+  the `tepochcalli-rag` contracts; the four-layer topology stays intact.
 
 ## 7. Related Decisions
 
-* [ADR-004](adr-004-uv-venv-aislado.md) §3/§4/§7 — **refinado en la ubicación física**, no reemplazado.
+* [ADR-004](adr-004-uv-venv-aislado.md) §3/§4/§7 — **refined in the physical location**, not replaced.
 * [ADR-003](deprecated/adr-003-distribucion-cargo-dist.md) / [ADR-014](adr-014-distribucion-uvx-pypi.md) —
-  backend/canal de release; el asset `uv` sigue siendo el publicado y verificado por SHA-256.
-* [ADR-016](adr-016-resiliencia-offline-y-rollback.md) — preflight, cancelación y rollback de
-  H6/H7/H9; esta decisión comparte su disciplina de compensación sin ampliar su alcance.
+  release backend/channel; the `uv` asset remains the published one verified by SHA-256.
+* [ADR-016](adr-016-resiliencia-offline-y-rollback.md) — preflight, cancellation and rollback of
+  H6/H7/H9; this decision shares its compensation discipline without widening its scope.
 
 ## 8. Compliance and Review
 
-* **Success metrics:** `install` sobre fuseblk/NTFS-3G con exit 0, F4+F5 verdes y `uv --version`
-  ejecutado desde el state root; `venv/bin/python` reporta CPython 3.12.x; sin prompts de destino
-  cuando el cwd es el vault; F3/F4/F5/F7 con barra y F6/mirror interactivos intactos.
+* **Success metrics:** `install` over fuseblk/NTFS-3G with exit 0, F4+F5 green and `uv --version`
+  executed from the state root; `venv/bin/python` reports CPython 3.12.x; no destination prompts
+  when the cwd is the vault; F3/F4/F5/F7 with bar and F6/mirror interactive untouched.
 * **Next review date:** 2027-05-24
-* **Revisit triggers:** un SO sin state root ejecutable (caída a `temp_dir()`), un cambio del
-  canal `uvx` que mueva el ejecutable al vault, o un cambio del contrato `Phase4Report.uv`.
-* **Evidencia:** `medido` en el mount de desarrollo (exit 0, F4+F5, CPython 3.12.14).
+* **Revisit triggers:** an OS with no executable state root (fallback to `temp_dir()`), a change of the
+  `uvx` channel moving the executable into the vault, or a change of the `Phase4Report.uv` contract.
+* **Evidence:** `medido` on the development mount (exit 0, F4+F5, CPython 3.12.14).
 
 ---
-*Formato basado en [MADR v4.0](https://adr.github.io/madr/), igual que [adr-template.md](adr-template.md).*
+*Based on [MADR v4.0](https://adr.github.io/madr/), as in [adr-template.md](adr-template.md).*

@@ -1,9 +1,9 @@
-"""Similitud de nombres para `details.suggestions` (D64) — dominio puro, solo stdlib.
+"""Name similarity for `details.suggestions` (D64) — pure domain, stdlib only.
 
-`Documentos` ⇒ propone `documentos`: la comparación normaliza a casefold pero
-devuelve SIEMPRE el nombre **real** del vault — el agente reintenta con una
-ruta que existe, no con su propia normalización. `difflib` (stdlib) cubre el
-typo sin una dependencia nueva (R1/ADR-011).
+`Documents` ⇒ proposes `documents`: the comparison normalizes to casefold but
+always returns the **real** vault name — the agent retries with a
+path that exists, not with its own normalization. `difflib` (stdlib) covers the
+typo without a new dependency (R1/ADR-011).
 """
 
 from __future__ import annotations
@@ -13,17 +13,17 @@ from collections.abc import Iterable
 from typing import Final
 
 SUGGESTION_LIMIT: Final = 3
-"""Máximo de nombres propuestos: el agente corrige en un reintento, no elige de un menú."""
+"""Maximum proposed names: the agent corrects on a retry, it does not choose from a menu."""
 
 SUGGESTION_CUTOFF: Final = 0.6
-"""Umbral de `difflib`: por debajo son nombres distintos, no un typo."""
+"""`difflib` threshold: below it they are different names, not a typo."""
 
 
 def suggest_names(requested: str, candidates: Iterable[str]) -> list[str]:
-    """Nombres de `candidates` parecidos a `requested` (sin distinguir mayúsculas).
+    """Names of `candidates` similar to `requested` (case-insensitive).
 
-    Devuelve los nombres tal como existen en el disco (el `casefold` es solo la
-    clave de comparación); lista vacía si ninguno se parece.
+    Returns the names as they exist on disk (the `casefold` is only the
+    comparison key); empty list if none is similar.
     """
     real_by_folded = {name.casefold(): name for name in candidates}
     matches = difflib.get_close_matches(

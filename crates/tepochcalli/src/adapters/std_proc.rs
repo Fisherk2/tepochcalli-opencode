@@ -20,13 +20,15 @@ use crate::ports::{
     LiveOutput,
 };
 
-/// [`CommandRunner`] over [`std::process::Command`] (no shell wrapping).
+/// [`CommandRunner`] over [`std::process::Command`] (not shell
+/// wrapping).
 #[derive(Debug, Default, Clone, Copy)]
 pub struct StdCommandRunner;
 
-/// Guardiana de SIGINT instalada por el composition root: convierte la señal
-/// en `CancelToken::cancel()` en un hilo propio. Es el MISMO token que observa
-/// la UI y el watcher de procesos (D-009). `Drop` detiene y junta el hilo.
+/// SIGINT watchdog installed by composition root: converts the signal in
+/// `CancelToken::cancel()` into its own thread. It is the SAME token that the
+/// UI and the process watcher watch (D-009). `Drop` stops and bundles the
+/// thread.
 #[must_use]
 pub struct SigintGuard {
     stop: Arc<AtomicBool>,
@@ -34,20 +36,22 @@ pub struct SigintGuard {
 }
 
 impl SigintGuard {
-    /// Registra el handler; `None` si el sistema no permite instalarlo.
+    /// Register the handler; `None` if the system does not allow it to
+    /// be installed.
     ///
-    /// Windows: `signal_hook::iterator` es Unix-only
-    /// (`cfg(all(not(windows), feature = "iterator"))`) y std no ofrece un
-    /// handler de SIGINT portable — el contrato ya contempla `None` y todos
-    /// los llamadores lo manejan como `Option`, así que allí el wizard
-    /// opera sin conversión de señal.
+    /// Windows: `signal_hook::iterator` is Unix-only
+    /// (`cfg(all(not(windows), feature = "iterator"))`) and std does not
+    /// offer a portable SIGINT handler — the contract already includes
+    /// `None` and all callers handle it as `Option`, so there the wizard
+    /// operates without signal conversion.
     #[cfg(windows)]
     #[must_use]
     pub fn new(_cancel: &CancelToken) -> Option<Self> {
         None
     }
 
-    /// Registra el handler; `None` si el sistema no permite instalarlo.
+    /// Register the handler; `None` if the system does not allow it to
+    /// be installed.
     #[cfg(unix)]
     #[must_use]
     pub fn new(cancel: &CancelToken) -> Option<Self> {
@@ -81,10 +85,10 @@ impl Drop for SigintGuard {
     }
 }
 
-/// Env del padre que un subproceso NO puede arrastrar por herencia (4b-B):
-/// fuera PYTHONPATH hostil, tokens de fondo, vars de CI... El allowlist
-/// re-añade lo benigno que el toolchain necesita, y NINGÚN par explícito
-/// del caller se pierde (se aplican después, con override).
+/// Env of the parent that a thread CANNOT drag by inheritance (4b-B): out
+/// hostile PYTHONPATH, background tokens, CI vars... The allowlist re-adds
+/// the benign that the toolchain needs, and NO explicit caller pairs are
+/// lost (they are applied later, with override).
 const ENV_KEEP_EXACT: &[&str] = &[
     "PATH",
     "HOME",
@@ -107,15 +111,15 @@ const ENV_KEEP_EXACT: &[&str] = &[
 ];
 const ENV_KEEP_PREFIX: &[&str] = &["LC_", "XDG_"];
 
-/// Plazo acotado para recoger los buffers una vez el kill cerró los pipes.
+/// Limited period to collect the buffers once the kill closed the pipes.
 const DRAIN_AFTER_KILL: Duration = Duration::from_secs(1);
 
-/// Máximo de líneas de stdout del hijo que se vuelcan al log al terminar
-/// una corrida (S2): el stdout del gate es pequeño; el resto se omite con
-/// marcador, nunca silenciosamente.
+/// Maximum number of child stdout lines that are dumped to the log at the
+/// end of a run (S2): the gate stdout is small; the rest is omitted with
+/// a marker, never silently.
 const MAX_STDOUT_LOG_LINES: usize = 200;
 
-/// Líneas de stdout tal como viajan al log (prefijo `stdout: `, acotadas).
+/// Stdout lines as they travel to the log (prefix `stdout: `, bounded).
 fn stdout_log_lines(stdout: &str) -> Vec<String> {
     let total = stdout.lines().count();
     let mut lines: Vec<String> = stdout
@@ -131,15 +135,17 @@ fn stdout_log_lines(stdout: &str) -> Vec<String> {
     lines
 }
 
-/// Vuelca el stdout recogido al log (archivo + trail) al cerrar la corrida.
+/// Dumps the collected stdout to the log (file + trail) when closing the
+/// run.
 fn log_stdout(stdout: &str) {
     for line in stdout_log_lines(stdout) {
         crate::adapters::logging::trail_event(&line);
     }
 }
 
-/// Línea DEBUG de spawn (S2): programa, argv, cwd y solo CLAVES del env
-/// (jamás valores: `HF_TOKEN` viaja ahí). Pura para pinar el contrato.
+/// DEBUG spawn line (S2): program, argv, cwd and only KEYS of the env
+/// (never values: `HF_TOKEN` travel there). Pure to finalize the
+/// contract.
 fn spawn_debug_line(program: &str, args: &[&str], cwd: &Path, env_keys: &[String]) -> String {
     format!(
         "spawn program={program} args={args:?} cwd={} env_keys={env_keys:?}",
@@ -147,23 +153,23 @@ fn spawn_debug_line(program: &str, args: &[&str], cwd: &Path, env_keys: &[String
     )
 }
 
-/// Aplica env_clear + allowlist del padre sobre `child` (los pares del
-/// caller los pone el caller después, ganando cualquier allowlist).
+/// Applies env_clear + parent's allowlist on `child` (the caller's
+/// peers are set by the caller afterwards, winning any allowlist).
 fn build_command(program: &str, args: &[&str], cwd: &Path, env: &[(&str, &str)]) -> Command {
     let mut child = Command::new(program);
     child.args(args).current_dir(cwd).env_clear();
     let mut env_keys: Vec<String> = Vec::new();
-    // D-009: el hijo es líder de grupo, así que matar al grupo alcanza también
-    // a uv/python y a cualquier descendiente que retenga los pipes.
+    // D-009: The child is a group leader, so killing the group also affects
+    // uv/python and any descendants who retain the pipes.
     #[cfg(unix)]
     child.process_group(0);
     for (key, value) in std::env::vars_os() {
         let Some(key_str) = key.to_str() else {
             continue;
         };
-        // Allowlist exact + prefijos: en Windows las claves son
-        // case-insensitive, y la tabla ya lista ambas grafías para las
-        // variables de tarea (lower y upper en ENV_KEEP_EXACT).
+        // Allowlist exact + prefixes: on Windows the keys are
+        // case-insensitive, and the table already lists both spellings
+        // for the task variables (lower and upper in ENV_KEEP_EXACT).
         let kept = ENV_KEEP_EXACT.contains(&key_str)
             || ENV_KEEP_PREFIX.iter().any(|p| key_str.starts_with(p));
         if kept {
@@ -174,21 +180,23 @@ fn build_command(program: &str, args: &[&str], cwd: &Path, env: &[(&str, &str)])
     child.envs(env.iter().copied());
     env_keys.sort();
     env_keys.extend(env.iter().map(|(key, _)| (*key).to_string()));
-    // S2: un DEBUG por spawn, central para `run` y `run_inner` (uv sync,
-    // import-check, gate…); solo nombres de claves, nunca valores.
+    // S2: a DEBUG per spawn, central for `run` and `run_inner` (uv sync,
+    // import-check, gate…); only key names, never values.
     tracing::debug!("{}", spawn_debug_line(program, args, cwd, &env_keys));
     child
 }
 
-/// Mata al hijo y a todos sus descendientes (D-009): un `kill` al hijo directo
-/// deja vivos los `uv`/`python` que heredaron los pipes y se vuelven huérfanos.
-/// `&mut` en ambos targets: `Child::kill` exige `&mut self` (E0596 en Windows).
+/// Kill the child and all its descendants (D-009): a `kill` to the direct child
+/// leaves the `uv`/`python` that the pipes inherited alive and they become
+/// orphans. `&mut` on both targets: `Child::kill` requires `&mut self` (E0596
+/// on Windows).
 #[cfg(unix)]
 fn kill_group(child: &mut Child) {
-    // `process_group(0)` (build_command) iguala el PGID al PID del hijo.
+    // `process_group(0)` (build_command) sets the PGID equal to the
+    // child's PID.
     let pid = child.id() as libc::pid_t;
-    // SAFETY: `kill` no es memory-unsafe; `ESRCH` se ignora porque el watcher
-    // puede ganar la carrera con una salida natural del hijo.
+    // SAFETY: `kill` is not memory-unsafe; `ESRCH` is ignored because the
+    // watcher can win the race with a natural start of the child.
     unsafe {
         libc::kill(-pid, libc::SIGKILL);
     }
@@ -196,7 +204,8 @@ fn kill_group(child: &mut Child) {
 
 #[cfg(windows)]
 fn kill_group(child: &mut Child) {
-    // Windows no ofrece aquí el grupo: se conserva el kill del hijo directo.
+    // Windows does not offer the group here: the kill of the direct child is
+    // preserved.
     let _ = child.kill();
 }
 
@@ -209,7 +218,7 @@ impl CommandRunner for StdCommandRunner {
         env: &[(&str, &str)],
     ) -> Result<CommandOutput, WizardError> {
         let mut child = build_command(program, args, cwd, env)
-            // `.output()` dejaba stdin en null: un hijo nunca espera por nuestro TTY.
+            // `.output()` left stdin null: a child never waits for our TTY.
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())
@@ -220,8 +229,8 @@ impl CommandRunner for StdCommandRunner {
         let text_rx = spawn_reader(child.stdout.take(), child.stderr.take(), live);
         let status = child.wait().map_err(|_| WizardError::PhaseFailed)?;
         let (stdout, stderr) = text_rx.recv().unwrap_or_default();
-        // Con salida viva el stdout ya viajó en vivo línea a línea: el volcado
-        // final (S2) es solo para corridas sin pantalla (sin duplicar).
+        // With live output the stdout has already traveled live line by line:
+        // the final dump (S2) is only for non-screen (unduplicated) runs.
         if !had_live {
             log_stdout(&stdout);
         }
@@ -234,9 +243,9 @@ impl CommandRunner for StdCommandRunner {
     }
 
     /// Run with deadline (L3-6): pipes drained by a dedicated reader, the
-    /// child polled by a watcher; past the plazo the parent KILLS the
-    /// child (no orphan writes) and returns `PhaseFailed`. Los demas spawns
-    /// sin hang plausible quedan en `run` (default del port).
+    /// child polled by a watcher; past the term the parent KILLS the child
+    /// (no orphan writes) and returns `PhaseFailed`. The other spawns
+    /// without plausible hang remain in `run` (default of the port).
     fn run_with_timeout(
         &self,
         program: &str,
@@ -248,9 +257,10 @@ impl CommandRunner for StdCommandRunner {
         run_inner(program, args, cwd, env, timeout, None)
     }
 
-    /// Variante cancelable (R-offline-2): el mismo watcher sondea el token y,
-    /// disparado, mata al hijo y devuelve `UserAborted`. La descarga del
-    /// modelo ocurre en el hijo del flow, así que matarlo ES detenerla.
+    /// Cancelable variant (R-offline-2): the same watcher polls the token
+    /// and, triggered, kills the child and returns `UserAborted`. The model
+    /// download occurs in the child of the flow, so killing it IS stopping
+    /// it.
     fn run_cancellable(
         &self,
         program: &str,
@@ -264,18 +274,18 @@ impl CommandRunner for StdCommandRunner {
     }
 }
 
-/// Veredicto del watcher: muerte natural (status) o cancelación del token.
+/// Watcher's verdict: natural death (status) or cancellation of the token.
 enum Verdict {
     Exited(i32),
     Cancelled,
 }
 
-/// Lector: stdout y stderr en hilos PARALELOS (el orden anterior —stdout
-/// entero y después stderr— dejaba la barra tqdm muda hasta el EOF).
-/// Ambos pipes se entregan EN VIVO a la salida activa (stdout ya no espera
-/// al EOF); al cerrarse se publica el `(stdout, stderr)` completo. Sin
-/// salida viva no se imprime nada en vivo: el volcado final de stdout (S2)
-/// cubre ese camino sin duplicar líneas.
+/// Reader: stdout and stderr in PARALLEL threads (the previous
+/// order—integer stdout and then stderr—left the tqdm bar silent until the
+/// EOF). Both pipes are delivered LIVE to the active output (stdout no
+/// longer waits for the EOF); upon closing the entire `(stdout, stderr)`
+/// is published. Without live output nothing is printed live: the final
+/// stdout dump (S2) covers that path without duplicating lines.
 fn spawn_reader(
     stdout_pipe: Option<ChildStdout>,
     stderr_pipe: Option<ChildStderr>,
@@ -301,10 +311,11 @@ fn spawn_reader(
     text_rx
 }
 
-/// Drena un pipe del hijo sin esperar al EOF: separa por `\r`/`\n` (tqdm usa
-/// `\r`), sanea cada línea y la entrega a la salida viva. Devuelve el texto
-/// COMPLETO tal cual llegó, que es lo que recibe el llamador en
-/// `CommandOutput`. Vale para stdout y stderr (ambos `Read`).
+/// Drains a pipe from the child without waiting for the EOF: separates by
+/// `\r`/`\n` (tqdm uses `\r`), sanitizes each line and delivers it to the
+/// live output. Returns the FULL text as it arrived, which is what the
+/// caller receives in `CommandOutput`. Valid for stdout and stderr (both
+/// `Read`).
 fn drain_pipe<R: Read>(pipe: Option<R>, live: Option<&dyn LiveOutput>) -> String {
     let Some(mut pipe) = pipe else {
         return String::new();
@@ -334,10 +345,10 @@ fn drain_pipe<R: Read>(pipe: Option<R>, live: Option<&dyn LiveOutput>) -> String
     full
 }
 
-/// Una línea ya separada: tqdm ⇒ mensaje de la barra (una sola vez por texto);
-/// el resto ⇒ log. Sin salida viva no se imprime nada (el texto ya viaja en el
-/// `CommandOutput`). S2: la línea de log viaja COMPLETA (`log_full`); la
-/// detección tqdm y la barra siguen viendo la copia truncada de pantalla.
+/// A separate line: tqdm ⇒ bar message (once per text); the rest ⇒ log.
+/// Without live output nothing is printed (the text already travels in the
+/// `CommandOutput`). S2: log line travels FULL (`log_full`); tqdm detection
+/// and bar still see the truncated copy of screen.
 fn emit_line(raw: &str, live: Option<&dyn LiveOutput>, last_progress: &mut String) {
     let Some(live) = live else {
         return;
@@ -356,10 +367,10 @@ fn emit_line(raw: &str, live: Option<&dyn LiveOutput>, last_progress: &mut Strin
     }
 }
 
-/// Watcher: sondea el status con el lock tomado en ráfagas (así el padre
-/// puede tomar el lock para el kill pasado el plazo). Con token, primero
-/// mira la cancelación: disparada ⇒ kill + veredicto `Cancelled`. El token
-/// es un `Arc`: llega clonado (la UI conserva el suyo).
+/// Watcher: polls the status with the lock taken in bursts (so the parent
+/// can take the lock for the kill after the deadline). With token, first
+/// look at the cancellation: triggered ⇒ kill + verdict `Cancelled`. The
+/// token is an `Arc`: it arrives cloned (the UI keeps its own).
 fn spawn_watcher(child: Arc<Mutex<Child>>, cancel: Option<CancelToken>) -> Receiver<Verdict> {
     let (status_tx, status_rx) = mpsc::channel::<Verdict>();
     std::thread::spawn(move || loop {
@@ -377,8 +388,9 @@ fn spawn_watcher(child: Arc<Mutex<Child>>, cancel: Option<CancelToken>) -> Recei
             Err(_) => return,
         };
         if let Some(status) = verdict {
-            // El padre pudo vencer el plazo y soltar el canal: send(si llega)
-            // falla y salimos — ningun thread queda eterno.
+            // The father was able to beat the deadline and drop the channel:
+            // send (if it arrives) fails and we exit — no thread remains
+            // eternal.
             let _ = status_tx.send(Verdict::Exited(status.code().unwrap_or(-1)));
             return;
         }
@@ -386,8 +398,8 @@ fn spawn_watcher(child: Arc<Mutex<Child>>, cancel: Option<CancelToken>) -> Recei
     status_rx
 }
 
-/// Trunk único de `run_with_timeout`/`run_cancellable` (mismo lector y
-/// watcher); `cancel: None` es el comportamiento byte-idéntico anterior.
+/// Single trunk of `run_with_timeout`/`run_cancellable` (same reader and
+/// watcher); `cancel: None` is the byte-identical behavior above.
 fn run_inner(
     program: &str,
     args: &[&str],
@@ -416,7 +428,7 @@ fn run_inner(
 
     match status_rx.recv_timeout(timeout) {
         Ok(Verdict::Exited(status)) => {
-            // El plazo del text_rx no re-verdicta: sin texto, vacíos.
+            // The text_rx term does not re-verdict: no text, empty.
             let (stdout, stderr) = text_rx
                 .recv_timeout(timeout)
                 .unwrap_or_else(|_| (String::new(), String::new()));
@@ -430,14 +442,14 @@ fn run_inner(
             })
         }
         Ok(Verdict::Cancelled) => {
-            // El watcher ya hizo kill + wait; los buffers del lector se
-            // descartan (la salida de una descarga cancelada no es dato).
+            // The watcher already did kill + wait; reader buffers are
+            // discarded (the output of a canceled download is not data).
             Err(WizardError::UserAborted)
         }
         Err(_) => {
-            // Plazo vencido: matar al GRUPO (D-009) cierra los pipes y permite
-            // que el lector publique el stderr vivo del gate (I-1). Drenar
-            // ANTES del kill solo lee un canal aún abierto ⇒ stderr vacío.
+            // Deadline: Kill GROUP (D-009) closes the pipes and allows the
+            // reader to publish the live stderr of the gate (I-1). Drain
+            // BEFORE kill only reads a still open channel ⇒ empty stderr.
             if let Ok(mut guard) = child.lock() {
                 kill_group(&mut guard);
                 let _ = guard.wait();
@@ -461,7 +473,7 @@ fn run_inner(
 mod tests {
     use super::*;
 
-    /// S2: el DEBUG de spawn lleva programa/argv/cwd y solo claves del env.
+    /// S2: spawn DEBUG carries program/argv/cwd and only env keys.
     #[test]
     fn el_debug_de_spawn_no_lleva_valores_del_env() {
         let line = spawn_debug_line(
@@ -473,10 +485,10 @@ mod tests {
         assert!(line.contains("program=uv"), "{line}");
         assert!(line.contains("sync"), "{line}");
         assert!(line.contains("/vault"), "{line}");
-        assert!(line.contains("HF_TOKEN"), "la clave sí se nombra: {line}");
+        assert!(line.contains("HF_TOKEN"), "the key is indeed named: {line}");
     }
 
-    /// El volcado de stdout va acotado y avisa cuando omite líneas.
+    /// stdout dump is bounded and warns when it omits lines.
     #[test]
     fn el_stdout_al_log_va_acotado_con_marcador() {
         let many = (0..205)
@@ -491,8 +503,8 @@ mod tests {
         assert!(stdout_log_lines("").is_empty());
     }
 
-    /// S2: una línea larga de stderr llega a `log_full` entera (archivo);
-    /// la copia de pantalla truncada la deriva la propia salida viva.
+    /// S2: a long stderr line reaches `log_full` whole (file);
+    /// the truncated screen copy is derived by the live output itself.
     #[test]
     fn una_linea_larga_llega_completa_a_log_full() {
         #[derive(Default)]
@@ -516,10 +528,10 @@ mod tests {
         emit_line(&long, Some(&capture), &mut String::new());
         let full = capture.full.lock().expect("completa");
         assert_eq!(full.len(), 1);
-        assert_eq!(full[0].chars().count(), 150, "sin corte de 100 columnas");
+        assert_eq!(full[0].chars().count(), 150, "no 100-column cut");
         assert!(
             capture.screen.lock().expect("pantalla").is_empty(),
-            "la pantalla no recibe la completa por esta costura"
+            "the screen does not receive the complete one through this seam"
         );
     }
 }

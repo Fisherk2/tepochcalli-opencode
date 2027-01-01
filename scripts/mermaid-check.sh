@@ -1,17 +1,21 @@
 #!/usr/bin/env bash
-# Chequeo estático de bloques Mermaid, sin CLI ni dependencias nuevas:
-# cercas balanceadas y etiquetas de flowchart con paréntesis/<br/> sin comillas.
+# Static check of Mermaid blocks, with no new CLI or dependencies:
+# balanced fences and flowchart labels with parentheses/<br/> without quotes.
 set -euo pipefail
 
 if (( $# == 0 )); then
-    echo "Uso: scripts/mermaid-check.sh <fichero.md>..." >&2
-    exit 2
+    # With no arguments: the repo default set (docs/*.md, specs/*.md
+    # and the three root .md files), anchored at the repo root.
+    repo_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+    cd "${repo_root}"
+    shopt -s nullglob
+    set -- docs/*.md specs/*.md AGENTS.md SPEC.md README.md
 fi
 
 status=0
 for file in "$@"; do
     if [[ ! -f "${file}" ]]; then
-        echo "FALLO: no existe ${file}" >&2
+        echo "FAIL: ${file} does not exist" >&2
         status=1
         continue
     fi
@@ -20,14 +24,14 @@ for file in "$@"; do
             if (line ~ /^[[:space:]]*%%/) return
             clean = line
             gsub(/"[^"]*"/, "", clean)
-            # Las formas [(", ")] y ([, ]) son formas del nodo, no texto.
+            # The [(", ")] and ([, ]) shapes are node shapes, not text.
             gsub(/\[\(/, "[", clean); gsub(/\)\]/, "]", clean)
             gsub(/\(\[/, "[", clean); gsub(/\]\)/, "]", clean)
             if (clean ~ /\[[^]]*[()][^]]*\]/ ||
                 clean ~ /\{[^}]*[()][^}]*\}/ ||
                 clean ~ /\|[^|]*[()][^|]*\|/ ||
                 clean ~ /\([^)]*[()][^)]*\)/) {
-                printf "FALLO: %s:%d etiqueta sin comillas con paréntesis/<br/>: %s\n", file, FNR, line > "/dev/stderr"
+                printf "FAIL: %s:%d label without quotes with parentheses/<br/>: %s\n", file, FNR, line > "/dev/stderr"
                 bad = 1
             }
         }
@@ -49,7 +53,7 @@ for file in "$@"; do
         open && mermaid && flow { check_label($0) }
         END {
             if (open) {
-                printf "FALLO: %s:%d bloque mermaid sin cerrar\n", file, start > "/dev/stderr"
+                printf "FAIL: %s:%d unclosed mermaid block\n", file, start > "/dev/stderr"
                 bad = 1
             }
             exit bad
@@ -60,7 +64,7 @@ for file in "$@"; do
 done
 
 if (( status != 0 )); then
-    echo "mermaid-check: errores de sintaxis estática" >&2
+    echo "mermaid-check: static syntax errors" >&2
     exit 1
 fi
-echo "mermaid-check: bloques y etiquetas OK"
+echo "mermaid-check: blocks and labels OK"

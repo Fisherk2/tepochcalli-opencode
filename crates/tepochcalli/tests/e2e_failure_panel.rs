@@ -1,11 +1,10 @@
-// --- tests/failure_ux.rs ---
 // Failure UX (T15): panel content, log location outside the vault,
 // sentinel-secret redaction, exit-code/`E_*` preservation, and
 // stderr/stdout separation.
 
 mod common;
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::Stdio;
 
 use common::helpers::bin;
@@ -13,7 +12,7 @@ use common::helpers::{stderr_text, stdout_text};
 use tepochcalli::domain::{Stage, WizardError};
 
 const SENTINEL: &str = "sk-t15-sentinel-9f8a2c-key-must-never-leak";
-const RETRY: &str = "tepochcalli install --resume";
+const RETRY: &str = "uvx tepochcalli install --resume";
 
 #[test]
 fn panel_contains_stage_cause_retry_and_log_path() {
@@ -71,8 +70,8 @@ fn user_aborted_panel_states_the_workspace_was_untouched_and_drops_retry() {
     );
 }
 
-/// T18: un fallo de carga del gate y uno de red tienen causas distintas en
-/// el panel —y ninguno puede reclamar el significado del pre-filtro HF (ruta 3).
+/// T18: a gate load failure and a network failure have different causes in
+/// the panel — and neither may claim the meaning of the HF pre-filter (route 3).
 #[test]
 fn i2_panel_distinguishes_network_from_load_failure() {
     let log = std::path::Path::new("/tmp/state/tepochcalli/install-t18.log");
@@ -90,23 +89,23 @@ fn i2_panel_distinguishes_network_from_load_failure() {
         log,
         &[],
     );
-    assert_ne!(network, load, "causas distintas en panel y log");
+    assert_ne!(network, load, "different causes in panel and log");
     assert!(network.contains("download failed"), "{network}");
     assert!(
         load.contains("E_MODEL_LOAD_FAILED")
             && load.contains("cuda: device not ready")
             && load.contains("model failed to load"),
-        "causa real del gate en el panel: {load}"
+        "real cause of the gate in the panel: {load}"
     );
     assert!(
         !load.contains("not an embedding model"),
-        "el gate no es el pre-filtro HF: {load}"
+        "the gate is not the HF pre-filter: {load}"
     );
     assert!(
         !load.contains("E_MODEL_INVALID"),
-        "sin código inventado: {load}"
+        "no invented code: {load}"
     );
-    // La degradación no cambia el contrato del panel: reintento y log siguen.
+    // Degradation does not change the panel contract: retry and log remain.
     assert!(load.contains(RETRY), "{load}");
     assert!(load.contains("install-t18.log"), "{load}");
 }
@@ -308,8 +307,8 @@ fn failing_install_panel_is_stderr_only_with_log_outside_vault() {
         stderr.contains("I4") && stderr.contains("download failed"),
         "panel must name the stage and the cause:\n{stderr}"
     );
-    // Fallo de fase genuino: nadie canceló, y el reintento con `--resume` sí
-    // es la acción correctiva (a diferencia del antiguo fallo de uso).
+    // Genuine stage failure: nobody cancelled, and retry with `--resume` is
+    // the corrective action (unlike the old usage failure).
     assert!(
         !stderr.contains("status: cancelled"),
         "a phase failure cannot claim a cancellation:\n{stderr}"
@@ -326,8 +325,8 @@ fn failing_install_panel_is_stderr_only_with_log_outside_vault() {
         stderr.contains("run-") && stderr.contains(".log"),
         "panel must carry the log path:\n{stderr}"
     );
-    // La línea `log:` nunca apunta dentro del vault. El avance del rollback sí
-    // nombra el runtime que está borrando: eso no es una ruta de log.
+    // The `log:` line never points inside the vault. Rollback progress does
+    // name the runtime it is deleting: that is not a log path.
     let log_line = stderr
         .lines()
         .find(|line| line.trim_start().starts_with("log: "))
@@ -345,12 +344,12 @@ fn failing_install_panel_is_stderr_only_with_log_outside_vault() {
             .any(|name| name.starts_with("run-") && name.ends_with(".log")),
         "a run-<pid> log must exist under the state base: {found:?}"
     );
-    // El log nace al arrancar: lleva los hitos MEDIDOS, no solo el panel.
+    // The log is born at startup: it carries the MEASURED milestones, not just the panel.
     let log = stderr
         .lines()
         .find_map(|line| line.trim().strip_prefix("log: "))
         .map(std::path::PathBuf::from)
-        .expect("el panel publica su ruta de log");
+        .expect("the panel publishes its log path");
     let logged = std::fs::read_to_string(&log).expect("log legible");
     for expected in [
         "install start",
@@ -361,13 +360,13 @@ fn failing_install_panel_is_stderr_only_with_log_outside_vault() {
     }
     assert!(
         logged.contains("stage I4 failed"),
-        "el log nombra la etapa que falló:\n{logged}"
+        "the log names the stage that failed:\n{logged}"
     );
     assert!(
         logged
             .lines()
             .any(|line| line.starts_with('[') && line.contains("ms] ")),
-        "cada línea lleva timestamp y elapsed acumulado:\n{logged}"
+        "each line carries a timestamp and accumulated elapsed:\n{logged}"
     );
 }
 
@@ -404,189 +403,29 @@ fn help_success_output_stays_on_stdout() {
     );
 }
 
-// --- tests/maintenance_failure.rs ---
-// T17 failure UX: `reindex`/`uninstall` share `main.rs::report_maintenance_failure`,
-// que hasta ahora no tenía ninguna aserción (solo el `report_failure` de
-// `install` estaba cubierto en `failure_ux.rs`). Aquí se fija contra el
-// binario real: título con el comando de verdad, log fuera del vault,
-// redacción de la clave path-4 en panel+log+ficheros, código de salida del
-// error tipado y ausencia de la línea de reintento de `install`.
+// T17 failure UX: `remove` shares `report_maintenance_failure`,
+// that up to now had no assertion (only `report_failure` of
+// `install` was covered in `failure_ux.rs`). Here it is pinned against the
+// real binary: title with the real command, log outside the vault,
+// typed-error exit code and absence of the retry line
+// of `install`.
 
-const API_KEY: &str = "sk-LEAK-TEST-7f3a9c2b-key-must-never-leak";
-const INSTALL_RETRY: &str = "tepochcalli install --resume";
-const MODEL: &str = "text-embedding-3-small";
-/// Fichero del fixture que sí contiene la clave por construcción (config
-/// gitignored donde `secrets_from_vault` la busca).
-const CONFIG_REL: &str = ".tepochcalli/tepochcalli.toml";
+const INSTALL_RETRY: &str = "uvx tepochcalli install --resume";
 
-/// Vault instalado con el proveedor externo (path 4): la clave vive en el
-/// config gitignored, el sidecar conoce el modelo (sin drift, sin panel
-/// `E_MODEL_MISMATCH` de ruido) y el refresh del flow revienta.
-fn vault_with_api_key() -> tempfile::TempDir {
-    let vault = tempfile::tempdir().expect("vault fixture");
-    let rt = vault.path().join(".tepochcalli");
-    for dir in ["config", "db", "models", "venv/bin"] {
-        std::fs::create_dir_all(rt.join(dir)).expect("runtime dir fixture");
-    }
-    std::fs::write(
-        rt.join("tepochcalli.toml"),
-        format!(
-            "[embedding]\nprovider = \"litellm\"\nmodel = \"{MODEL}\"\napi_key = \"{API_KEY}\"\n"
-        ),
-    )
-    .expect("config fixture");
-    std::fs::write(
-        rt.join("db").join("index-meta.json"),
-        format!("{{\"model\":\"{MODEL}\",\"dims\":1536}}\n"),
-    )
-    .expect("index-meta fixture");
-    std::fs::write(rt.join("db").join("chunks.lance"), b"live-index-bytes")
-        .expect("live index fixture");
-    write_failing_python(&rt.join("venv").join("bin").join("python"));
-    vault
-}
-
-/// Intérprete falso que siempre falla: el `refresh` del flow muere sin red,
-/// sin Python real y sin descargar nada (determinista).
-#[cfg(unix)]
-fn write_failing_python(path: &Path) {
-    use std::os::unix::fs::PermissionsExt as _;
-    std::fs::write(path, "#!/bin/sh\nexit 1\n").expect("fake python fixture");
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755))
-        .expect("fake python executable");
-}
-
-/// Ruta del log tal como la imprime el panel (`log: <ruta>`).
+/// Log path as printed by the panel (`log: <path>`).
 fn log_path_from(stderr: &str) -> PathBuf {
     stderr
         .lines()
         .find_map(|line| line.trim().strip_prefix("log: "))
         .map(PathBuf::from)
-        .unwrap_or_else(|| panic!("el panel debe llevar la ruta del log:\n{stderr}"))
-}
-
-/// Ficheros (relativos) cuyo contenido contiene `needle`; sirve para probar
-/// que el fallo no escribe ningún artefacto nuevo con la clave.
-fn files_containing(root: &Path, needle: &str) -> Vec<String> {
-    fn walk(dir: &Path, root: &Path, needle: &str, out: &mut Vec<String>) {
-        let entries = match std::fs::read_dir(dir) {
-            Ok(entries) => entries,
-            Err(_) => return,
-        };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.is_dir() {
-                walk(&path, root, needle, out);
-            } else if let Ok(body) = std::fs::read(&path) {
-                if String::from_utf8_lossy(&body).contains(needle) {
-                    out.push(
-                        path.strip_prefix(root)
-                            .expect("rel path")
-                            .to_string_lossy()
-                            .into_owned(),
-                    );
-                }
-            }
-        }
-    }
-    let mut out = Vec::new();
-    walk(root, root, needle, &mut out);
-    out.sort();
-    out
-}
-
-#[cfg(unix)]
-#[test]
-fn reindex_failure_panel_names_reindex_and_never_leaks_api_key() {
-    let vault = vault_with_api_key();
-    let state = tempfile::tempdir().expect("state home fixture");
-    let before = files_containing(vault.path(), API_KEY);
-    assert_eq!(
-        before,
-        vec![CONFIG_REL.to_string()],
-        "el fixture solo tiene la clave en su config"
-    );
-
-    let out = bin()
-        .args([
-            "reindex",
-            "--confirm",
-            "--non-interactive",
-            "--vault",
-            vault.path().to_str().expect("utf8 tmp"),
-        ])
-        .env("XDG_STATE_HOME", state.path())
-        .env("LOCALAPPDATA", state.path())
-        .stdin(Stdio::null())
-        .output()
-        .expect("spawn binary");
-
-    // El refresh caído es `PhaseFailed` → 42, dentro del rango 40+ de §5.4.
-    assert_eq!(
-        out.status.code(),
-        Some(42),
-        "stderr:\n{}",
-        stderr_text(&out)
-    );
-    let stderr = stderr_text(&out);
-    assert!(
-        stderr.contains("reindex failed"),
-        "el panel debe nombrar el comando real:\n{stderr}"
-    );
-    assert!(
-        stderr.contains("reindex"),
-        "el panel debe nombrar `reindex`:\n{stderr}"
-    );
-    // El status REAL del hijo reemplaza al Display genérico de la fase.
-    assert!(
-        stderr.contains("status: exit 1"),
-        "el panel debe publicar el status del subproceso:\n{stderr}"
-    );
-    assert!(
-        !stderr.contains("install phase failed (compensated)"),
-        "el panel no afirma una compensación que no midió:\n{stderr}"
-    );
-    assert!(
-        !stderr.contains(INSTALL_RETRY),
-        "un fallo de reindex no puede ofrecer el reintento de install:\n{stderr}"
-    );
-    assert!(
-        stdout_text(&out).is_empty(),
-        "stdout debe quedar vacío en el fallo:\n{}",
-        stdout_text(&out)
-    );
-
-    // Log fuera del vault, bajo el state base del hijo.
-    let log = log_path_from(&stderr);
-    assert!(
-        log.starts_with(state.path()),
-        "el log vive bajo el state dir del hijo, got: {}",
-        log.display()
-    );
-    assert!(
-        !log.starts_with(vault.path()),
-        "el log nunca vive dentro del vault, got: {}",
-        log.display()
-    );
-    assert!(log.is_file(), "el log debe existir: {}", log.display());
-
-    // La clave no aparece en el panel ni en el log ni en ningún fichero del
-    // vault más allá del config del fixture.
-    assert!(!stderr.contains(API_KEY), "fuga en el panel:\n{stderr}");
-    let logged = std::fs::read_to_string(&log).expect("log legible");
-    assert!(!logged.contains(API_KEY), "fuga en el log:\n{logged}");
-    assert_eq!(
-        files_containing(vault.path(), API_KEY),
-        before,
-        "ningún artefacto nuevo puede contener la clave"
-    );
+        .unwrap_or_else(|| panic!("the panel must carry the log path:\n{stderr}"))
 }
 
 #[test]
 fn remove_failure_panel_names_remove_without_install_retry() {
-    // El `--vault` es un fichero regular: `clear_stale` no puede leerlo como
-    // directorio y falla con `NotADirectory` de forma determinista (también
-    // como root), sin depender de permisos del sandbox.
+    // The `--vault` is a regular file: `clear_stale` cannot read it as a
+    // directory and fails with `NotADirectory` deterministically (also
+    // as root), without depending on sandbox permissions.
     let dir = tempfile::tempdir().expect("vault fixture");
     let vault = dir.path().join("vault-file");
     std::fs::write(&vault, b"not-a-directory").expect("vault fixture");
@@ -594,7 +433,7 @@ fn remove_failure_panel_names_remove_without_install_retry() {
 
     let out = bin()
         .args([
-            "uninstall",
+            "remove",
             "--confirm",
             "--non-interactive",
             "--vault",
@@ -606,7 +445,7 @@ fn remove_failure_panel_names_remove_without_install_retry() {
         .output()
         .expect("spawn binary");
 
-    // Fallo de fs → `PermissionDenied` → 31, dentro del rango 30-39 de §5.4.
+    // fs failure → `PermissionDenied` → 31, within the 30-39 range of §5.4.
     assert_eq!(
         out.status.code(),
         Some(31),
@@ -616,32 +455,32 @@ fn remove_failure_panel_names_remove_without_install_retry() {
     let stderr = stderr_text(&out);
     assert!(
         stderr.contains("remove failed"),
-        "el panel debe nombrar el comando real:\n{stderr}"
+        "the panel must name the real command:\n{stderr}"
     );
     assert!(
         !stderr.contains(INSTALL_RETRY),
-        "un fallo de remove no puede ofrecer el reintento de install:\n{stderr}"
+        "a remove failure may not offer the install retry:\n{stderr}"
     );
     assert!(
         stdout_text(&out).is_empty(),
-        "stdout debe quedar vacío en el fallo:\n{}",
+        "stdout must stay empty on failure:\n{}",
         stdout_text(&out)
     );
 
     let log = log_path_from(&stderr);
     assert!(
         log.starts_with(state.path()),
-        "el log vive bajo el state dir del hijo, got: {}",
+        "the log lives under the child's state dir, got: {}",
         log.display()
     );
     assert!(
         !log.starts_with(dir.path()),
-        "el log nunca vive dentro del vault, got: {}",
+        "the log never lives inside the vault, got: {}",
         log.display()
     );
-    assert!(log.is_file(), "el log debe existir: {}", log.display());
+    assert!(log.is_file(), "the log must exist: {}", log.display());
 
-    // Cero efectos: el fichero que provocó el fallo sigue intacto.
+    // Zero effects: the file that caused the failure stays intact.
     assert_eq!(
         std::fs::read(&vault).expect("vault legible"),
         b"not-a-directory"

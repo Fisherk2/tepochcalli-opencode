@@ -11,19 +11,19 @@ use std::time::Duration;
 
 use crate::adapters::fetch::{fetch_verified, FetchError};
 use crate::domain::{CancelToken, WizardError};
-use crate::ports::HttpClient;
+use crate::ports::{HttpClient, HttpPostError};
 
 /// GET timeout for every request (payloads, `uv` binary, HF estimates).
 const TIMEOUT: Duration = Duration::from_secs(120);
-/// Budget del preflight (R-offline-1): corto y fail-fast; el `TIMEOUT` de
-/// 120 s es para transferencias, no para decidir si hay red.
+/// Preflight budget (R-offline-1): short and fail-fast; the `TIMEOUT` of
+/// 120 s is for transfers, not for deciding if there is a network.
 const PROBE_TIMEOUT: Duration = Duration::from_secs(8);
 /// Bounded redirect hops; excess ⇒ [`WizardError::NetDownload`].
 const MAX_REDIRECTS: u32 = 10;
 
-/// [`HttpClient`] over `ureq` with timeout and bounded redirects.
-/// `https_only` (L4-2): http solo se admite en loopback o cuando el caller
-/// autorizó el mirror no-TLS; lo demás es rechazo temprano tipo `NetDownload`.
+/// [`HttpClient`] over `ureq` with timeout and bounded redirects. `https_only`
+/// (L4-2): http is only supported in loopback or when the caller authorized
+/// the non-TLS mirror; the rest is early rejection type `NetDownload`.
 #[derive(Debug, Clone)]
 pub struct UreqHttpClient {
     timeout: Duration,
@@ -42,7 +42,7 @@ impl UreqHttpClient {
         }
     }
 
-    /// `https_only = false` ⇒ mirror http no-loopback autorizado por TUI.
+    /// `https_only = false` ⇒ non-loopback http mirror authorized by TUI.
     #[must_use]
     pub fn with_https_only(https_only: bool) -> Self {
         Self {
@@ -51,8 +51,8 @@ impl UreqHttpClient {
         }
     }
 
-    /// Rechazo temprano del esquema (guard del L4-2): https vale siempre;
-    /// http vale en loopback o con la autorización del mirror.
+    /// Early schema rejection (L4-2 guard): https is always valid; http
+    /// is valid in loopback or with the authorization of the mirror.
     fn transport_allowed(&self, url: &str) -> Result<(), WizardError> {
         let scheme = url
             .split_once("://")
@@ -67,9 +67,9 @@ impl UreqHttpClient {
     }
 
     fn agent(&self) -> ureq::Agent {
-        // timeout_global deliberado aquí: fetch_bytes solo lee respuestas de
-        // KB (sidecar, metadatos HF) donde el budget total no puede abortar
-        // una transferencia legítima a mitad de cuerpo.
+        // deliberate timeout_global here: fetch_bytes only reads KB
+        // responses (sidecar, HF metadata) where full budget cannot abort a
+        // legitimate mid-body transfer.
         let config = ureq::Agent::config_builder()
             .timeout_global(Some(self.timeout))
             .max_redirects(self.max_redirects)
@@ -77,8 +77,8 @@ impl UreqHttpClient {
         ureq::Agent::new_with_config(config)
     }
 
-    /// Agente de sonda: presupuesto corto, sin convertir statuses en error
-    /// (quien llama decide qué status cuenta).
+    /// Probe agent: short budget, without converting statuses into errors
+    /// (the caller decides which status counts).
     fn probe_agent(&self) -> ureq::Agent {
         let config = ureq::Agent::config_builder()
             .timeout_global(Some(PROBE_TIMEOUT))
@@ -100,8 +100,8 @@ impl UreqHttpClient {
     }
 }
 
-/// Cap RAM (L2-2): sidecar/HF metadata son respuestas de KB; un servidor
-/// malicioso no dicta la asignación. 1 MiB ⇒ margen x10.
+/// Cap RAM (L2-2): sidecar/HF metadata are KB responses; a malicious
+/// server does not dictate the allocation. 1 MiB ⇒ margin x10.
 const MAX_FETCH_BYTES: u64 = 1024 * 1024;
 
 fn read_capped(mut response: ureq::http::Response<ureq::Body>) -> Result<Vec<u8>, WizardError> {
@@ -132,7 +132,7 @@ fn map_fetch_error(error: FetchError) -> WizardError {
         FetchError::ChecksumMismatch { .. } | FetchError::BadChecksumFormat => {
             WizardError::PayloadCorrupt
         }
-        // Activo del servidor hostil, no del usuario: mismo código de asset.
+        // Asset from the hostile server, not from the user: same asset code.
         FetchError::TooLarge { .. } => WizardError::PayloadCorrupt,
         FetchError::Http(_) => WizardError::NetDownload,
         FetchError::Cancelled => WizardError::UserAborted,
@@ -163,10 +163,10 @@ fn map_io_error(error: &std::io::Error) -> WizardError {
 }
 
 impl UreqHttpClient {
-    /// B1: ¿existe el asset? HEAD con el presupuesto de `probe` (8 s).
-    /// `Ok(true)` = 2xx; `Ok(false)` = el servidor respondió pero no hay asset;
-    /// `Err(NetDownload)` = falló el transporte. El llamador decide el código
-    /// y el contexto; nunca se gasta el timeout de 120 s de una descarga real.
+    /// B1: does the asset exist? HEAD with the budget of `probe` (8 s).
+    /// `Ok(true)` = 2xx; `Ok(false)` = the server responded but there is no
+    /// asset; `Err(NetDownload)` = transport failed. The caller decides the
+    /// code and context; The 120 s timeout of a real download is never spent.
     pub fn probe_asset(&self, url: &str) -> Result<bool, WizardError> {
         self.transport_allowed(url)?;
         let response = self
@@ -213,7 +213,52 @@ impl HttpClient for UreqHttpClient {
         fetch_verified(url, dest, expected_sha256, Some(cancel)).map_err(map_fetch_error)
     }
 
-    /// R-offline-1: solo importa «¿hay red?», así que un 4xx/5xx es `Ok`.
+    /// F1.3: POST of the probe with explicit status (without converting it
+    /// to an error) and short budget of the caller. No redirects: a 3xx
+    /// never forwards the bearer to another origin. The token travels only
+    /// in memory.
+    fn post_bearer_json(
+        &self,
+        url: &str,
+        bearer: &str,
+        body: &str,
+        timeout: Duration,
+    ) -> Result<(u16, Vec<u8>), HttpPostError> {
+        self.transport_allowed(url)
+            .map_err(|_| HttpPostError::Network)?;
+        // Header save: ureq/http builder panics on invalid value; a key with
+        // checks/spaces is not a usable bearer.
+        if bearer.is_empty() || !bearer.bytes().all(|byte| (0x21..=0x7e).contains(&byte)) {
+            return Err(HttpPostError::Network);
+        }
+        let config = ureq::Agent::config_builder()
+            .timeout_global(Some(timeout))
+            .http_status_as_error(false)
+            .max_redirects(0)
+            .build();
+        let agent = ureq::Agent::new_with_config(config);
+        match agent
+            .post(url)
+            .header("Authorization", format!("Bearer {bearer}"))
+            .header("Content-Type", "application/json")
+            .send(body)
+        {
+            Ok(response) => {
+                let status = response.status().as_u16();
+                read_capped(response)
+                    .map(|bytes| (status, bytes))
+                    .map_err(|_| HttpPostError::Network)
+            }
+            Err(ureq::Error::Timeout(_)) => Err(HttpPostError::Timeout),
+            Err(ureq::Error::Io(io)) if io.kind() == ErrorKind::TimedOut => {
+                Err(HttpPostError::Timeout)
+            }
+            Err(_) => Err(HttpPostError::Network),
+        }
+    }
+
+    /// R-offline-1: only "is there network?" matters, so a 4xx/5xx is
+    /// `Ok`.
     fn probe(&self, url: &str) -> Result<(), WizardError> {
         self.transport_allowed(url)?;
         self.probe_agent()
@@ -305,8 +350,8 @@ mod tests {
         );
     }
 
-    /// L4-2 guard: https siempre; http loopback siempre; http no-loopback
-    /// solo con el mirror autorizado.
+    /// L4-2 guard: https always; loopback http always; non-loopback http
+    /// only with the authorized mirror.
     #[test]
     fn transport_guard_allows_https_and_loopback_http_only() {
         assert_eq!(

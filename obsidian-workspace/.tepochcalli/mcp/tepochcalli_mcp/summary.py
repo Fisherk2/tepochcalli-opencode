@@ -1,19 +1,19 @@
-"""El resumen de éxito del conversor (D36/M3): 5 claves leídas del fichero ESCRITO.
+"""The converter success summary (D36/M3): 5 keys read from the WRITTEN file.
 
-Contrato de wire congelado (spec-mcp-server §Tools del conversor): `written_to`,
-`source_uri`, `bytes`, `chars`, `preview` (≤500 caracteres) y `truncated` —
-solo cuando el preview se recortó. No hay clave `ok`: el resumen ES la
-confirmación y el fracaso es un payload `{error: …}`.
+Frozen wire contract (spec-mcp-server §Converter tools): `written_to`,
+`source_uri`, `bytes`, `chars`, `preview` (≤500 characters) and `truncated` —
+only when the preview was trimmed. There is no `ok` key: the summary IS the
+confirmation and failure is an `{error: …}` payload.
 
-Se construye desde el DISCO (`stat` para `bytes`; el texto decodificado en
-bloques para `chars` y `preview`), nunca desde el markdown en memoria: es lo que
-prueba que el fichero escrito es la fuente de verdad (mitigación OM-1 del
-ADR-009) y lo que mantiene la memoria acotada con documentos de hasta 100 MB.
+It is built from DISK (`stat` for `bytes`; the decoded text in
+blocks for `chars` and `preview`), never from the in-memory markdown: it is what
+proves the written file is the source of truth (mitigation OM-1 of
+ADR-009) and what keeps memory bounded with documents up to 100 MB.
 
-`serialize_budget` aplica el techo de 1 400 caracteres SERIALIZADOS (M3,
-≈200 tokens ES/EN): al pasarse recorta `preview` y marca `truncated`; el resto
-de claves jamás se toca. Usa el mismo `json.dumps(ensure_ascii=False)` que
-`tools.json_result`, así el presupuesto mide exactamente lo que viaja en
+`serialize_budget` applies the ceiling of 1,400 SERIALIZED characters (M3,
+≈200 ES/EN tokens): when exceeded it trims `preview` and marks `truncated`; the rest
+of the keys are never touched. It uses the same `json.dumps(ensure_ascii=False)` as
+`tools.json_result`, so the budget measures exactly what travels in
 `content[0].text`.
 """
 
@@ -24,21 +24,21 @@ from pathlib import Path
 from typing import Final
 
 PREVIEW_CHARS: Final = 500
-"""Tope del preview: el agente necesita reconocer el documento, no leerlo (D36)."""
+"""Preview cap: the agent needs to recognize the document, not read it (D36)."""
 
 SUMMARY_CHAR_CEILING: Final = 1400
-"""Techo del resumen serializado — M3 (≈200 tokens ES/EN con el estimador de `budget`)."""
+"""Serialized summary ceiling — M3 (≈200 ES/EN tokens with the `budget` estimator)."""
 
 SCAN_CHARS: Final = 64 * 1024
-"""Bloque de lectura en caracteres: acota la RAM aunque el documento pese 100 MB."""
+"""Read block in characters: bounds RAM even if the document weighs 100 MB."""
 
 
 def _scan_text(target: Path) -> tuple[int, str]:
-    """Cuenta caracteres y captura el preview a bloques, sin cargar el fichero.
+    """Count characters and captures the preview in blocks, without loading the file.
 
-    Modo texto (no binario) para heredar el mismo UTF-8 estricto y la misma
-    traducción de fin de línea que `Path.read_text`: `chars` y `preview` quedan
-    idénticos al contrato, también con multibyte o CRLF.
+    Text mode (not binary) to inherit the same strict UTF-8 and the same
+    line-ending translation as `Path.read_text`: `chars` and `preview` stay
+    identical to the contract, also with multibyte or CRLF.
     """
     parts: list[str] = []
     kept = 0
@@ -56,11 +56,11 @@ def _scan_text(target: Path) -> tuple[int, str]:
 def build_summary(
     target: Path, *, source_uri: str, vault_root: Path | None = None
 ) -> dict[str, object]:
-    """Resumen de 5 claves (orden fijo) leído del fichero ya escrito en `target`.
+    """5-key summary (fixed order) read from the already written file in `target`.
 
-    `vault_root` convierte `written_to` en la ruta relativa al vault que el wire
-    publica; sin él se reporta `target` tal cual. `truncated` aparece solo si el
-    texto excede `PREVIEW_CHARS` — el fichero completo sigue en disco.
+    `vault_root` turns `written_to` into the vault-relative path the wire
+    publishes; without it `target` is reported as-is. `truncated` appears only if the
+    text exceeds `PREVIEW_CHARS` — the full file stays on disk.
     """
     chars, preview = _scan_text(target)
     written_to = (
@@ -81,19 +81,19 @@ def build_summary(
 
 
 def serialize_budget(summary: dict[str, object]) -> str:
-    """JSON canónico del resumen, con `preview` recortado hasta caber en 1 400 caracteres.
+    """Canonical JSON of the summary, with `preview` trimmed to fit in 1,400 characters.
 
-    Solo se recorta `preview` (y se marca `truncated`): las demás claves son el
-    contrato. Un `preview` vacío que aún no cupiera se entrega igual — un
-    resumen incompleto nunca justifica romper la forma del payload.
+    Only `preview` is trimmed (and `truncated` marked): the remaining keys are the
+    contract. An empty `preview` that still did not fit is delivered anyway — an
+    incomplete summary never justifies breaking the payload shape.
     """
     text = json.dumps(summary, ensure_ascii=False)
     if len(text) <= SUMMARY_CHAR_CEILING:
         return text
     payload = {**summary, "truncated": True}
     preview = str(payload.get("preview", ""))
-    # El largo del JSON crece con cada carácter del preview: búsqueda binaria del
-    # prefijo más largo que cabe, en vez de re-serializar en cada recorte (O(n²)).
+    # The JSON length grows with each preview character: binary search for the
+    # longest fitting prefix, instead of re-serializing at each trim (O(n²)).
     low, high = 0, len(preview)
     while low < high:
         middle = (low + high + 1) // 2

@@ -206,9 +206,9 @@ fn forced_offline_install(target: &Path, payload: &Path) -> std::process::Comman
 #[test]
 fn install_offline_fails_at_i4_and_rolls_back_the_vault() {
     let (dir, target, payload) = install_fixture();
-    // Vault que YA existía: su nota es del usuario y debe sobrevivir.
+    // Vault that ALREADY existed: its note is the user's and must survive.
     std::fs::create_dir_all(&target).expect("vault preexistente");
-    std::fs::write(target.join("nota.md"), b"# nota del usuario\n").expect("nota del usuario");
+    std::fs::write(target.join("nota.md"), b"# nota del usuario\n").expect("user note");
     // The F4 state root is per user and must be private: keep the child away
     // from the developer's real `~/.local/state` (which may predate the check).
     let state = dir.path().join("state");
@@ -235,14 +235,14 @@ fn install_offline_fails_at_i4_and_rolls_back_the_vault() {
         stderr.contains("install: stage I4 failed") && stderr.contains("download failed"),
         "the failure must name I4 and the network cause, got:\n{stderr}"
     );
-    // R-offline-1 (T13) — hueco #11(b): con `--payload` local el preflight
-    // NO puede sondear (`payload_endpoint` ⇒ `None`). Si devolviera la
-    // release URL, el hijo moriría en el preámbulo con contexto `preflight`
-    // antes de I4: `stage I4` presente y `preflight` ausente lo discriminan
-    // (el exit 20 solo no basta — I4 muere con el mismo código).
+    // R-offline-1 (T13) — gap #11(b): with a local `--payload` the preflight
+    // CANNOT probe (`payload_endpoint` ⇒ `None`). If it returned the
+    // release URL, the child would die in the preamble with `preflight` context
+    // before I4: `stage I4` present and `preflight` absent discriminate it
+    // (exit 20 alone is not enough — I4 dies with the same code).
     assert!(
         stderr.contains("stage I4") && !stderr.contains("preflight"),
-        "local payload ⇒ sin sonda; el fallo es de I4 y nunca del preflight, got:\n{stderr}"
+        "local payload ⇒ no probe; the failure is I4's and never the preflight's, got:\n{stderr}"
     );
     for wrong in ["disk", "espacio"] {
         assert!(
@@ -254,20 +254,20 @@ fn install_offline_fails_at_i4_and_rolls_back_the_vault() {
         stderr.contains("rollback applied"),
         "the failure must confirm the rollback, got:\n{stderr}"
     );
-    // R-offline-3: el contenido del usuario queda intacto, el payload y el
-    // runtime que creó esta corrida se revierten.
+    // R-offline-3: user content stays intact, the payload and the
+    // runtime created by this run are rolled back.
     assert_eq!(
-        std::fs::read(target.join("nota.md")).expect("nota tras el rollback"),
+        std::fs::read(target.join("nota.md")).expect("note after the rollback"),
         b"# nota del usuario\n",
-        "los ficheros del usuario no se tocan"
+        "the user's files are not touched"
     );
     assert!(
         !target.join(".tepochcalli").exists(),
-        "el runtime creado por esta corrida se revierte"
+        "the runtime created by this run is rolled back"
     );
     assert!(
         !target.join("00-resources").exists(),
-        "el payload/placeholders de I1 se revierten"
+        "the I1 payload/placeholders are rolled back"
     );
 }
 

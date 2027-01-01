@@ -30,7 +30,7 @@ permissions:
     resource: "nezahualcoyotl"
     effect: deny
   - action: subagent
-    resource: "itzamna"
+    resource: "kukulkan"
     effect: deny
   - action: subagent
     resource: "chilam"

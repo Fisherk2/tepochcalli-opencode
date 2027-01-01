@@ -102,11 +102,12 @@ pub(super) fn allocate_dir(base: &Path) -> Result<PathBuf, WizardError> {
 
 /// Clean staging dir in the vault, after discarding stale ones; `-N` covers a concurrent run.
 ///
-/// Invariante: UNA corrida por vault (no hay lock de proceso, y el cut no lo
-/// añade). `clear_stale` borra todo `.tepochcalli-staging[-N]` del vault —
-/// incluido el de otra corrida —, así que dos corridas simultáneas sobre el
-/// mismo vault se pisan: el sufijo `-N` solo cubre un `.tepochcalli-staging`
-/// que reaparezca entre `clear_stale` y `allocate_dir`, no la concurrencia.
+/// Invariant: ONE run per vault (there is no process lock, and the cut does
+/// not add it). `clear_stale` clears all `.tepochcalli-staging[-N]` from the
+/// vault — including that of another run — so two simultaneous runs on the
+/// same vault are stepped on: the `-N` suffix only covers a
+/// `.tepochcalli-staging` that reappears between `clear_stale` and
+/// `allocate_dir`, not concurrency.
 pub fn open(vault: &Path) -> Result<PathBuf, WizardError> {
     clear_stale(vault)?;
     allocate_dir(&vault.join(STAGING_DIR))
@@ -123,8 +124,9 @@ pub fn close(staging: &Path) -> Result<(), WizardError> {
 /// Validate that the staged tree is a real directory with no symlink entry.
 /// The payload walker already skips symlinks; this is a last gate for the
 /// callers that publish scope by scope (Update: all scopes before the first
-/// `rename`). [`publish`] no necesita llamarla: su `collect_files` hace esta
-/// misma pasada y rechaza lo mismo ANTES de publicar nada.
+/// `rename`). [`publish`] does not need to be called: your `collect_files`
+/// does this same pass and rejects the same thing BEFORE publishing
+/// anything.
 pub fn validate(staging: &Path) -> Result<(), WizardError> {
     let meta = fs::symlink_metadata(staging).map_err(|_| WizardError::PayloadCorrupt)?;
     if meta.file_type().is_symlink() || !meta.is_dir() {
@@ -265,9 +267,9 @@ fn collect_files(
     Ok(())
 }
 
-/// Entradas gestionadas por el payload (ADR-024 §3): `.tepochcalli/**` y
-/// `.opencode/**`. Solo aquí un re-install pisa lo existente; `opencode.json`
-/// queda fuera porque I1 lo fusiona por clave (`merge_mcp_config`), no en crudo.
+/// Entries managed by the payload (ADR-024 §3): `.tepochcalli/**` and
+/// `.opencode/**`. Only here a re-install steps on the existing; `opencode.json`
+/// is left out because I1 merges it by key (`merge_mcp_config`), not raw.
 fn is_managed_entry(rel: &Path) -> bool {
     matches!(rel.components().next(), Some(Component::Normal(name))
         if name == OsStr::new(".tepochcalli") || name == OsStr::new(".opencode"))
@@ -302,13 +304,13 @@ fn reject_symlink_ancestors(root: &Path, rel: &Path) -> Result<(), WizardError> 
     Ok(())
 }
 
-/// Verifica (y crea) un directorio destino UNA vez por corrida: con el padre
-/// ya verificado basta el último componente; si no, la cadena completa.
-/// Antes: 1 `stat` por componente y por fichero (~7k para 836 ficheros, en
-/// NTFS-3G son segundos) y un `create_dir_all` por fichero.
-// shortcut: TOCTOU entre esta verificación y el `rename` del fichero (antes
-// se repetía por entrada) — una corrida por vault; revisar si el vault pasa a
-// multi-usuario o multi-corrida.
+/// Verifies (and creates) a destination directory ONCE per run: with the
+/// parent already verified, the last component is enough; if not, the complete
+/// chain. Before: 1 `stat` per component and per file (~7k for 836 files, in
+/// NTFS-3G it is seconds) and one `create_dir_all` per file. shortcut: TOCTOU
+/// between this check and the file's `rename` (previously it was repeated per
+/// entry) — one run per vault; Check if the vault goes multi-user or
+/// multi-run.
 fn ensure_dir(root: &Path, rel: &Path, verified: &mut HashSet<PathBuf>) -> Result<(), WizardError> {
     let target = join_checked(root, rel)?;
     if verified.contains(&target) {
@@ -329,7 +331,7 @@ fn ensure_dir(root: &Path, rel: &Path, verified: &mut HashSet<PathBuf>) -> Resul
     Ok(())
 }
 
-/// `true` si `path` existe como enlace; un `Err` de lectura es corrupción.
+/// `true` if `path` exists as a link; a reading `Err` is corruption.
 fn is_symlink(path: &Path) -> Result<bool, WizardError> {
     match fs::symlink_metadata(path) {
         Ok(meta) => Ok(meta.file_type().is_symlink()),
@@ -338,8 +340,8 @@ fn is_symlink(path: &Path) -> Result<bool, WizardError> {
     }
 }
 
-/// El destino del fichero tampoco puede ser un enlace ya existente: en Unix
-/// `rename` sustituiría el enlace, pero un colgante lo escribiría fuera.
+/// The destination of the file cannot be an existing link either: on Unix
+/// `rename` would replace the link, but a dangling would write it out.
 fn reject_symlink_target(target: &Path) -> Result<(), WizardError> {
     if is_symlink(target)? {
         return Err(WizardError::PayloadCorrupt);
@@ -370,9 +372,9 @@ mod tests {
         assert!(!is_staging_name(OsStr::new(".tepochcalli")));
     }
 
-    /// ADR-024 §3: dentro de las entradas gestionadas (`.tepochcalli/`,
-    /// `.opencode/`) gana el payload en conflicto de ruta exacta; todo lo demás
-    /// se crea solo si falta, y los extras del usuario nunca se enumeran.
+    /// ADR-024 §3: inside the managed entries (`.tepochcalli/`,
+    /// `.opencode/`) the payload wins on exact-path conflict; everything else
+    /// is only created if missing, and user extras are never enumerated.
     #[test]
     fn merge_publish_repairs_managed_entries_and_skips_the_rest() {
         let vault = tempfile::tempdir().expect("vault");
@@ -400,7 +402,7 @@ mod tests {
         assert_eq!(
             std::fs::read(user.join(".opencode/mi-skill/SKILL.md")).expect("extra"),
             b"extra",
-            "un extra del usuario sin contrafigura en el payload sobrevive"
+            "a user extra with no payload counterpart survives"
         );
         assert_eq!(
             std::fs::read(user.join("AGENTS.md")).expect("agents"),
@@ -414,8 +416,8 @@ mod tests {
         assert_eq!(report.skipped.len(), 2);
     }
 
-    /// `opencode.json` no se publica en crudo: I1 lo fusiona por clave después
-    /// (`merge_mcp_config`), así que un conflicto aquí se salta.
+    /// `opencode.json` is not published raw: I1 merges it by key afterwards
+    /// (`merge_mcp_config`), so a conflict here is skipped.
     #[test]
     fn merge_publish_leaves_opencode_json_to_the_key_merge() {
         let vault = tempfile::tempdir().expect("vault");

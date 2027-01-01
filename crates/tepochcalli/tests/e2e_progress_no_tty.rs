@@ -1,8 +1,8 @@
-//! La barra degradada corre en un proceso sin TTY (stderr/stdout capturados):
-//! las líneas llegan, pero ninguna secuencia ANSI. El hijo es este mismo test
-//! con un filtro exacto; así se ejerce la costura real sin depender de `setsid`.
+//! The degraded bar runs in a process with no TTY (captured stderr/stdout):
+//! the lines arrive, but no ANSI sequence. The child is this same test
+//! with an exact filter; thus the real seam is exercised without depending on `setsid`.
 
-#[cfg(target_os = "linux")] // el gate de migración declara Windows/macOS como deuda
+#[cfg(target_os = "linux")] // the migration gate declares Windows/macOS as debt
 #[test]
 fn progress_sin_terminal_la_barra_imprime_texto_plano_y_cero_ansi() {
     use tepochcalli::ports::Ui;
@@ -26,34 +26,37 @@ fn progress_sin_terminal_la_barra_imprime_texto_plano_y_cero_ansi() {
             progress.advance();
             ran = true;
         });
-        assert!(ran, "el trabajo corre sin terminal");
+        assert!(ran, "the work runs with no terminal");
         println!("WORK_RAN");
         return;
     }
 
-    let exe = std::env::current_exe().expect("ruta del binario de tests");
+    let exe = std::env::current_exe().expect("path of the test binary");
     let out = std::process::Command::new(exe)
         .args([FILTER, "--exact", "--nocapture"])
         .env(CHILD, "1")
         .stdin(std::process::Stdio::null())
         .output()
-        .expect("hijo sin TTY");
+        .expect("child with no TTY");
 
     assert!(
         out.status.success(),
-        "el hijo debe degradar sin paniquear:\nstderr: {}",
+        "the child must degrade without panicking:\nstderr: {}",
         String::from_utf8_lossy(&out.stderr)
     );
     let stdout = String::from_utf8_lossy(&out.stdout);
     let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(stdout.contains("WORK_RAN"), "work() no corrió: {stdout}");
-    assert!(stderr.contains("2/2"), "faltan los hitos: {stderr}");
+    assert!(stdout.contains("WORK_RAN"), "work() did not run: {stdout}");
+    assert!(
+        stderr.contains("2/2"),
+        "the milestones are missing: {stderr}"
+    );
     assert!(
         stderr.contains("ETA —"),
-        "sin declaración no hay cifra: {stderr}"
+        "with no declaration there is no figure: {stderr}"
     );
     assert!(
         !stderr.contains('\u{1b}'),
-        "sin TTY, cero secuencias ANSI: {stderr:?}"
+        "with no TTY, zero ANSI sequences: {stderr:?}"
     );
 }

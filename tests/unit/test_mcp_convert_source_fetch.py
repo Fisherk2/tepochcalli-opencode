@@ -1,21 +1,21 @@
-"""W-02 (review 5-ejes): prefetch del conversor con guard SSRF por hop (unit).
+"""W-02 (5-axis review): converter prefetch with per-hop SSRF guard (unit).
 
-`convert_source` deja de pasar el URI crudo a markitdown (redirects automáticos
-a ciegas): fetch propio con `requests` (`allow_redirects=False`,
-`timeout=(10, 60)`) y re-validación SSRF de cada hop — un redirect hacia la
-red interna sube `paths.VaultPathError` ⇒ `VALIDATION_ERROR` en el handler.
+`convert_source` stops passing the raw URI to markitdown (blind automatic redirects):
+own fetch with `requests` (`allow_redirects=False`,
+`timeout=(10, 60)`) and per-hop SSRF revalidation — a redirect towards the
+internal network raises `paths.VaultPathError` ⇒ `VALIDATION_ERROR` in the handler.
 
-Casos con stub HTTP local (`127.0.0.1`), asiento sobre el guard REAL de
-`paths._deny_internal_host` — el fixture solo lo vuelve permisivo para el
-loopback, que es la única frontera de estos tests (localhost es su oficio
-aquí): un guard real que deniegue `127.0.0.1` haría imposible probar en
-máquina local el CAMINO del conversor (la denegación de hosts internos
-propiamente dicha ya vive en `test_mcp_paths.py`):
+Cases with a local HTTP stub (`127.0.0.1`), seated over the REAL guard of
+`paths._deny_internal_host` — the fixture only makes it permissive for
+loopback, the only boundary of these tests (localhost is its job
+here): a real guard denying `127.0.0.1` would make it impossible to prove on a
+local machine the converter's PATH (internal-host denial itself
+lives in `test_mcp_paths.py`):
 
-* (a) redirect a interno ⇒ rechazo ANTES de conectar a `_METADATA_URL` (que es
-  una constante, no un servidor montado);
-* (b) hop legítimo ⇒ convierte (el `Response` llega a markitdown);
-* (c) sin respuesta (timeout) ⇒ no cuelga (stub que lanza `requests.Timeout`).
+* (a) redirect to an internal address ⇒ rejection BEFORE connecting to `_METADATA_URL` (which is
+a constant, not a mounted server);
+* (b) legitimate hop ⇒ converts (the `Response` reaches markitdown);
+* (c) no response (timeout) ⇒ does not hang (a stub raising `requests.Timeout`).
 """
 
 from __future__ import annotations
@@ -30,21 +30,21 @@ import requests
 from tepochcalli_mcp import convert, paths
 
 _CONTENT = b"linea de datos\notra linea\n"
-"""Body plano que el stub sirve; markitdown lo reproduce tal cual (text/plain)."""
+"""Plain body the stub serves; markitdown reproduces it as-is (text/plain)."""
 
 _METADATA_URL = "http://169.254.169.254/latest/meta-data"
-"""Destino interno clásico (cloud metadata): constante de test, JAMÁS se conecta."""
+"""Classic internal destination (cloud metadata): test constant, NEVER connected to."""
 
 _LOCAL_HOSTS = ("127.0.0.1", "localhost")
 
 
 class _SourceHandler(http.server.BaseHTTPRequestHandler):
-    """Servidor de test: corpus `text/plain`, o 302 → constante del caso."""
+    """Test server: `text/plain` corpus, or 302 → the case's constant."""
 
     redirect_to: str | None = None
 
-    def do_GET(self) -> None:  # noqa: N802 (nombre de la API del stdlib)
-        """Sirve un 302 (si el caso configura destino) o el corpus plano."""
+    def do_GET(self) -> None:  # noqa: N802 (stdlib API name)
+        """Serve a 302 (if the case configures a destination) or the plain corpus."""
         if type(self).redirect_to is not None:
             self.send_response(302)
             self.send_header("Location", type(self).redirect_to)
@@ -57,11 +57,11 @@ class _SourceHandler(http.server.BaseHTTPRequestHandler):
             self.wfile.write(_CONTENT)
 
     def log_message(self, *args: object) -> None:
-        """Silencio: el access log del stub no es salida de los tests."""
+        """Silence: the stub's access log is not test output."""
 
 
 def _make_server(redirect_to: str | None) -> http.server.HTTPServer:
-    """Servidor efímero en 127.0.0.1 con el comportamiento del caso."""
+    """Ephemeral server on 127.0.0.1 with the case's behaviour."""
     handler = type("Handler", (_SourceHandler,), {"redirect_to": redirect_to})
     server = http.server.HTTPServer(("127.0.0.1", 0), handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -70,7 +70,7 @@ def _make_server(redirect_to: str | None) -> http.server.HTTPServer:
 
 @pytest.fixture()
 def allow_localhost_guard(monkeypatch: pytest.MonkeyPatch) -> None:
-    """El guard REAL de `paths`, tolerando el loopback del stub (solo aquí)."""
+    """Install the REAL `paths` guard, tolerating the stub's loopback (only here)."""
     real = paths._deny_internal_host
 
     def permissive_for_loopback(url: str) -> None:
@@ -83,7 +83,7 @@ def allow_localhost_guard(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.fixture()
 def plain_url(allow_localhost_guard: None) -> Iterator[str]:
-    """URL base de un stub que entrega `_CONTENT` como `text/plain`."""
+    """Provide the base URL of a stub delivering `_CONTENT` as `text/plain`."""
     server = _make_server(None)
     try:
         yield f"http://127.0.0.1:{server.server_port}/paper.txt"
@@ -95,11 +95,11 @@ def plain_url(allow_localhost_guard: None) -> Iterator[str]:
 def test_a_redirect_to_an_internal_address_is_rejected_before_connecting(
     allow_localhost_guard: None,
 ) -> None:
-    """(a) 127.0.0.1 → 302 → `169.254.169.254` ⇒ `VaultPathError`, validado por hop.
+    """(a) 127.0.0.1 → 302 → `169.254.169.254` ⇒ `VaultPathError`, validated per hop.
 
-    El destino interno es una CONSTANTE: si el guard corriera DESPUÉS del
-    fetch (o solo en hop 1), el write del test intentaría conectar. Guard por
-    hop = el mismo criterio del borde, aplicado a lo que RESUELVE el redirect.
+    The internal destination is a CONSTANT: if the guard ran AFTER the
+    fetch (or only at hop 1), the test's write would attempt to connect. Per-hop
+    guard = the edge's same criterion, applied to what the redirect RESOLVES.
     """
     server = _make_server(_METADATA_URL)
     try:
@@ -112,19 +112,19 @@ def test_a_redirect_to_an_internal_address_is_rejected_before_connecting(
 
 
 def test_b_no_redirect_converts_the_body_via_the_response(plain_url: str) -> None:
-    """(b) hop legítimo ⇒ el markdown trae el cuerpo y el frontmatter trazable."""
+    """(b) legitimate hop ⇒ the markdown carries the body and the traceable frontmatter."""
     markdown = convert.convert_source(plain_url)
 
     assert "linea de datos" in markdown
     assert "otra linea" in markdown
-    assert markdown.startswith("---\nsource_uri: "), "el frontmatter de trazabilidad sigue"
+    assert markdown.startswith("---\nsource_uri: "), "the traceability frontmatter stays"
     assert "converted_at:" in markdown
 
 
 def test_c_no_response_times_out_without_hanging(
     allow_localhost_guard: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """(c) el fetch con timeout no queda colgado ante una fuente sin respuesta."""
+    """(c) the timed-out fetch does not hang before a non-responding source."""
 
     def sleepy(*args: object, **kwargs: object) -> None:
         raise requests.exceptions.ConnectTimeout("sin respuesta (stub)")

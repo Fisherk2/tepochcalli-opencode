@@ -19,7 +19,7 @@ def test_package_imports_and_exports_version() -> None:
 
 
 def test_payload_and_mcp_versions_match() -> None:
-    """Ambas versiones importadas coinciden con `[project].version` del payload."""
+    """Both imported versions match the payload's `[project].version`."""
     with (PAYLOAD / "pyproject.toml").open("rb") as fh:
         version = tomllib.load(fh)["project"]["version"]
     assert tepochcalli_flow.__version__ == version

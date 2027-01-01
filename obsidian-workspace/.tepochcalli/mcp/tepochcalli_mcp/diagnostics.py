@@ -1,21 +1,21 @@
-"""Diagnóstico de configuración del server: problemas visibles en la primera llamada.
+"""Server configuration diagnosis: problems visible on the first call.
 
-Hoy una clave mal escrita en `opencode.json` → `environment` se ignoraba en
-silencio y un `INDEXER_DIR` inexistente solo estallaba al indexar; `rag_status`
-publicaba `config.valid: true`. Este módulo hace visible el error SIN indexar:
-`config_problems` revisa el entorno de la config (raíz contractual, `MODEL_DIR`,
-cada raíz de `Config.indexer_roots`, `TEPOCHCALLI_TOP_K`) y `unknown_env` caza nombres que
-PARECEN nuestros y no lo son (`INDEXER_DRI`, `TEPOCHALLI_ROOT`…).
+Until today a mistyped key in `opencode.json` → `environment` was silently ignored
+and a nonexistent `INDEXER_DIR` only blew up when indexing; `rag_status`
+published `config.valid: true`. This module makes the error visible WITHOUT indexing:
+`config_problems` reviews the config environment (contract root, `MODEL_DIR`,
+each root of `Config.indexer_roots`, `TEPOCHCALLI_TOP_K`) and `unknown_env` hunts names that
+LOOK like ours and are not (`INDEXER_DRI`, `TEPOCHALLI_ROOT`…).
 
-Los mensajes son cortos (≤80 chars) y planos: el bloque `config` de
-`rag_status` tiene un presupuesto de <220 tokens (spec-mcp-server §Presupuesto,
-ADR-025).
-El tope de 3 elementos —el último es `… y N más`— evita que una config muy rota
-hinche el payload; el contador sale del propio `len`, sin claves nuevas.
+Messages are short (≤80 chars) and plain: the `config` block of
+`rag_status` has a budget of <250 tokens (spec-mcp-server §Budget,
+ADR-030).
+The cap of 3 elements —the last one is `… and N more`— prevents a very broken config
+from inflating the payload; the counter comes from its own `len`, with no new keys.
 
-Reutiliza `paths.validate_input_path` (misma frontera B′ que `index_refresh`):
-aquí se recogen TODAS las raíces malas, no solo la primera — el borde de
-`index_refresh` es fail-fast por diseño (D65), esto es diagnóstico.
+Reuses `paths.validate_input_path` (same B′ boundary as `index_refresh`):
+here ALL bad roots are collected, not just the first — the edge of
+`index_refresh` is fail-fast by design (D65), this is diagnosis.
 """
 
 from __future__ import annotations
@@ -38,18 +38,18 @@ from tepochcalli_flow.config import (
 from tepochcalli_mcp import budget, paths
 
 PROBLEM_LIMIT: Final = 3
-"""Máximo de elementos por lista (el último es el contador `… y N más`)."""
+"""Maximum elements per list (the last one is the counter `… and N more`)."""
 
 
 @dataclass(frozen=True, slots=True)
 class Problem:
-    """Problema de entorno con su severidad declarada en el ORIGEN, no en el texto.
+    """Environment problem with its severity declared at the ORIGIN, not in the text.
 
-    `blocking=True` invalida `config.valid`; `blocking=False` es un AVISO que
-    se publica igual en `problems` pero no invalida (spec §Enmienda 2026-12-07:
-    `MODEL_DIR` aceptado dentro del vault pero fuera de `.tepochcalli/`). Quien
-    construye el `Problem` decide la severidad: reescribir `message` no la
-    cambia ni altera `config.valid`.
+    `blocking=True` invalidates `config.valid`; `blocking=False` is a WARNING that
+    is published anyway in `problems` but does not invalidate (spec §2026-12-07 amendment:
+    `MODEL_DIR` accepted inside the vault but outside of `.tepochcalli/`). Whoever
+    builds the `Problem` decides the severity: rewriting `message` does not
+    change it nor alter `config.valid`.
     """
 
     message: str
@@ -57,34 +57,34 @@ class Problem:
 
 
 _CONTRACT_ROOT_ENV: Final = "TEPOCHCALLI_ROOT"
-"""Nombre de la raíz del vault en el contrato MCP (`opencode.json` → `environment`)."""
+"""Name of the vault root in the MCP contract (`opencode.json` → `environment`)."""
 
 KNOWN_ENV: Final = frozenset(
     {
         _CONTRACT_ROOT_ENV,
-        "TEPOCHCALLI_VAULT_ROOT",  # nombre del flow (traducido por `_vault_root`)
+        "TEPOCHCALLI_VAULT_ROOT",  # flow name (translated by `_vault_root`)
         "INDEXER_DIR",
         TOP_K_ENV,
-        MODEL_DIR_ENV,  # destino canónico de modelos (ADR-023 §4.3)
-        "TEPOCHCALLI_EMBED_API_KEY",  # default de `EmbeddingConfig.api_key_env`
+        MODEL_DIR_ENV,  # canonical model destination (ADR-023 §4.3)
+        "TEPOCHCALLI_EMBED_API_KEY",  # default of `EmbeddingConfig.env_name_api_key`
     }
 )
-"""Variables que el sistema SÍ lee; `unknown_env` no las reporta."""
+"""Variables the system DOES read; `unknown_env` does not report them."""
 
 
 def config_problems(config: Config, vault_root: Path) -> tuple[Problem, ...]:
-    """Problemas de configuración visibles en `rag_status.config.problems`.
+    """Return the configuration problems visible in `rag_status.config.problems`.
 
-    Orden: raíz contractual, `MODEL_DIR`, cada raíz de `INDEXER_DIR`, default
-    de `top_k`. `TEPOCHCALLI_ROOT` solo se juzga si está presente (sin él el
-    vault es el cwd del harness); una raíz que es un FICHERO es válida (D46).
-    Tope 3. Cada entrada lleva su `blocking` desde el origen.
+    Order: contract root, `MODEL_DIR`, each root of `INDEXER_DIR`, `top_k`
+    default. `TEPOCHCALLI_ROOT` is only judged if present (without it the
+    vault is the harness cwd); a root that is a FILE is valid (D46).
+    Cap 3. Each entry carries its `blocking` from the origin.
     """
     problems: list[Problem] = []
     contract_root = os.environ.get(_CONTRACT_ROOT_ENV)
     if contract_root is not None and not Path(contract_root).is_dir():
         problems.append(
-            Problem(f"TEPOCHCALLI_ROOT: {contract_root!r} no existe o no es un directorio")
+            Problem(f"TEPOCHCALLI_ROOT: {contract_root!r} does not exist or is not a directory")
         )
     problems.extend(model_dir_problems(vault_root))
     for root in config.indexer_roots:
@@ -101,21 +101,21 @@ def config_problems(config: Config, vault_root: Path) -> tuple[Problem, ...]:
         if value is None or not (budget.TOP_K_MIN <= value <= budget.TOP_K_MAX):
             problems.append(
                 Problem(
-                    f"TEPOCHCALLI_TOP_K: {top_k!r} fuera de "
-                    f"[{budget.TOP_K_MIN},{budget.TOP_K_MAX}] (se usa 5)"
+                    f"TEPOCHCALLI_TOP_K: {top_k!r} outside "
+                    f"[{budget.TOP_K_MIN},{budget.TOP_K_MAX}] (5 is used)"
                 )
             )
     return _cap_problems(problems)
 
 
 def model_dir_problems(vault_root: Path) -> tuple[Problem, ...]:
-    """Problemas de `MODEL_DIR` visibles en `rag_status.config.problems` (S1.3).
+    """`MODEL_DIR` problems visible in `rag_status.config.problems` (S1.3).
 
-    Sin la variable ⇒ `()` (el default canónico siempre vale). `..`/ruta
-    inválida/symlink que escapa ⇒ `Problem(blocking=True)` con semántica
-    `VALIDATION_ERROR` (el borde lo rechaza antes del primer escrito); dentro
-    del vault pero fuera de `.tepochcalli/` ⇒ `Problem(blocking=False)`: se
-    publica como aviso y la operación continúa sin invalidar `config.valid`.
+    Without the variable ⇒ `()` (the canonical default is always fine). `..`/invalid path/
+    escaping symlink ⇒ `Problem(blocking=True)` with
+    `VALIDATION_ERROR` semantics (the edge rejects it before the first write); inside
+    the vault but outside `.tepochcalli/` ⇒ `Problem(blocking=False)`: it is
+    published as a warning and the operation continues without invalidating `config.valid`.
     """
     raw = os.environ.get(MODEL_DIR_ENV)
     if raw is None or not raw.strip():
@@ -123,25 +123,25 @@ def model_dir_problems(vault_root: Path) -> tuple[Problem, ...]:
     try:
         resolved = resolve_models_dir(vault_root)
     except ModelDirError:
-        return (Problem(f"MODEL_DIR: fuera del vault: {raw.strip()!r} (VALIDATION_ERROR)"),)
+        return (Problem(f"MODEL_DIR: outside the vault: {raw.strip()!r} (VALIDATION_ERROR)"),)
     if not is_under_runtime(resolved, vault_root):
         return (
             Problem(
-                f"MODEL_DIR: {raw.strip()!r} fuera de .tepochcalli/ (se usa igual)", blocking=False
+                f"MODEL_DIR: {raw.strip()!r} is outside .tepochcalli/ (used anyway)", blocking=False
             ),
         )
     return ()
 
 
 def display_model_dir(models_dir: Path, vault_root: Path) -> str:
-    """Forma corta vault-relativa de `models_dir` para `rag_status.config` (S1).
+    """Short vault-relative form of `models_dir` for `rag_status.config` (S1).
 
-    Decisión del dueño: publicar relativo corto, no el absoluto. Si la ruta
-    cuelga del runtime del vault (`is_under_runtime`) se publica relativa a la
-    raíz del vault — default canónico ⇒ `.tepochcalli/models` —; si no,
-    absoluta. El escape fuera del vault nunca llega aquí con un `Config` real
-    (`load_config` lanza `ModelDirError` antes); un `Config` construido a mano
-    fuera del vault se publica absoluto, igual que entró.
+    Owner decision: publish short relative, not absolute. If the path
+    hangs from the vault runtime (`is_under_runtime`) it is published relative to the
+    vault root — canonical default ⇒ `.tepochcalli/models` —; otherwise,
+    absolute. Escape outside the vault never arrives here with a real `Config`
+    (`load_config` raises `ModelDirError` before); a hand-built `Config`
+    outside the vault is published absolute, just as it came in.
     """
     if is_under_runtime(models_dir, vault_root):
         return models_dir.relative_to(vault_root.resolve()).as_posix()
@@ -149,12 +149,12 @@ def display_model_dir(models_dir: Path, vault_root: Path) -> str:
 
 
 def unknown_env(environ: Mapping[str, str]) -> tuple[str, ...]:
-    """Nombres que PARECEN nuestras variables y no están en `KNOWN_ENV`.
+    """Names that LOOK like our variables and are not in `KNOWN_ENV`.
 
-    Puro: recibe el mapping (no lee `os.environ`) para que el test fije el
-    entorno. Criterio: empieza por `TEPOCH` —cubre `TEPOCHCALLI_` y el typo
-    `TEPOCHALLI_`, que es justo el que se cuela— o contiene `INDEXER`
-    (case-insensitive). Orden alfabético y tope 3.
+    Pure: receives the mapping (does not read `os.environ`) so the test pins the
+    environment. Criterion: starts with `TEPOCH` —covers `TEPOCHCALLI_` and the typo
+    `TEPOCHALLI_`, which is exactly the one that slips in— or contains `INDEXER`
+    (case-insensitive). Alphabetical order and cap 3.
     """
     suspects = sorted(
         name
@@ -165,33 +165,33 @@ def unknown_env(environ: Mapping[str, str]) -> tuple[str, ...]:
 
 
 def _root_problem(root: str, exc: paths.VaultPathError) -> str:
-    """Mensaje corto de una raíz rechazada, con la sugerencia si la hay (D64)."""
+    """Short message of a rejected root, with the suggestion if there is one (D64)."""
     details = exc.details or {}
     if details.get("exists") is False:
         suggestions = details.get("suggestions")
         first = suggestions[0] if isinstance(suggestions, list) and suggestions else None
-        hint = f" (¿{first!r}?)" if first is not None else ""
-        return f"INDEXER_DIR: {root!r} no existe{hint}"
-    return f"INDEXER_DIR: fuera del vault: {root!r}"
+        hint = f" (did you mean {first!r}?)" if first is not None else ""
+        return f"INDEXER_DIR: {root!r} does not exist{hint}"
+    return f"INDEXER_DIR: outside the vault: {root!r}"
 
 
 def _cap_problems(problems: list[Problem]) -> tuple[Problem, ...]:
-    """Recorta a `PROBLEM_LIMIT`; con más, el último elemento cuenta el resto.
+    """Trims to `PROBLEM_LIMIT`; with more, the last element counts the rest.
 
-    El contador es `blocking=True`: solo aparece con ≥3 problemas y el único
-    aviso posible (`MODEL_DIR` fuera de `.tepochcalli/`) va siempre en los dos
-    primeros puestos por el orden de `config_problems`, así que la cola solo
-    contiene bloqueantes. `shortcut: contador siempre bloqueante, revisar si
-    aparece un segundo tipo de aviso en la cola.
+    The counter is `blocking=True`: it only appears with ≥3 problems and the only
+    possible warning (`MODEL_DIR` outside `.tepochcalli/`) always goes in the first two
+    positions by the order of `config_problems`, so the tail only
+    contains blockers. `shortcut: counter always blocking, revisit if
+    a second warning type appears in the tail.
     """
     if len(problems) <= PROBLEM_LIMIT:
         return tuple(problems)
     more = len(problems) - (PROBLEM_LIMIT - 1)
-    return (*problems[: PROBLEM_LIMIT - 1], Problem(f"… y {more} más"))
+    return (*problems[: PROBLEM_LIMIT - 1], Problem(f"… and {more} more"))
 
 
 def _capped(messages: list[str]) -> tuple[str, ...]:
-    """Recorta a `PROBLEM_LIMIT`; con más, el último elemento cuenta el resto."""
+    """Trims to `PROBLEM_LIMIT`; with more, the last element counts the rest."""
     if len(messages) <= PROBLEM_LIMIT:
         return tuple(messages)
-    return (*messages[: PROBLEM_LIMIT - 1], f"… y {len(messages) - (PROBLEM_LIMIT - 1)} más")
+    return (*messages[: PROBLEM_LIMIT - 1], f"… and {len(messages) - (PROBLEM_LIMIT - 1)} more")

@@ -39,7 +39,7 @@ Do not inline syntax in this guide. Always load the skill for current syntax.
 
 - MUST **Load** `obsidian-markdown` and `obsidian-vault` for every vault write.
 - **Load** `markdown-mermaid-writing` only when diagrams are needed.
-- **Load** `math-typesetting-guide` only when LaTeX sintax is needed.
+- **Load** `latex-document-skill` only when LaTeX sintax is needed.
 
 ## 4. Frontmatter Contract
 

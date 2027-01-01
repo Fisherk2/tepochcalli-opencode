@@ -1,8 +1,8 @@
 //! Shared flow-CLI subprocess trunk: every stage that talks to
-//! `tepochcalli_flow` (I5 gate, the metadata probe and reindex refreshes)
-//! convenes here (was: five hand-copied interpreter/env/status blocks — H1:
-//! only the retired swap and phase7 carried the interpreter guard). I1 no
-//! longer spawns Python at all.
+//! `tepochcalli_flow` (I5 gate and the metadata probe) agrees here (was:
+//! five hand-copied interpreter/env/status blocks — H1: only the retired
+//! swap and phase7 carried the interpreter guard). I1 no longer spawns
+//! Python at all.
 //!
 //! The caller keeps its parser and its locals; only the spawn trunk is
 //! shared. `HF_TOKEN` travels only in the child env, never logged.
@@ -17,33 +17,30 @@ use super::installer::{venv_python, RUNTIME_DIR, VENV_DIR_NAME};
 
 /// Model cache dir, sandboxed under the vault via `HF_HOME` (shared by the
 /// I2 download, I5 gate and C2 download: fetched once, reused every pass).
-/// `pub(super)`: I2 deriva de aquí el path estable del snapshot.
+/// `pub(super)`: I2 derives the stable path of the snapshot from here.
 pub(super) const MODELS_DIR: &str = "models";
 
-/// Plazos de subprocess (L3-6): el gate mide RSS de un embed (generoso:
-/// descarga de modelo incluida); el refresh reconstruye el índice sobre
-/// vaults grandes (900 s); el probe de metadatos del repo (sin pesos) es
-/// una llamada corta (120 s). Un cuelgue de infarto se mata tipado, nunca
-/// cuelga el instalador.
+/// Thread deadlines (L3-6): the gate measures RSS from an embed (generous:
+/// model download included); repo metadata probe (without weights) is a short
+/// call (120 s). A crash crash kills typing, the installer never hangs.
 ///
-/// Gate default 1800 s (S2, evidencia beta.11 en NTFS/fuseblk): una corrida
-/// en frío murió a los 900 s sin una sola línea de progreso del hijo; la
-/// fase de imports ML sola midió 269,4 s en caliente y el import-check
-/// 175,3 s en frío / 60,4 s en caliente — 900 s no cubre el arranque frío.
+/// Gate default 1800 s (S2, beta.11 evidence on NTFS/fuseblk): A cold run
+/// died at 900 s without a single line of child progress; the imports ML
+/// phase alone measured 269.4 s hot and the import-check 175.3 s cold /
+/// 60.4 s hot — 900 s does not cover the cold start.
 pub(super) const GATE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(1800);
 
-/// Status reservado en `CommandOutput` para un veredicto de plazo vencido
-/// entregado por un `CommandRunner` (el adaptador real entrega `Err(Timeout)`
-/// y el doble lo simula aquí): nunca es un código de salida del flow.
+/// Reserved status in `CommandOutput` for a timeout verdict delivered by a
+/// `CommandRunner` (the actual adapter delivers `Err(Timeout)` and the double
+/// simulates it here): it is never a flow exit code.
 pub(super) const TIMEOUT_STATUS: i32 = i32::MIN;
-pub(super) const REFRESH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(900);
 pub(super) const PROBE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
 
-/// Plazo efectivo del probe de metadatos (ADR-020 §4.4): el default de
-/// producción, salvo que `TEPOCHCALLI_PROBE_TIMEOUT_SECS` lo suba — en
-/// fuseblk la suite completa estira los imports en frío por encima de 120 s y
-/// el gate quedaba rojo por latencia, no por cableado. Valores inválidos o 0
-/// caen al default.
+/// Effective time of the metadata probe (ADR-020 §4.4): the production
+/// default, unless `TEPOCHCALLI_PROBE_TIMEOUT_SECS` raises it — in fuseblk
+/// the complete suite stretched the cold imports above 120 s and the gate was
+/// red due to latency, not due to wiring. Invalid values or 0 fall to the
+/// default.
 pub(super) fn probe_timeout() -> std::time::Duration {
     std::env::var("TEPOCHCALLI_PROBE_TIMEOUT_SECS")
         .ok()
@@ -52,9 +49,10 @@ pub(super) fn probe_timeout() -> std::time::Duration {
         .map_or(PROBE_TIMEOUT, std::time::Duration::from_secs)
 }
 
-/// Plazo efectivo del gate `embed-check` (S2): el default de producción
-/// ([`GATE_TIMEOUT`], 1800 s), salvo que `TEPOCHCALLI_GATE_TIMEOUT_SECS`
-/// lo suba/baje — mismo patrón que el probe. Inválidos o 0 ⇒ default.
+/// Effective time of the `embed-check` gate (S2): the production default
+/// ([`GATE_TIMEOUT`], 1800 s), unless raised/lowered by
+/// `TEPOCHCALLI_GATE_TIMEOUT_SECS` — same pattern as the probe. Invalid
+/// or 0 ⇒ default.
 pub(super) fn gate_timeout() -> std::time::Duration {
     std::env::var("TEPOCHCALLI_GATE_TIMEOUT_SECS")
         .ok()
@@ -104,18 +102,20 @@ pub(super) fn run_flow_cli(
     };
     let out = match result {
         Ok(out) => out,
-        // El adaptador ya tipó el plazo vencido: nunca lo aplanes a PhaseFailed.
+        // The adapter has already typed the expired deadline: never set it to
+        // PhaseFailed.
         Err(WizardError::Timeout) => return Err(WizardError::Timeout),
         Err(err) => return Err(err),
     };
     if out.status == TIMEOUT_STATUS {
-        // El stderr vivo del gate cruza el puerto en `CommandOutput`.
+        // The gate's live stderr crosses the port at `CommandOutput`.
         stash_timeout_stderr(out.stderr);
         return Err(WizardError::Timeout);
     }
     if out.status != 0 {
-        // El status real y la cola del stderr viajan al panel (T15): sin
-        // ellos, un traceback de Python o un OOM se veían como un 42 mudo.
+        // The current status and queue of the stderr travel to the panel
+        // (T15): without them, a Python traceback or an OOM looked like a
+        // silent 42.
         stash_phase_detail(status_label(out.status), &out.stderr);
         return Err(WizardError::PhaseFailed);
     }
@@ -200,7 +200,7 @@ mod tests {
             &[],
             Some("hf-secret"),
             None,
-            REFRESH_TIMEOUT,
+            PROBE_TIMEOUT,
         );
         let got = match got {
             Ok(out) => out,
@@ -208,14 +208,14 @@ mod tests {
         };
         assert_eq!(got.stdout, "{\"ok\":true}");
         let calls = proc.calls.borrow();
-        assert_eq!(calls.len(), 1, "una sola llamada");
+        assert_eq!(calls.len(), 1, "a single call");
         let (program, args, env) = &calls[0];
         let expected = venv_python(&vault.path().join(RUNTIME_DIR).join(VENV_DIR_NAME));
         let expected_path = match expected.to_str() {
             Some(path) => path.to_string(),
             None => panic!("venv path utf-8"),
         };
-        assert_eq!(program, &expected_path, "programa = intérprete del venv");
+        assert_eq!(program, &expected_path, "program = venv interpreter");
         assert_eq!(
             args.iter().map(String::as_str).collect::<Vec<_>>(),
             ["-m", "tepochcalli_flow", "refresh"]
@@ -226,11 +226,11 @@ mod tests {
                 .find_map(|(k, v)| (k == key).then_some(v.as_str()))
             {
                 Some(value) => value,
-                None => panic!("el env del hijo lleva {key}: {env:?}"),
+                None => panic!("the child's env carries {key}: {env:?}"),
             };
             assert!(
                 value.ends_with("/models") || value.ends_with("\\models"),
-                "el sandbox apunta al models/ del vault: {env:?}"
+                "the sandbox points to the vault's models/: {env:?}"
             );
         }
         let token = match env
@@ -238,10 +238,10 @@ mod tests {
             .find_map(|(k, v)| (k == "HF_TOKEN").then_some(v.as_str()))
         {
             Some(token) => token,
-            None => panic!("HF_TOKEN en el env del hijo: {env:?}"),
+            None => panic!("HF_TOKEN in the child's env: {env:?}"),
         };
         assert_eq!(token, "hf-secret");
-        // El token viaja solo en el env del hijo: nunca en argv ni programa.
+        // The token travels only in the child's env: never in argv nor program.
         assert!(!program.contains("hf-secret"));
         assert!(!args.iter().any(|arg| arg.contains("hf-secret")));
     }
@@ -261,11 +261,11 @@ mod tests {
                 &[],
                 None,
                 None,
-                REFRESH_TIMEOUT,
+                PROBE_TIMEOUT,
             ),
             Err(WizardError::Internal)
         );
-        assert!(proc.calls.borrow().is_empty(), "no spawn sin venv");
+        assert!(proc.calls.borrow().is_empty(), "no spawn without a venv");
     }
 
     #[test]
@@ -275,11 +275,11 @@ mod tests {
             Err(err) => panic!("tempdir: {err}"),
         };
         fake_venv(vault.path());
-        // El gate dejó su veredicto real antes de agotar el plazo (T18).
+        // The gate left its real verdict before exhausting the deadline (T18).
         let gate = "{\"ok\":false,\"error_code\":\"E_GATE_TIMEOUT\",\"detail\":\"hf_xet: connection reset\"}";
         let _ = crate::application::flow_contract::parse_gate(gate).expect_err("gate rechazado");
-        // El watcher agota el plazo: el stderr vivo viaja en el CommandOutput
-        // con el status reservado, no se pierde en el kill.
+        // The watcher exhausts the deadline: live stderr travels in the CommandOutput
+        // with the reserved status, it is not lost in the kill.
         let proc = proc_with(VecDeque::from(vec![Ok(CommandOutput {
             status: i32::MIN,
             stdout: String::new(),
@@ -294,27 +294,27 @@ mod tests {
             None,
             GATE_TIMEOUT,
         )
-        .expect_err("el plazo vencido es un error tipado");
+        .expect_err("the expired deadline is a typed error");
         assert_eq!(
             std::time::Duration::from_secs(1800),
             GATE_TIMEOUT,
-            "plazo del gate que cubre el arranque frío en NTFS + descarga"
+            "gate deadline covering cold start on NTFS + download"
         );
-        assert_eq!(err.exit_code(), 46, "timeout tipado, no PhaseFailed");
+        assert_eq!(err.exit_code(), 46, "typed timeout, not PhaseFailed");
         assert!(
             !err.to_string().contains("compensated"),
-            "sin aplanar la causa: {err}"
+            "with no cause flattening: {err}"
         );
-        let stderr = crate::domain::error::take_timeout_stderr().expect("stderr del gate vencido");
+        let stderr = crate::domain::error::take_timeout_stderr().expect("expired gate's stderr");
         assert!(
             stderr.contains("hf_xet: connection reset"),
-            "stderr vivo en el portador: {stderr}"
+            "live stderr in the carrier: {stderr}"
         );
         let cause = crate::application::take_gate_cause()
-            .expect("la causa real del gate sobrevive al timeout");
+            .expect("the gate's real cause survives the timeout");
         assert!(
             cause.context().contains("hf_xet: connection reset"),
-            "stderr vivo en el panel: {}",
+            "live stderr in the panel: {}",
             cause.context()
         );
     }
@@ -344,32 +344,32 @@ mod tests {
             ),
             Err(WizardError::PhaseFailed)
         );
-        // El status real y la cola del stderr sobreviven al enum `Copy`.
-        let detail = crate::domain::error::take_phase_detail().expect("detalle del hijo");
+        // The real status and the stderr tail survive the `Copy` enum.
+        let detail = crate::domain::error::take_phase_detail().expect("child's detail");
         assert_eq!(detail.status, "exit 3");
         assert!(
             detail.tail.contains("ModuleNotFoundError: torch"),
-            "el panel recibe la causa real: {detail:?}"
+            "the panel receives the real cause: {detail:?}"
         );
         let calls = proc.calls.borrow();
-        assert_eq!(calls.len(), 1, "una sola llamada");
+        assert_eq!(calls.len(), 1, "a single call");
         let (_, _, env) = &calls[0];
         let root = match env
             .iter()
             .find_map(|(k, v)| (k == "TEPOCHCALLI_ROOT").then_some(v.as_str()))
         {
             Some(root) => root,
-            None => panic!("TEPOCHCALLI_ROOT del extra_env: {env:?}"),
+            None => panic!("TEPOCHCALLI_ROOT of the extra_env: {env:?}"),
         };
         assert_eq!(root, ".");
         assert!(
             env.iter().all(|(k, _)| k != "HF_TOKEN"),
-            "sin token: {env:?}"
+            "with no token: {env:?}"
         );
     }
 
-    /// OOM (`SIGKILL`, `status.code() == None` → `-1` en el puerto): el panel
-    /// debe decir señal, nunca un exit code inventado.
+    /// OOM (`SIGKILL`, `status.code() == None` → `-1` in the port): the panel
+    /// must say signal, never an invented exit code.
     #[test]
     fn a_signal_death_is_labelled_as_a_signal_not_an_exit_code() {
         let vault = match tempfile::tempdir() {
@@ -390,16 +390,16 @@ mod tests {
                 &[],
                 None,
                 None,
-                REFRESH_TIMEOUT,
+                PROBE_TIMEOUT,
             ),
             Err(WizardError::PhaseFailed)
         );
-        let detail = crate::domain::error::take_phase_detail().expect("detalle del hijo");
+        let detail = crate::domain::error::take_phase_detail().expect("child's detail");
         assert_eq!(detail.status, "killed by a signal (no exit code)");
         assert!(detail.tail.contains("Killed"), "{detail:?}");
     }
 
-    /// Restaura la variable al soltar: `set_var` muta el proceso de test entero.
+    /// Restores the variable upon drop: `set_var` mutates the whole test process.
     struct EnvGuard(&'static str, Option<std::ffi::OsString>);
 
     impl EnvGuard {
@@ -428,7 +428,7 @@ mod tests {
     #[test]
     fn probe_timeout_defaults_to_120s_and_only_a_positive_int_overrides_it() {
         let unset = EnvGuard::set(PROBE_KEY, None);
-        assert_eq!(probe_timeout(), PROBE_TIMEOUT, "default de producción");
+        assert_eq!(probe_timeout(), PROBE_TIMEOUT, "production default");
         drop(unset);
 
         let valid = EnvGuard::set(PROBE_KEY, Some("300"));
@@ -437,7 +437,7 @@ mod tests {
 
         for bad in ["0", "soon", "-5", ""] {
             let guard = EnvGuard::set(PROBE_KEY, Some(bad));
-            assert_eq!(probe_timeout(), PROBE_TIMEOUT, "inválido {bad:?}");
+            assert_eq!(probe_timeout(), PROBE_TIMEOUT, "invalid {bad:?}");
             drop(guard);
         }
     }
@@ -445,7 +445,7 @@ mod tests {
     #[test]
     fn gate_timeout_defaults_to_1800s_and_only_a_positive_int_overrides_it() {
         let unset = EnvGuard::set(GATE_KEY, None);
-        assert_eq!(gate_timeout(), GATE_TIMEOUT, "default de producción");
+        assert_eq!(gate_timeout(), GATE_TIMEOUT, "production default");
         drop(unset);
 
         let valid = EnvGuard::set(GATE_KEY, Some("2400"));
@@ -454,7 +454,7 @@ mod tests {
 
         for bad in ["0", "soon", "-5", ""] {
             let guard = EnvGuard::set(GATE_KEY, Some(bad));
-            assert_eq!(gate_timeout(), GATE_TIMEOUT, "inválido {bad:?}");
+            assert_eq!(gate_timeout(), GATE_TIMEOUT, "invalid {bad:?}");
             drop(guard);
         }
     }

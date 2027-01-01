@@ -1,13 +1,13 @@
-//! Etapas I2/I3: V-10 menu + test-embed gate + materialización verificada del snapshot
-//! + atomic config (T11, T6/D59).
+//! Stages I2/I3: V-10 menu + test-embed gate + verified snapshot materialization +
+//! atomic config (T11, T6/D59).
 //!
-//! Este módulo es el orquestador y el modelo de datos: el buzón de preselección de
-//! V-14/V-11/V-12 y el cambio de device de V-08 viven aquí para que I2/I3 y el
-//! cambio C1–C3 consuman la MISMA respuesta sin duplicar prompts ni estado. El plan
-//! resuelto y los remates por ruta viven al lado, en `embedder_flow.rs`.
+//! This module is the orchestrator and data model: the V-14/V-11/V-12 preset
+//! mailbox and the V-08 device switch live here so that I2/I3 and the C1–C3 switch
+//! consume the SAME response without duplicating prompts or state. The resolved
+//! plan and the per-path finishing touches live next door, in `embedder_flow.rs`.
 //!
-//! Los `pub use` de abajo conservan los caminos que ya consumían el cambio,
-//! `installer` y `main`.
+//! The `pub use` below preserves the paths that already consumed the
+//! change, `installer` and `main`.
 
 use std::cell::RefCell;
 use std::path::Path;
@@ -16,7 +16,7 @@ use crate::domain::{EmbedderChoice, WizardError};
 use crate::ports::{HostProbe, HttpClient, Ui};
 
 use super::embedder_types::store_preselected;
-pub use super::embedder_types::{Preselected, PresetModel};
+pub use super::embedder_types::{LastProbe, Preselected, PresetModel};
 use super::text::config_value;
 
 pub use super::embedder_flow::{
@@ -40,15 +40,14 @@ pub use super::embedder_options::{
 pub(super) use super::embedder_options::{ask_non_empty, ask_secret_non_empty};
 pub(crate) use super::embedder_options::{cuda_cc_suffix, rocm_gfx_suffix};
 
-/// Primera interacción del install (V-10/V-11): elige embedder y guarda la
-/// elección para I2/I3. Se ejecuta dentro de `run_stages`, antes de I1, para que
-/// la barra de hitos sea la dueña de la pantalla; desde C2 no hay watcher de
-/// teclas ni pantalla alternativa. V-05 es otra cosa: la confirmación previa
-/// de `cli/home.rs`.
+/// First interaction of install (V-10/V-11): choose embedder and save the choice
+/// for I2/I3. It is run inside `run_stages`, before I1, so that the milestone
+/// bar owns the screen; Since C2 there is no key watcher or alternative screen.
+/// V-05 is something else: the pre-commit of `cli/home.rs`.
 pub fn preselect_embedder(ui: &dyn Ui, host: &dyn HostProbe) -> Result<(), WizardError> {
-    // S7: el override de la fila cuda:N se descarta aquí — este buzón es el
-    // camino headless/scriptado (la fila interactiva se responde en V-14 y
-    // viaja con su device en el preset).
+    // S7: the cuda:N queue override is discarded here — this mailbox is the
+    // headless/scripted path (the interactive queue is responded to in V-14
+    // and travels with its device in the preset).
     let (choice, facts, _) = select_embedder(ui, host)?;
     store_preselected(Preselected {
         choice,
@@ -58,8 +57,9 @@ pub fn preselect_embedder(ui: &dyn Ui, host: &dyn HostProbe) -> Result<(), Wizar
     Ok(())
 }
 
-/// V-14/V-10 ya respondida: guarda la fila elegida SIN volver a preguntar.
-/// El llamador (CLI) es quien pintó la pantalla y recogió la tecla.
+/// V-14/V-10 already answered: save the chosen row WITHOUT asking again.
+/// The caller (CLI) is the one who painted the screen and picked up the
+/// key.
 pub fn preselect_choice(choice: EmbedderChoice, host: &dyn HostProbe) {
     store_preselected(Preselected {
         choice,
@@ -68,10 +68,19 @@ pub fn preselect_choice(choice: EmbedderChoice, host: &dyn HostProbe) {
     });
 }
 
-/// V-12 ya respondida: ID y clave viajan en memoria (`api_key` nunca se
-/// imprime ni se escribe antes de V-05). `run_phase6` y el cambio consumen el
-/// buzón en vez de volver a preguntar bajo la barra de progreso.
-pub fn preselect_external_model(model: &str, api_key: &str, host: &dyn HostProbe) {
+/// V-12 already answered: ID, key, optional base and probe evidence
+/// successfully travel in memory (`api_key` is never printed or written
+/// before V-05). `run_phase6` and the change consume the mailbox instead
+/// of prompting again under the progress bar. `api_base = None` (or empty)
+/// = no base: key is not written. `last_probe = None` = skip/fail/no UI:
+/// Builder does not write `last_probe_*` keys.
+pub fn preselect_external_model(
+    model: &str,
+    api_base: Option<&str>,
+    api_key: &str,
+    last_probe: Option<LastProbe>,
+    host: &dyn HostProbe,
+) {
     store_preselected(Preselected {
         choice: EmbedderChoice::ExternalApi,
         facts: host.snapshot(),
@@ -80,15 +89,19 @@ pub fn preselect_external_model(model: &str, api_key: &str, host: &dyn HostProbe
             revision: None,
             device: "cpu".to_string(),
             api_key: Some(api_key.to_string()),
+            api_base: api_base
+                .map(str::trim)
+                .filter(|base| !base.is_empty())
+                .map(str::to_string),
+            last_probe,
         }),
     });
 }
 
-/// V-11 ya respondida: fija el ID local con el dispositivo de la fila V-14.
-/// ADR-028: la fila elegida manda (`LocalRocm` persiste `device = "cuda"`
-/// igual que CUDA; sin la fila, el device solo no distingue el vendor).
-pub fn preselect_local_model(
+/// Shared mailbox fill for the V-11 local presets.
+fn preselect_local(
     model: &str,
+    revision: Option<String>,
     device: &str,
     choice: EmbedderChoice,
     host: &dyn HostProbe,
@@ -98,18 +111,61 @@ pub fn preselect_local_model(
         facts: host.snapshot(),
         preset: Some(PresetModel {
             model: model.to_string(),
-            revision: None,
+            revision,
             device: device.to_string(),
             api_key: None,
+            api_base: None,
+            last_probe: None,
         }),
     });
 }
 
-/// V-08: cambiar SOLO `[embedding].device`; sin descarga, sin re-index y sin
-/// tocar el modelo ni la clave. Reescritura atómica con permisos 600.
+/// V-11 already answered: Set the local ID with the device in row V-14.
+/// ADR-028: The chosen row rules (`LocalRocm` persists `device = "cuda"`
+/// just like CUDA; without the row, the device alone does not distinguish
+/// the vendor).
+pub fn preselect_local_model(
+    model: &str,
+    device: &str,
+    choice: EmbedderChoice,
+    host: &dyn HostProbe,
+) {
+    preselect_local(model, None, device, choice, host);
+}
+
+/// V-11 snapshot pick already answered (S3b): the model and its
+/// materialized sha travel verbatim — no HEAD re-pin, no download.
+pub(crate) fn preselect_local_model_with_revision(
+    model: &str,
+    revision: &str,
+    device: &str,
+    choice: EmbedderChoice,
+    host: &dyn HostProbe,
+) {
+    preselect_local(model, Some(revision.to_string()), device, choice, host);
+}
+
+/// V-08: change ONLY `[embedding].device`; without downloading, without
+/// re-index and without touching the model or the key. Atomic rewrite with
+/// permissions 600.
 pub fn set_embedder_device(vault: &Path, device: &str) -> Result<(), WizardError> {
     if !crate::domain::is_valid_device(device) {
         return Err(WizardError::ModelInvalid);
+    }
+    // TD-92 (V-08): never persist a `cuda*` device over a CPU torch venv.
+    if super::installed_extra::device_extra_incompatible(
+        Some(device),
+        super::installed_extra::derived_from_venv(vault),
+    ) {
+        crate::domain::error::stash_phase_detail(
+            "device change rejected".to_string(),
+            &format!(
+                "device `{device}` requires a CUDA/ROCm torch build but the installed \
+                 torch is the `cpu` extra; {}",
+                super::installed_extra::DEVICE_REMEDY
+            ),
+        );
+        return Err(WizardError::PhaseFailed);
     }
     let path = config_path(vault);
     let body = std::fs::read_to_string(&path).map_err(|_| WizardError::Internal)?;
@@ -133,11 +189,11 @@ pub fn set_embedder_device(vault: &Path, device: &str) -> Result<(), WizardError
     write_config(vault, &out)
 }
 
-/// `--model`: fija la fila local con el device ya configurado (o `cpu`) y
-/// encola el ID/revisión explícitos. S7: `--device` gana al TOML vivo cuando
-/// es válido; sin él se conserva el `cuda:N` vivo (misma regla que el install).
-/// No pregunta nada; el gate sigue siendo quien materializa y verifica antes
-/// de escribir la config.
+/// `--model`: sets the local queue with the device already configured (or
+/// `cpu`) and enqueues the explicit ID/revision. S7: `--device` beats live TOML
+/// when valid; without it the `cuda:N` is kept alive (same rule as install). He
+/// doesn't ask anything; The gate is still the one who materializes and
+/// verifies before writing the config.
 pub fn preselect_model(
     vault: &Path,
     model: &str,
@@ -145,14 +201,14 @@ pub fn preselect_model(
     device: Option<&str>,
     host: &dyn HostProbe,
 ) {
-    // Read-only: la config puede no existir todavía (install nuevo ⇒ cpu).
+    // Read-only: the config may not exist yet (install new ⇒ cpu).
     let body = std::fs::read_to_string(config_path(vault)).unwrap_or_default();
     let live = config_value(&body, "device");
     let wanted = device.filter(|candidate| crate::domain::is_valid_device(candidate));
     let facts = host.snapshot();
-    // ADR-028: sin fila (ruta `--model`), el vendor sale de la sonda: solo
-    // AMD ⇒ LocalRocm; con NVIDIA presente manda CUDA (precedencia
-    // declarada, espejo de Update/resume).
+    // ADR-028: no row (path `--model`), vendor exits probe: AMD only ⇒
+    // LocalRocm; with NVIDIA present sends CUDA (declared precedence,
+    // Update/resume mirror).
     let amd_only = facts.gpu_for(crate::ports::GpuVendor::Amd).is_some()
         && facts.gpu_for(crate::ports::GpuVendor::Nvidia).is_none();
     let (choice, device) = match wanted
@@ -177,31 +233,33 @@ pub fn preselect_model(
             revision: revision.map(str::to_string),
             device,
             api_key: None,
+            api_base: None,
+            last_probe: None,
         }),
     });
 }
 
 thread_local! {
-    /// Línea de descarga calculada en V-11/V-12 para que la confirmación V-05
-    /// de la MISMA corrida la muestre sin repetir la sonda de red.
+    /// Discharge line calculated at V-11/V-12 for confirmation V-05 of the
+    /// SAME run to be displayed without repeating the network probe.
     static DOWNLOAD_PREVIEW: RefCell<Option<String>> = const {
         RefCell::new(None)
     };
 }
 
-/// Guarda la línea de descarga de V-11/V-12 para la confirmación V-05.
+/// Save the V-11/V-12 download line for V-05 confirmation.
 pub fn remember_download_preview(line: String) {
     DOWNLOAD_PREVIEW.with(|cell| *cell.borrow_mut() = Some(line));
 }
 
-/// Línea de descarga ya calculada en esta corrida, si la hay.
+/// Discharge line already calculated in this run, if any.
 #[must_use]
 pub fn download_preview() -> Option<String> {
     DOWNLOAD_PREVIEW.with(|cell| cell.borrow().clone())
 }
 
-/// Sonda el modelo tecleado en V-11 y devuelve su línea de descarga (filtrada,
-/// del modelo y revisión elegidos) para mostrarla ANTES de confirmar.
+/// Probes the model typed in V-11 and returns its download line (filtered, of
+/// the chosen model and revision) to display BEFORE confirming.
 #[must_use]
 pub fn probe_download_line(http: &dyn HttpClient, model: &str) -> String {
     super::embedder_estimate::probe_download_line(http, model)

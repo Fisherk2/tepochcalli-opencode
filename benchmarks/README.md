@@ -1,18 +1,19 @@
-# benchmarks/ — datos de trabajo de las mediciones
+# benchmarks/ — working data of the measurements
 
-Directorio **local**, no versionado (todo lo de aquí está en `.gitignore` salvo este
-README). Solo contiene lo que un bench **materializa en disco**: vaults temporales,
-copias de corpus, índices. Son artefactos desechables de 10-150 M; se pueden borrar sin
-perder nada.
+**Local** directory, not versioned (everything here is in `.gitignore` except this
+README). It only holds what a bench **materializes on disk**: temporary vaults,
+copies of the corpus, indexes. They are disposable artifacts of 10-150 M; you can
+delete them without losing anything.
 
-Reparto de responsabilidades, para no confundir tres cosas que se llaman parecido:
+Distribution of responsibilities, so as not to confuse three things that are
+called similarly:
 
-| Qué | Dónde |
+| What | Where |
 | --- | --- |
-| **Código** de los benches | `tests/benchmarks/` |
-| **Evidencia** publicada (informe + JSON con n, método, host y comando) | `docs/diagnosis/` |
-| **Datos de trabajo** (vaults, corpus copiados, índices) | `benchmarks/` ← aquí |
+| **Code** of the benches | `tests/benchmarks/` |
+| Published **evidence** (report + JSON with n, method, host and command) | `docs/diagnosis/` |
+| **Working data** (vaults, copied corpus, indexes) | `benchmarks/` ← here |
 
-Regla: si un fichero de aquí sirve para reproducir una cifra de `docs/`, **no** se
-commitea — se commitea el comando y el JSON de resultado, que es lo que la jerarquía de
-evidencia (D8: `medido > estimado > declarado`) exige.
+Rule: if a file here serves to reproduce a figure in `docs/`, it is **not**
+committed — the command and the JSON result are committed, which is what the
+evidence hierarchy (D8: `medido > estimado > declarado`) requires.

@@ -1,6 +1,6 @@
-//! I1 (split de `install_phases.rs`, S3): unión de árboles del payload +
-//! merge `mcp.servers` (con `MODEL_DIR` antes de I2). Orquestada por
-//! `run_phases_stages`; la barra de cinco hitos sigue siendo suya.
+//! I1 (split of `install_phases.rs`, S3): union of payload trees + merge
+//! `mcp.servers` (with `MODEL_DIR` before I2). Orchestrated by
+//! `run_phases_stages`; the five milestone bar is still yours.
 
 use tepochcalli::adapters::ReleasePayload;
 use tepochcalli::adapters::{
@@ -15,9 +15,9 @@ use super::install_phases::{
 };
 use super::report::{report_failure, report_usage_failure, Usage};
 
-/// L4-2: gate de consentimiento del mirror http sin TLS. `Ok(true)` = mirror
-/// autorizado (el cliente va con `https_only = false`); `Err(code)` = salida ya
-/// reportada (uso en `--non-interactive` o rechazo sin confianza).
+/// L4-2: http mirror consent gate without TLS. `Ok(true)` = authorized mirror
+/// (client goes with `https_only = false`); `Err(code)` = output already
+/// reported (use in `--non-interactive` or untrusted rejection).
 fn consent_mirror_http(
     ui: &dyn Ui,
     path: &VaultPath,
@@ -46,7 +46,7 @@ fn consent_mirror_http(
                 Some(path.as_path()),
             ));
         }
-        // Sin respuesta clara (Esc/Ctrl-C): abortar — nunca confiar.
+        // No clear answer (Esc/Ctrl-C): abort — never trust.
         let choice = ui
             .select(
                 "Http mirror (no TLS) detected",
@@ -75,14 +75,14 @@ fn consent_mirror_http(
     Ok(mirror.is_some())
 }
 
-/// I1: unión de árboles del payload (los extras del usuario sobreviven:
-/// `models/`, `db/`, skills propias) + merge `mcp.servers` que define
-/// `MODEL_DIR` antes de I2 (merge reubicado a I1).
-/// Source priority: `--payload` (local tree) → `--payload-url` + sha
-/// (override, SHA-gated) → the tree embedded in the wheel (default, no red).
-/// Devuelve si el override http quedó autorizado (⇒ `https_only = false`) y
-/// los ficheros ya presentes (el anuncio V-5 lo pinta el orquestador tras el
-/// hito, como antes).
+/// I1: join payload trees (user extras survive: `models/`, `db/`, own
+/// skills) + merge `mcp.servers` defining `MODEL_DIR` before I2 (merge
+/// relocated to I1). Source priority: `--payload` (local tree) →
+/// `--payload-url` + sha (override, SHA-gated) → the tree embedded in the
+/// wheel (default, no network). Returns whether the http override was
+/// authorized (⇒ `https_only = false`) and the files already present (the
+/// V-5 announcement is painted by the orchestrator after the milestone, as
+/// before).
 pub(crate) fn run_i1(
     path: &VaultPath,
     payload: &PayloadArgs,
@@ -91,8 +91,8 @@ pub(crate) fn run_i1(
     stderr: &mut dyn std::io::Write,
     cancel: &CancelToken,
 ) -> Result<(bool, Vec<std::path::PathBuf>), u8> {
-    // L4-2: el gate de consentimiento del mirror aplica SOLO al override
-    // `--payload-url` y devuelve si quedó autorizado (⇒ `https_only = false`).
+    // L4-2: the mirror consent gate applies ONLY to the `--payload-url`
+    // override and returns whether it was authorized (⇒ `https_only = false`).
     let mirror_http = consent_mirror_http(
         ui,
         path,
@@ -101,8 +101,8 @@ pub(crate) fn run_i1(
         flags.non_interactive,
     )?;
     let skip_i1 = flags.resume && resume_skip(stderr, path, Stage::I1, "");
-    // Fuera de la pantalla alternativa: se nombra ANTES de I1, así el camino
-    // de fallo (payload embebido corrupto, override caído) también lo muestra.
+    // Outside the alternative screen: it is named BEFORE I1, so the failure
+    // path (corrupted embedded payload, dropped override) also shows it.
     let announced = if skip_i1 {
         None
     } else {
@@ -122,8 +122,8 @@ pub(crate) fn run_i1(
     } else {
         finish_step(
             run_phase_step(ui, path, Stage::I1, cancel, || {
-                // Todos los brazos son locales salvo el override con URL: el
-                // token de cancelación solo aplica a esa descarga.
+                // All arms are local except the override with URL: the
+                // cancellation token only applies to that download.
                 let report = match (&payload.dir, &payload.url, &payload.sha) {
                     (_, Some(url), Some(sha)) => {
                         let release = ReleasePayload::new(url, sha).with_cancel(cancel);
@@ -138,23 +138,26 @@ pub(crate) fn run_i1(
                     // Unreachable: `run_install` rejects half/conflicting overrides.
                     _ => Err(WizardError::Internal),
                 };
-                // El merge `mcp.servers` vive en I1 (reubicado a I1): define
-                // `MODEL_DIR` antes de la primera escritura de modelo en I2.
+                // The `mcp.servers` merge lives on I1 (relocated to I1):
+                // defines `MODEL_DIR` before the first model write to I2.
                 let merged = report.and_then(|report| {
                     merge_mcp_config(path.as_path(), Some(ui)).map(|_| report.skipped)
                 });
-                // I1 marca dentro del trabajo, antes del sondeo (así era antes).
+                // I1 marks within the job, before polling (this is how it was
+                // before).
                 merged.inspect(|_| mark_phase_done(path.as_path(), Stage::I1))
             }),
             |_| {},
             |err| {
-                // L3-2: wiring del compensador antes del panel — una I1 que
-                // falló a mitad deja el vault como al entrar, sin intent.
+                // L3-2: wiring of the compensator before the panel — an I1
+                // that failed halfway leaves the vault as when entering,
+                // without intent.
                 compensate_phase3(path.as_path());
                 phase_failed(ui, path, Stage::I1, err)
             },
         )?
     };
-    // V-5 contracción: el anuncio lo pinta el orquestador tras el hito.
+    // V-5 contraction: the announcement is painted by the orchestrator
+    // after the milestone.
     Ok((mirror_http, skipped))
 }

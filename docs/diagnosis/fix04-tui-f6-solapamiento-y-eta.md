@@ -1,6 +1,6 @@
-# Diagnosis: Solapamiento de la TUI en F6, ETA ilegible y pantalla no responsive
+# Diagnosis: TUI overlap in F6, illegible ETA and non-responsive screen
 
-**Issue:** local (reporte del dueño, 2026-11-25; dos sesiones de análisis en lectura) — sin issue remoto
+**Issue:** local (owner report, 2026-11-25; two read-only analysis sessions) — no remote issue
 **Date:** 2026-11-25
 **Severity:** high
 **Status:** diagnosed
@@ -9,209 +9,209 @@
 
 ## Summary
 
-Síntoma nuevo (no una actualización de [fix02](fix02-wizard-gate-modelinvalid-y-f6-silencioso.md)
-ni de [fix03](fix03-desinstall-lento-por-venv.md)): en la rama `fix/tui-issues` (HEAD `bf077d3`,
-`git status` limpio) el wizard queda bloqueado al llegar a la selección de embedder de F6 porque
-dos dueños de terminal pintan y leen el mismo TTY a la vez: el watcher de `run_stages` y el prompt
-de `dialoguer` usado por `TtyUi::select`. El resultado visible es una pantalla mezclada donde solo
-la cancelación responde. En la misma pantalla, el ETA no tiene zona propia: se interpola dentro de
-la fila del spinner y, en el install, ni siquiera se declara (`eta: None`), así que se lee `—`.
-Los layouts son rígidos, recortan los headers y no reaccionan al resize. Severidad ALTA: bloquea la
-instalación interactiva; no hay pérdida de datos. Este diagnóstico registra además la decisión del
-dueño sobre la política de comentarios (§Política de comentarios).
+New symptom (not an update of [fix02](fix02-wizard-gate-modelinvalid-y-f6-silencioso.md)
+or of [fix03](fix03-desinstall-lento-por-venv.md)): on branch `fix/tui-issues` (HEAD `bf077d3`,
+clean `git status`) the wizard hangs upon reaching the F6 embedder selection because
+two terminal owners paint and read the same TTY at once: the `run_stages` watcher and the `dialoguer`
+prompt used by `TtyUi::select`. The visible result is a mixed screen where only
+cancellation responds. On the same screen, the ETA has no own zone: it is interpolated inside
+the spinner row and, in install, is not even declared (`eta: None`), so `—` is read.
+The layouts are rigid, clip the headers and do not react to resize. HIGH severity: it blocks
+interactive installation; there is no data loss. This diagnosis additionally records the owner's
+decision on the comment policy (§Comment policy).
 
 ## Symptoms
 
-1. **F6 se mezcla y no deja elegir; solo cancelar funciona.** La barra exterior de siete hitos
-   envuelve F3..F8 con `ui.run_stages` (`crates/tepochcalli/src/cli/install_phases.rs:86-98`); F6
-   se alcanza en `crates/tepochcalli/src/cli/install_phases.rs:340` →
+1. **F6 mixes and does not let you choose; only cancel works.** The outer bar of seven milestones
+   wraps F3..F8 with `ui.run_stages` (`crates/tepochcalli/src/cli/install_phases.rs:86-98`); F6
+   is reached at `crates/tepochcalli/src/cli/install_phases.rs:340` →
    `crates/tepochcalli/src/cli/install.rs:433` →
-   `crates/tepochcalli/src/application/embedder_menu.rs:129`, donde
-   `deps.ui.select("Embedding provider", &shown, 0)` abre el prompt de `dialoguer`. El watcher de
-   la barra sigue repintando y consumiendo teclas; el token de cancelación es compartido
-   (`crates/tepochcalli/src/cli/install_phases.rs:323-324`), por lo que Esc/Ctrl+C sí llega y
-   flechas/Enter quedan repartidos entre dos lectores.
+   `crates/tepochcalli/src/application/embedder_menu.rs:129`, where
+   `deps.ui.select("Embedding provider", &shown, 0)` opens the `dialoguer` prompt. The bar watcher
+   keeps repainting and consuming keys; the cancellation token is shared
+   (`crates/tepochcalli/src/cli/install_phases.rs:323-324`), so Esc/Ctrl+C does get through and
+   arrows/Enter are split between two readers.
 
-2. **ETA mezclado con el spinner y sin valor en el install.**
-   `crates/tepochcalli/src/adapters/ui_ratatui.rs:172-179` interpola `spinner_frame(tick)`,
-   `clock(elapsed)` y `ETA` en un único `Paragraph` de una sola fila (`clock` en `:127-130`).
-   `crates/tepochcalli/src/ports/ui.rs:27-37` define `ProgressSpec { eta: Option<Duration> }`
-   (`:36`) sin destino de render propio; el único productor con valor es
-   `crates/tepochcalli/src/application/swap.rs:148-152`. El install declara `eta: None`
-   (`crates/tepochcalli/src/cli/install_phases.rs:441-447`) y `render_progress` también
-   (`crates/tepochcalli/src/adapters/ui_ratatui.rs:211-218`), así que la fila muestra `ETA —`.
+2. **ETA mixed with the spinner and with no value in install.**
+   `crates/tepochcalli/src/adapters/ui_ratatui.rs:172-179` interpolates `spinner_frame(tick)`,
+   `clock(elapsed)` and `ETA` in a single one-row `Paragraph` (`clock` at `:127-130`).
+   `crates/tepochcalli/src/ports/ui.rs:27-37` defines `ProgressSpec { eta: Option<Duration> }`
+   (`:36`) with no own render destination; the only producer with a value is
+   `crates/tepochcalli/src/application/swap.rs:148-152`. Install declares `eta: None`
+   (`crates/tepochcalli/src/cli/install_phases.rs:441-447`) and `render_progress` also
+   (`crates/tepochcalli/src/adapters/ui_ratatui.rs:211-218`), so the row shows `ETA —`.
 
-3. **TUI no responsive.** `render_menu` usa
+3. **Non-responsive TUI.** `render_menu` uses
    `Layout::vertical([Length(1), Min(1), Length(notice_rows), Length(3)])`
-   (`crates/tepochcalli/src/adapters/ui_ratatui.rs:45-51`, mínimo 8 filas); `render_stages` usa
-   `[Length(1), Length(3), Length(1), Min(3))]` (`:142-148`, también mínimo 8, con hasta 8 líneas
-   de detalle en `Min(3)` en `:181-206`). Los headers no llevan `.wrap()` (`:53-55`, `:150-152`):
-   se recortan, no refluyen. No hay `terminal.size()`, `Viewport` ni guard de tamaño; el resize
-   se ignora literalmente (`:450`) y el watcher solo redibuja cada 100 ms (`:350-374`).
+   (`crates/tepochcalli/src/adapters/ui_ratatui.rs:45-51`, minimum 8 rows); `render_stages` uses
+   `[Length(1), Length(3), Length(1), Min(3))]` (`:142-148`, also minimum 8, with up to 8 detail
+   lines in `Min(3)` at `:181-206`). The headers carry no `.wrap()` (`:53-55`, `:150-152`):
+   they are clipped, they do not reflow. There is no `terminal.size()`, `Viewport` or size guard; resize
+   is literally ignored (`:450`) and the watcher only redraws every 100 ms (`:350-374`).
 
-4. **Falta el rediseño acordado.** Hoy el menú es header → lista → aviso → contacto; el progreso
-   es header → gauge → spinner+ETA → detalle; y la selección de embedder es un prompt de
-   `dialoguer`, no un panel central. No existe la zona central para mensajes, opciones,
-   confirmaciones y selección, ni la franja inferior con el menú H5 y el contacto.
+4. **The agreed redesign is missing.** Today the menu is header → list → notice → contact; progress
+   is header → gauge → spinner+ETA → detail; and the embedder selection is a `dialoguer` prompt,
+   not a central panel. There is no central zone for messages, options,
+   confirmations and selection, nor the bottom strip with the H5 menu and the contact.
 
 ## Root Cause
 
-> ¿Por qué ocurre? → Rankeado de la causa última a las consecuencias:
+> Why does it happen? → Ranked from the ultimate cause to the consequences:
 
-1. **CRITICAL — dos dueños de terminal en F6.** `TtyUi::select` usa `dialoguer::Select`
-   (`crates/tepochcalli/src/adapters/ui.rs:24-39`), que escribe en stderr y lee teclas con
-   `console::Term::read_key`. Al mismo tiempo, el watcher de `run_stages`
-   (`crates/tepochcalli/src/adapters/ui_ratatui.rs:344-374`: `event::read()` en `:355`, redibujado
-   en `:365-367` cada 100 ms) repinta la pantalla completa. `run_progress` **sí** tiene el guard
-   `has_active_progress()` (`crates/tepochcalli/src/adapters/ui_ratatui.rs:232`), pero `select` no
-   lo tiene: se invoca desde dentro de la barra activa sin cederla. Ambos comparten el token de
-   cancelación (`crates/tepochcalli/src/cli/install_phases.rs:323-324`). Causa última: dos
-   renderers y dos lectores del mismo tty; consecuencia: no se puede seleccionar, solo cancelar.
+1. **CRITICAL — two terminal owners in F6.** `TtyUi::select` uses `dialoguer::Select`
+   (`crates/tepochcalli/src/adapters/ui.rs:24-39`), which writes to stderr and reads keys with
+   `console::Term::read_key`. At the same time, the `run_stages` watcher
+   (`crates/tepochcalli/src/adapters/ui_ratatui.rs:344-374`: `event::read()` at `:355`, redraw
+   at `:365-367` every 100 ms) repaints the full screen. `run_progress` **does** have the guard
+   `has_active_progress()` (`crates/tepochcalli/src/adapters/ui_ratatui.rs:232`), but `select` does not
+   have it: it is invoked from inside the active bar without yielding it. Both share the
+   cancellation token (`crates/tepochcalli/src/cli/install_phases.rs:323-324`). Ultimate cause: two
+   renderers and two readers of the same tty; consequence: selection is impossible, only cancellation.
 
-2. **IMPORTANT — ETA sin zona de render.** El único `eta` declarado
-   (`crates/tepochcalli/src/application/swap.rs:148-152`) acaba dentro del `format!` del spinner
-   (`crates/tepochcalli/src/adapters/ui_ratatui.rs:173-178`) y el layout solo es vertical
-   (`:142-148`): no hay columna derecha que lo separe del cronómetro ni hueco para su contenido.
+2. **IMPORTANT — ETA with no render zone.** The only declared `eta`
+   (`crates/tepochcalli/src/application/swap.rs:148-152`) ends up inside the spinner's `format!`
+   (`crates/tepochcalli/src/adapters/ui_ratatui.rs:173-178`) and the layout is only vertical
+   (`:142-148`): there is no right column separating it from the stopwatch nor room for its content.
 
-3. **IMPORTANT — layouts rígidos sin guard de tamaño.** Las cotas fijas de `:45-51` y `:142-148`
-   y los headers sin `.wrap()` (`:53-55`, `:150-152`) asumen un terminal suficientemente alto y
-   ancho; sin `terminal.size()`/`Viewport`, en 40x12/30x8/20x6 se recorta y la fila Cancelar
-   queda sin cota mínima.
+3. **IMPORTANT — rigid layouts with no size guard.** The fixed bounds of `:45-51` and `:142-148`
+   and the headers without `.wrap()` (`:53-55`, `:150-152`) assume a terminal tall and wide
+   enough; without `terminal.size()`/`Viewport`, at 40x12/30x8/20x6 things clip and the Cancel row
+   is left with no minimum bound.
 
 ## Impact
 
 | Dimension | Assessment |
 | ----------- | ------------ |
-| Users affected | Todos los usuarios que instalan desde un TTY real y quieren elegir embedder |
-| Functionality | Broken — F6 no permite seleccionar; degradación de legibilidad del progreso |
-| Data integrity | Safe — la purga de `embedder_gate.rs:64-66` solo toca snapshots nuevos del modelo |
-| Reproducibility | Always en TTY; nunca sin TTY |
+| Users affected | All users installing from a real TTY who want to choose an embedder |
+| Functionality | Broken — F6 does not allow selecting; progress readability degraded |
+| Data integrity | Safe — the purge of `embedder_gate.rs:64-66` only touches new model snapshots |
+| Reproducibility | Always on TTY; never without TTY |
 
-No hay pérdida de datos: ante `UserAborted`, `crates/tepochcalli/src/application/embedder_gate.rs:64-66`
-llama a `purge_partials(vault, &before)` sobre el estado previo. CI y `--non-interactive` no se
-afectan: las guardas de `is_terminal` en `crates/tepochcalli/src/adapters/ui.rs:65`, `:74` y `:89`
-dejan correr la operación en línea sin abrir pantalla.
+There is no data loss: upon `UserAborted`, `crates/tepochcalli/src/application/embedder_gate.rs:64-66`
+calls `purge_partials(vault, &before)` on the previous state. CI and `--non-interactive` are not
+affected: the `is_terminal` guards at `crates/tepochcalli/src/adapters/ui.rs:65`, `:74` and `:89`
+let the operation run inline without opening a screen.
 
 ## Environment
 
-- **Platform:** Linux; montaje fuseblk/NTFS-3G del repo (el `CARGO_TARGET_DIR` se fija bajo `/tmp/opencode/`).
-- **Version:** rama `fix/tui-issues` creada desde `develop` en `bf077d3`; `git status` limpio; wizard `0.1.0-beta.3`.
-- **Configuration:** TTY real (`stdout` y `stdin`) ⇒ full-screen ratatui 0.30 + `crossterm` 0.29; sin TTY ⇒ fallback line-based. Sin guard de tamaño de terminal.
+- **Platform:** Linux; fuseblk/NTFS-3G mount of the repo (the `CARGO_TARGET_DIR` is pinned under `/tmp/opencode/`).
+- **Version:** branch `fix/tui-issues` created from `develop` at `bf077d3`; clean `git status`; wizard `0.1.0-beta.3`.
+- **Configuration:** real TTY (`stdout` and `stdin`) ⇒ full-screen ratatui 0.30 + `crossterm` 0.29; no TTY ⇒ line-based fallback. No terminal size guard.
 
 ## Proposed Solution
 
-Decisiones ya tomadas por el dueño; pasos, sin código:
+Decisions already taken by the owner; steps, no code:
 
-1. **Un único dueño de pantalla.** Eliminar `dialoguer` de F6 y renderizar la elección como
-   **estado del frame ratatui**, con el watcher como único pintor y único lector de teclas.
-   Se descarta extender el guard `has_active_progress()` a `select`: eso dejaría dos dueños.
+1. **A single screen owner.** Remove `dialoguer` from F6 and render the choice as
+   **ratatui frame state**, with the watcher as the sole painter and sole key reader.
+   Extending the `has_active_progress()` guard to `select` is discarded: that would leave two owners.
 
-2. **Layout compartido de tres zonas** para `render_menu` y `render_stages`:
-   - ARRIBA: banner + progreso + spinner + ETA; el ETA va en columna derecha mediante
-     `Layout::horizontal`, fuera del `format!` que hoy lo mezcla con el spinner (`:173-178`).
-   - CENTRO: mensajes, avisos, opciones, confirmaciones y la selección de embedder, con
-     `Min`/`Flex` y cota mínima para la fila Cancelar.
-   - ABAJO: menú H5 (`Install`/`Update`/`Change Embedder`/`Desinstall`/`Exit`) + contacto.
-   Headers con `.wrap()` o elipsis.
+2. **Shared three-zone layout** for `render_menu` and `render_stages`:
+   - TOP: banner + progress + spinner + ETA; the ETA goes in the right column via
+     `Layout::horizontal`, outside the `format!` that today mixes it with the spinner (`:173-178`).
+   - CENTRE: messages, notices, options, confirmations and the embedder selection, with
+     `Min`/`Flex` and a minimum bound for the Cancel row.
+   - BOTTOM: H5 menu (`Install`/`Update`/`Change Embedder`/`Desinstall`/`Exit`) + contact.
+   Headers with `.wrap()` or ellipsis.
 
-3. **Banner.** `header_line` (`crates/tepochcalli/src/adapters/ui.rs:137-144`) debe decir
-   «listo para instalar» cuando `installed_version()`
-   (`crates/tepochcalli/src/application/installed.rs:17-20`, que lee
-   `<vault>/.tepochcalli/pyproject.toml`) devuelve `None`, y mostrar la versión instalada cuando
-   exista. Reutilizar `READY_NOTICE` (`crates/tepochcalli/src/domain/menu.rs:84`). No tocar
-   `installed_version`, `home_view`, `MenuView` ni la máquina de estados `installed_state`
+3. **Banner.** `header_line` (`crates/tepochcalli/src/adapters/ui.rs:137-144`) must say
+   «listo para instalar» when `installed_version()`
+   (`crates/tepochcalli/src/application/installed.rs:17-20`, which reads
+   `<vault>/.tepochcalli/pyproject.toml`) returns `None`, and show the installed version when
+   one exists. Reuse `READY_NOTICE` (`crates/tepochcalli/src/domain/menu.rs:84`). Do not touch
+   `installed_version`, `home_view`, `MenuView` or the `installed_state` state machine
    (`crates/tepochcalli/src/domain/menu.rs:100-112`).
 
-4. **Flujo install.** Al elegir 🔵 Install, la selección de embedder es lo primero en la zona
-   central; tras confirmar, empieza la instalación. Mover **solo la selección**: el gate
-   test-embed se queda tras el venv (F5) para no romper ADR-015. Mostrar en pantalla el
-   directorio de descarga del modelo (`<vault>/.tepochcalli/models/`, calculado como `HF_HOME` /
-   `SENTENCE_TRANSFORMERS_HOME` en `crates/tepochcalli/src/application/flow_cli.rs:49-59`) en el
-   título del gate (`crates/tepochcalli/src/application/embedder_gate.rs:50`).
+4. **Install flow.** When 🔵 Install is chosen, the embedder selection is first in the central
+   zone; after confirming, installation starts. Move **only the selection**: the
+   test-embed gate stays after the venv (F5) so as not to break ADR-015. Show on screen the
+   model download directory (`<vault>/.tepochcalli/models/`, computed as `HF_HOME` /
+   `SENTENCE_TRANSFORMERS_HOME` in `crates/tepochcalli/src/application/flow_cli.rs:49-59`) in the
+   gate title (`crates/tepochcalli/src/application/embedder_gate.rs:50`).
 
-5. **Contrato `Ui`.** Añadir una operación/estado de render central y propagarlo a `TtyUi`,
-   `HeadlessUi`, `wait_key` y a los fakes `ScriptedUi`/`TapUi`/`StagesUi`. El campo `eta` ya existe
-   en `crates/tepochcalli/src/ports/ui.rs:36`: solo cambia su ubicación en el render.
+5. **`Ui` contract.** Add a central render operation/state and propagate it to `TtyUi`,
+   `HeadlessUi`, `wait_key` and the `ScriptedUi`/`TapUi`/`StagesUi` fakes. The `eta` field already exists
+   at `crates/tepochcalli/src/ports/ui.rs:36`: only its location in the render changes.
 
-6. **Documentación y versión.** Enmendar `specs/spec-installer-wizard.md` en las secciones
-   «Enmienda 2026-11-18 — flujo destino» (`:279`), «TUI full-screen y menú H5» (`:316-357`) y
-   «Casos de uso destino (H6)» (`:361-367`), y añadir una fila a `docs/BACKLOG.md` §8. Sin ADR
-   nuevo (UX reversible; D1-D8 intactas). Bump one-version a `0.1.0-beta.4` (11 ficheros, sin
-   tag, Release ni PyPI).
+6. **Documentation and version.** Amend `specs/spec-installer-wizard.md` in the sections
+   «Enmienda 2026-11-18 — flujo destino» (`:279`), «TUI full-screen y menú H5» (`:316-357`) and
+   «Casos de uso destino (H6)» (`:361-367`), and add a row to `docs/BACKLOG.md` §8. No new
+   ADR (reversible UX; D1-D8 intact). One-version bump to `0.1.0-beta.4` (11 files, no
+   tag, Release or PyPI).
 
-7. **Tests.** `int_ui_layout.rs` con aserciones **posicionales** (ETA a la derecha, tres zonas)
-   a 80x24/40x12/30x8/20x6; `int_ui_screen_ownership.rs` extendiendo
-   `crates/tepochcalli/tests/int_progress_spec.rs:161-184` a `select`/`input`/`panel`;
-   `e2e_install_tty.rs` con helper PTY (los e2e actuales usan pipes —
-   `crates/tepochcalli/tests/e2e_ui.rs:121`, `:170`, `:308` — y nunca entran en `try_init`);
-   regresión no-TTY (`crates/tepochcalli/tests/e2e_ui.rs:288-323`) y test de que `models/`
-   aparece en pantalla. Actualizar los tests que hoy consagran el bug:
-   `crates/tepochcalli/tests/int_progress_spec.rs:73-94` (contains ETA) y `:97-128` (fila propia
-   por primer carácter), `crates/tepochcalli/src/adapters/ui.rs:363`, y
-   `crates/tepochcalli/tests/int_ui_menu.rs:66,80` (literales del banner).
+7. **Tests.** `int_ui_layout.rs` with **positional** assertions (ETA on the right, three zones)
+   at 80x24/40x12/30x8/20x6; `int_ui_screen_ownership.rs` extending
+   `crates/tepochcalli/tests/int_progress_spec.rs:161-184` to `select`/`input`/`panel`;
+   `e2e_install_tty.rs` with a PTY helper (current e2e tests use pipes —
+   `crates/tepochcalli/tests/e2e_ui.rs:121`, `:170`, `:308` — and never enter `try_init`);
+   non-TTY regression (`crates/tepochcalli/tests/e2e_ui.rs:288-323`) and a test that `models/`
+   appears on screen. Update the tests that today enshrine the bug:
+   `crates/tepochcalli/tests/int_progress_spec.rs:73-94` (contains ETA) and `:97-128` (own row
+   by first character), `crates/tepochcalli/src/adapters/ui.rs:363`, and
+   `crates/tepochcalli/tests/int_ui_menu.rs:66,80` (banner literals).
 
 ## Workarounds
 
 > ⚠️ **WORKAROUND**
-> No existe forma de elegir embedder en un TTY real mientras existan dos dueños de pantalla:
-> solo Esc/Ctrl+C cancela. Como mitigación temporal, usar la ruta no-TTY / CI
-> (`--non-interactive`, sin `is_terminal`) si el caso de uso admite la configuración por defecto;
-> en caso contrario, cancelar y esperar al fix. No es una solución para el flujo destino H6.
+> There is no way to choose an embedder on a real TTY while two screen owners exist:
+> only Esc/Ctrl+C cancels. As a temporary mitigation, use the non-TTY / CI route
+> (`--non-interactive`, without `is_terminal`) if the use case admits the default configuration;
+> otherwise, cancel and wait for the fix. It is not a solution for the H6 target flow.
 
 ## Recurrences
 
 | Date | Similar Issue | Variation |
 | --- | --- | --- |
-| 2026-11-25 | [fix02](fix02-wizard-gate-modelinvalid-y-f6-silencioso.md) | Mismo F6, pero fallo silencioso de `embed-check`, no solapamiento de terminal |
-| 2026-11-25 | [fix03](fix03-desinstall-lento-por-venv.md) | Misma release beta.3; desinstall lento por el venv, no TUI |
+| 2026-11-25 | [fix02](fix02-wizard-gate-modelinvalid-y-f6-silencioso.md) | Same F6, but a silent `embed-check` failure, not terminal overlap |
+| 2026-11-25 | [fix03](fix03-desinstall-lento-por-venv.md) | Same beta.3 release; slow desinstall from the venv, not the TUI |
 
-_Los tres síntomas comparten release, no mecanismo; no hay patrón de 3+ repeticiones que automatizar._
+_The three symptoms share a release, not a mechanism; there is no pattern of 3+ repetitions to automate._
 
-## file:lines evidencia
+## file:lines evidence
 
-Rutas Rust relativas a `crates/tepochcalli/src/`; rutas de tests relativas a `crates/tepochcalli/tests/`.
+Rust paths relative to `crates/tepochcalli/src/`; test paths relative to `crates/tepochcalli/tests/`.
 
-| Evidencia (`ruta:línea`) | Qué sostiene |
+| Evidence (`path:line`) | What it supports |
 | --- | --- |
-| `ui_ratatui.rs:45-51` | Layout vertical del menú (mínimo 8 filas) |
-| `ui_ratatui.rs:142-148` | Layout vertical del progreso (mínimo 8 filas) |
-| `ui_ratatui.rs:172-179` | Spinner + cronómetro + ETA en un solo `Paragraph` |
-| `ui_ratatui.rs:232` | Guard `has_active_progress()` solo en `run_progress` |
-| `ui_ratatui.rs:344-374` | Watcher: `event::read()` y redibujado cada 100 ms |
-| `adapters/ui.rs:24-39` | `TtyUi::select` con `dialoguer::Select` |
-| `adapters/ui.rs:137-144` | `header_line` sin estado «listo para instalar» |
-| `install_phases.rs:86-98` | `run_stages` envuelve F3..F8 |
-| `install_phases.rs:323-324` | Token de cancelación compartido con F6 |
-| `install_phases.rs:340` | Entrada a F6 |
-| `install_phases.rs:441-447` | Install con `eta: None` |
+| `ui_ratatui.rs:45-51` | Vertical menu layout (minimum 8 rows) |
+| `ui_ratatui.rs:142-148` | Vertical progress layout (minimum 8 rows) |
+| `ui_ratatui.rs:172-179` | Spinner + stopwatch + ETA in a single `Paragraph` |
+| `ui_ratatui.rs:232` | `has_active_progress()` guard only in `run_progress` |
+| `ui_ratatui.rs:344-374` | Watcher: `event::read()` and redraw every 100 ms |
+| `adapters/ui.rs:24-39` | `TtyUi::select` with `dialoguer::Select` |
+| `adapters/ui.rs:137-144` | `header_line` with no «listo para instalar» state |
+| `install_phases.rs:86-98` | `run_stages` wraps F3..F8 |
+| `install_phases.rs:323-324` | Cancellation token shared with F6 |
+| `install_phases.rs:340` | Entry to F6 |
+| `install_phases.rs:441-447` | Install with `eta: None` |
 | `embedder_menu.rs:129` | `select("Embedding provider", …)` |
-| `ports/ui.rs:27-37` | `ProgressSpec.eta` sin destino de render |
-| `installed.rs:17-26` | `installed_version()` lee `<vault>/.tepochcalli/pyproject.toml` |
-| `domain/menu.rs:84`, `domain/menu.rs:100-112` | `READY_NOTICE` y máquina de estados, sin tocar |
+| `ports/ui.rs:27-37` | `ProgressSpec.eta` with no render destination |
+| `installed.rs:17-26` | `installed_version()` reads `<vault>/.tepochcalli/pyproject.toml` |
+| `domain/menu.rs:84`, `domain/menu.rs:100-112` | `READY_NOTICE` and state machine, untouched |
 | `flow_cli.rs:49-59` | `HF_HOME`/`SENTENCE_TRANSFORMERS_HOME` → `models/` |
-| `embedder_gate.rs:50` | Título del gate de descarga |
+| `embedder_gate.rs:50` | Download gate title |
 
-Complementarias: `ui_ratatui.rs:127-130` (`clock`), `:150-152` y `:53-55` (headers sin `.wrap()`),
-`:181-206` (8 líneas de detalle), `:211-218` (`render_progress` con `eta: None`), `:450` (resize
-ignorado); `application/swap.rs:148-152` (único productor de ETA); `cli/install.rs:433`;
-`application/embedder_gate.rs:64-66`; `adapters/ui.rs:65,74,89` (guardas no-TTY).
+Complementary: `ui_ratatui.rs:127-130` (`clock`), `:150-152` and `:53-55` (headers without `.wrap()`),
+`:181-206` (8 detail lines), `:211-218` (`render_progress` with `eta: None`), `:450` (resize
+ignored); `application/swap.rs:148-152` (sole ETA producer); `cli/install.rs:433`;
+`application/embedder_gate.rs:64-66`; `adapters/ui.rs:65,74,89` (non-TTY guards).
 
-## Política de comentarios (observación adicional)
+## Comment policy (additional observation)
 
-El dueño pidió en el mismo ticket una banda del **10–15 %** de comentarios sobre todo el codebase,
-con limpieza si se excede. Medición lectora de las dos sesiones de análisis:
+The owner requested in the same ticket a **10–15 %** band of comments over the whole codebase,
+with cleanup if exceeded. Reading measurement from the two analysis sessions:
 
-| Ámbito | Ficheros | Líneas | Comentarios | Densidad |
+| Scope | Files | Lines | Comments | Density |
 | --- | --- | --- | --- | --- |
 | GLOBAL | 247 | 61.900 | 4.676 | **7,55 %** |
-| Rust `src` | 60 | 13.183 | 2.174 | 16,49 % (sobre el aviso del 15 %) |
+| Rust `src` | 60 | 13.183 | 2.174 | 16,49 % (over the 15 % warning) |
 | Rust `tests` | 50 | 15.953 | 1.636 | 10,26 % |
 | Python `flow` | 19 | 3.581 | 79 | 2,21 % |
 | Python `mcp` | 23 | 3.705 | 93 | 2,51 % |
 | Python `tests` | 95 | 25.478 | 694 | 2,72 % |
 
-Comando de medición (`find`/`awk` en lectura; recuento por línea que empieza con `//` en Rust o
-`#` en Python), que reproduce los totales de ficheros y líneas:
+Measurement command (`find`/`awk` read-only; count per line starting with `//` in Rust or
+`#` in Python), which reproduces the file and line totals:
 
 ```bash
 files=$(git ls-files '*.rs' '*.py' | grep -v '/\.opencode/')
@@ -219,40 +219,40 @@ echo "files=$(printf '%s\n' "$files" | wc -l) lines=$(printf '%s\n' "$files" | x
 printf '%s\n' "$files" | xargs awk '/^[[:space:]]*(\/\/|#)/ {n++} END {print n+0}'
 ```
 
-Top-5 de densidad en Rust `src`: `ports/net.rs` 47,37 %, `ports/payload.rs` 44,07 %,
+Top-5 density in Rust `src`: `ports/net.rs` 47,37 %, `ports/payload.rs` 44,07 %,
 `domain/embedder.rs` 41,03 %, `ports/host.rs` 40,82 %, `ports/ui.rs` 31,97 %.
 
-Conclusión: el global (7,55 %) está **por debajo de la banda**, así que **no procede limpieza**.
-Rust `src` queda como _watch_ por estar por encima del aviso del 15 %, sin compactar hoy. No existe
-receta `just` que mida esta densidad (búsqueda negativa en `Justfile`, `scripts/` y `.github/`):
-**acción acordada: añadir una receta de medición**. Alcance del medidor: `.rs` y `.py` versionados
-de producto; excluye artefactos gitignored (`venv/`, `db/`, `models/`, `target/`) y el payload
-congelado `.opencode/skills/**`. Limitaciones declaradas: no cuenta docstrings Python ni bloques
-`/* */`, y el recuento exacto de comentarios varía ligeramente según se traten los doc comments
-`///`/`//!` y los atributos `#[…]`; las cifras de la tabla son las de las sesiones de análisis.
+Conclusion: the global figure (7,55 %) is **below the band**, so **no cleanup proceeds**.
+Rust `src` remains as _watch_ for being above the 15 % warning, without compaction today. There is no
+`just` recipe measuring this density (negative search in `Justfile`, `scripts/` and `.github/`):
+**agreed action: add a measurement recipe**. Meter scope: versioned product `.rs` and `.py`;
+excludes gitignored artifacts (`venv/`, `db/`, `models/`, `target/`) and the frozen payload
+`.opencode/skills/**`. Declared limitations: it counts neither Python docstrings nor `/* */` blocks,
+and the exact comment count varies slightly depending on how doc comments
+`///`/`//!` and `#[…]` attributes are treated; the table figures are those of the analysis sessions.
 
-## Verificación final del hotfix
+## Final verification of the hotfix
 
-Cierre 2026-11-25 sobre `fix/tui-issues`: los 7 tasks de `tasks/todo.md` están implementados y
-verificados. `just ci` completo, 9 segmentos, `EXIT=0`: 710 unit / 82 mcp-tools / 28 mcp-wire /
-80 engine / 12 converter / 10 acceptance tests Python, `bench-smoke` PASS y `rust-ci` EXIT=0.
-`just md-lint` 0 issues / 65 ficheros. `just comment-density`: 7,60 % global ⇒ sin compactar;
-Rust `src` 16,40 % queda como _watch_ (sobre el aviso del 15 %). Demo en PTY real vía `script(1)`
-y binario `0.1.0-beta.4` verificado en local, sin tag, Release ni PyPI.
+Close 2026-11-25 on `fix/tui-issues`: the 7 tasks of `tasks/todo.md` are implemented and
+verified. Full `just ci`, 9 segments, `EXIT=0`: 710 unit / 82 mcp-tools / 28 mcp-wire /
+80 engine / 12 converter / 10 acceptance Python tests, `bench-smoke` PASS and `rust-ci` EXIT=0.
+`just md-lint` 0 issues / 65 files. `just comment-density`: 7,60 % global ⇒ no compaction;
+Rust `src` 16,40 % remains as _watch_ (over the 15 % warning). Demo on a real PTY via `script(1)`
+and locally verified `0.1.0-beta.4` binary, with no tag, Release or PyPI.
 
-**Límite de accesibilidad:** la TUI usa _alternate screen_ y no expone rol/estado a lectores de
-pantalla; no se declara conformidad WCAG 2.1 AA/AAA. La ruta accesible es `--non-interactive` /
-modo línea. El registro de cierre de la fase 6.9 (con sus límites declarados) está en la fila `6.9 | Terminada` de la tabla de `docs/WORKFLOW.md` §2, según el protocolo de la sección «Fases pendientes».
+**Accessibility limit:** the TUI uses _alternate screen_ and exposes no role/state to screen
+readers; WCAG 2.1 AA/AAA conformance is not claimed. The accessible route is `--non-interactive` /
+line mode. The phase 6.9 close record (with its declared limits) is at row `6.9 | Terminada` in the table of `docs/WORKFLOW.md` §2, per the protocol of the «Fases pendientes» section.
 
 ## References
 
-- [Plantilla de diagnóstico](diagnosis-template.md) · [Guía de estilo](../../docs/CODE_STYLE.md) · [Arquitectura](../../docs/ARCHITECTURE.md)
+- [Diagnosis template](diagnosis-template.md) · [Style guide](../../docs/CODE_STYLE.md) · [Architecture](../../docs/ARCHITECTURE.md)
 - [spec-installer-wizard](../../specs/spec-installer-wizard.md) §§279, 316-357, 361-367 · [BACKLOG](../../docs/BACKLOG.md) §8
 - [ADR-014](../../docs/adr/adr-014-distribucion-uvx-pypi.md) · [ADR-015](../../docs/adr/adr-015-dispositivo-inferencia-wizard.md)
 - Tests: `crates/tepochcalli/tests/{int_progress_spec.rs,int_ui_menu.rs,e2e_ui.rs}` ·
   `crates/tepochcalli/src/adapters/{ui.rs,ui_ratatui.rs}` · `crates/tepochcalli/src/application/*`
-- Sesiones de análisis (subsessions): `ses_deaf3f1c5ffe67dAYawuDiZEzc` y
-  `ses_deaf3f1c4ffeMq1NwWY6GhPR8a`. No hay fuentes web nuevas.
+- Analysis sessions (subsessions): `ses_deaf3f1c5ffe67dAYawuDiZEzc` and
+  `ses_deaf3f1c4ffeMq1NwWY6GhPR8a`. There are no new web sources.
 
 ---
 

@@ -1,152 +1,120 @@
-# Spec: Wizard de instalación (TUI Rust atomico y versionado)
+# Spec: Installation wizard (atomic, versioned Rust TUI)
 
-* **Status:** Approved (FTR Phase 3→4, 2026-10-28 — ver `docs/WORKFLOW.md` §4; deuda nueva M6/D-b/F-T20 en `docs/TECH_DEBT.md`) · **Enmienda 2026-11-13** (estado de soporte de Windows en v1, §Enmienda D-b; canal de instalación `cargo binstall` primero, §Enmienda canal) · **Enmienda 2026-11-18 — flujo destino (Accepted 2026-11-19)** (§Enmienda 2026-11-18) · **Enmienda 2026-11-25 — TUI responsive y propiedad de pantalla** (§Enmienda 2026-11-25) · **Enmienda 2026-11-27 — fiabilidad de F6 y cancelación compensada** (§Enmienda 2026-11-27) · **Enmienda 2026-12-01 (Accepted) — payload embebido en la rueda** · **Enmienda 2026-12-01 (Accepted 2026-12-01) — wizard CLI de consola** (sección final) · **Enmienda 2026-12-02 (Accepted) — V-18/V-05** (§Enmienda 2026-12-02) · **Enmienda 2026-12-02 C5.5 (Accepted) — sin preselección de modelo** · **Enmienda 2026-12-04 (Accepted) — staging atómico, UI en inglés, Esc y tamaño de descarga** (§Enmienda 2026-12-04) · **Enmienda 2026-12-04 — b10: F7 sin indexación y F8 estructural** · **Enmienda 2026-12-07 (Accepted 2026-12-07) — etapas por operación, V-19, MODEL_DIR y log por niveles** (FTR del dueño concedido el 2026-12-07; ADR-023/ADR-024) · **Split 2026-12-08 (S3)** — histórico 2026-11-13…2026-12-04 (b10) movido intacto a [spec-installer-historial.md](spec-installer-historial.md) (TD-82/TD-83) · **Enmienda 2026-12-08 (S3)** — Install I1–I5 (§Enmienda 2026-12-08) · **Enmienda 2026-12-11 (Accepted) — gate tipado y reintento CPU en Install** (ADR-027 §6; fila I5)
+* **Status:** Approved (FTR Phase 3→4, 2026-10-28 — see `docs/WORKFLOW.md` §4; new debt M6/D-b/F-T20 in `docs/TECH_DEBT.md`) · **Amendment 2026-11-13** (Windows support status in v1, §Amendment D-b; installation channel `cargo binstall` first, §channel amendment) · **Amendment 2026-11-18 — target flow (Accepted 2026-11-19)** (§Amendment 2026-11-18) · **Amendment 2026-11-25 — responsive TUI and screen ownership** (§Amendment 2026-11-25) · **Amendment 2026-11-27 — F6 reliability and compensated cancellation** (§Amendment 2026-11-27) · **Amendment 2026-12-01 (Accepted) — payload embedded in the wheel** · **Amendment 2026-12-01 (Accepted 2026-12-01) — console CLI wizard** (final section) · **Amendment 2026-12-02 (Accepted) — V-18/V-05** (§Amendment 2026-12-02) · **Amendment 2026-12-02 C5.5 (Accepted) — no model preselection** · **Amendment 2026-12-04 (Accepted) — atomic staging, English UI, Esc and download size** (§Amendment 2026-12-04) · **Amendment 2026-12-04 — b10: F7 with no indexing and structural F8** · **Amendment 2026-12-07 (Accepted 2026-12-07) — per-operation stages, V-19, MODEL_DIR and leveled log** (owner's FTR granted on 2026-12-07; ADR-023/ADR-024) · **Split 2026-12-08 (S3)** — history 2026-11-13…2026-12-04 (b10) moved intact to [spec-installer-historial.md](spec-installer-historial.md) (TD-82/TD-83) · **Amendment 2026-12-08 (S3)** — Install I1–I5 (§Amendment 2026-12-08) · **Amendment 2026-12-11 (Accepted) — typed gate and CPU retry on Install** (ADR-027 §6; I5 row) · **Amendment beta.17 — contract freeze 2026-12-14** (§Amendment beta.17 — contract freeze) · **Amendment beta.18 — V-12 with no duplicated prompt and probe with progress 2026-12-15** (§Amendment beta.18) · **Amendment beta.20 — preserved effective extra, honest V-19 and stage observability** (§Amendment beta.20) · **Amendment beta.22 — V-19 by delta and sync skip on Update (Fix 1)** (§Amendment beta.22) · **Amendment 2026-12-29 — V-11 installed snapshots, C3 key preservation and honest display (Phase 6.15 S3)** (§Amendment 2026-12-29)
 * **Date:** 2026-10-21
-* **Author:** Arquitecto (entrevista /spec)
-* **Reviewers:** Product Owner (usuario)
-* **Traceability:** docs/BACKLOG.md (sección "Wizard de instalación" + deuda cognitiva 1-5), ADR-013 (canal de instalación), ADR-003 (cargo-dist como backend de release), ADR-004 (uv/venv), ADR-007 (paso "Embedding provider" D7.1 + re-entrada D7.4), ADR-008 (transparencia de hardware D8.1-D8.3 + swap atómico D8.4), specs/spec-vault-structure.md (payload), specs/spec-embeddings.md (menú y edge cases), docs/APPFLOW.md (journey d)
+* **Author:** Architect (/spec interview)
+* **Reviewers:** Product Owner (user)
+* **Traceability:** docs/BACKLOG.md ("Installation wizard" section + cognitive debt 1-5), ADR-013 (installation channel), ADR-003 (cargo-dist as release backend), ADR-004 (uv/venv), ADR-007 ("Embedding provider" step D7.1 + D7.4 re-entry), ADR-008 (hardware transparency D8.1-D8.3 + atomic swap D8.4), specs/spec-vault-structure.md (payload), specs/spec-embeddings.md (menu and edge cases), docs/APPFLOW.md (journey d)
 
 ## Summary
 
-`tepochcalli` es un wizard CLI en Rust distribuido con `uvx tepochcalli` (ADR-014) que materializa un
-vault de Obsidian listo-para-usar: instala el payload `obsidian-workspace/` **embebido en la misma rueda** (§Enmienda 2026-12-01; espejo del modelo `template/` de Fisherk2/codice-opencode), bootea `uv`, crea el venv del proyecto, presenta el paso **"Embedding provider"** (menú de cinco salidas de ADR-007/D7.1 **sin modelo preseleccionado**: el usuario teclea un ID de HF o elige API), registra el embedder en `index-meta.json` **sin construir el índice** (§Enmienda 2026-12-04 b10: lo construye el harness con `index_refresh`) y valida/fusiona las entradas `mcp.servers` de `opencode.json`. Cada corrida es atómica con rollback en fallo; la salida 5 del menú ("Configurar después") degrada RAG honestamente sin abortar la instalación.
+`tepochcalli` is a Rust CLI wizard distributed with `uvx tepochcalli` (ADR-014) that materializes a
+ready-to-use Obsidian vault: it installs the `obsidian-workspace/` payload **embedded in the same wheel** (§Amendment 2026-12-01; mirror of Fisherk2/codice-opencode's `template/` model), bootstraps `uv`, creates the project venv, presents the **"Embedding provider"** step (ADR-007/D7.1 five-exit menu **with no preselected model**: the user types an HF ID or chooses an API), records the embedder in `index-meta.json` **without building the index** (§Amendment 2026-12-04 b10: the harness builds it with `index_refresh`) and validates/merges the `mcp.servers` entries of `opencode.json`. Each run is atomic with rollback on failure; menu exit 5 ("Set up later") honestly degrades RAG without aborting the installation.
 
 ## Problem / Motivation
 
-Preguntas abiertas de BACKLOG.md: ¿qué gestor de paquetes?, ¿debo registrarme en algún sitio?, ¿puede el usuario final evitar instalar dependencias nativamente? La respuesta de arquitectura: el usuario no instala Python ni Node ni bun; el wizard —un binario único descargado con un oneliner— hace todo dentro de `.tepochcalli/`.
+Open BACKLOG.md questions: which package manager?, must I register somewhere?, can the end user avoid installing dependencies natively? The architecture answer: the user installs neither Python nor Node nor bun; the wizard —a single binary downloaded with a one-liner— does everything inside `.tepochcalli/`.
 
-> Como investigador sin perfil DevOps, quiero ejecutar un solo comando, responder unas pocas preguntas en una TUI y tener el vault con RAG funcionando.
+> As a researcher with no DevOps profile, I want to run a single command, answer a few questions in a TUI and have the vault with working RAG.
 
 ## Goals and Non-Goals
 
 ### Goals
 
-* Canal de instalación: **`uvx tepochcalli`** (ADR-014, §Enmienda 2026-11-18); `cargo binstall`
-  y los scripts `install.sh`/`install.ps1` quedan como canal heredado.
-* Flujo atómico de 8 fases con rollback por compensación (ver Detailed Design). *(Histórico 2026-12-09: reemplazado por etapas I/U/C/D/R, §Enmienda 2026-12-07.)*
-* Idempotencia: re-ejecutar = reparación/no-op, nunca duplicados.
-* Flags `--offline` (usa cachés locales, sin red — válido solo con `models/` o config API presente) y `--skip-model` (equivale a la salida 5 del menú embedder: instalar sin provider).
-* UX de fallo accionable: qué fase, por qué, qué hacer, dónde está el log.
+* Installation channel: **`uvx tepochcalli`** (ADR-014, §Amendment 2026-11-18); `cargo binstall`
+  and the `install.sh`/`install.ps1` scripts remain as the legacy channel.
+* Atomic 8-phase flow with rollback by compensation (see Detailed Design). *(Historical 2026-12-09: replaced by stages I/U/C/D/R, §Amendment 2026-12-07.)*
+* Idempotency: re-running = repair/no-op, never duplicates.
+* Flags `--offline` (uses local caches, no network — valid only with `models/` or API config present) and `--skip-model` (equivalent to embedder-menu exit 5: install with no provider).
+* Actionable failure UX: which phase, why, what to do, where the log is.
 
 ### Non-Goals
 
-* Actualizaciones automáticas del vault del usuario (se re-ejecuta el wizard; upgrade asistido = futuro).
-* Gestionar la instalación de Obsidian ni de OpenCode (solo detectar; el wizard abre instrucciones si faltan).
-* Editor de la config RAG (eso es `tepochcalli.toml`, spec-embeddings).
-* Gestionar el binario del host: lo gestiona `uvx` (§Enmienda 2026-11-18); `uninstall` no lo borra.
+* Automatic updates of the user's vault (the wizard is re-run; assisted upgrade = future).
+* Managing Obsidian's or OpenCode's installation (only detect them; the wizard opens instructions if missing).
+* RAG config editor (that is `tepochcalli.toml`, spec-embeddings).
+* Managing the host binary: `uvx` manages it (§Amendment 2026-11-18); `uninstall` does not delete it.
 
 ## Proposed Solution
 
-Crate Rust `tepochcalli` (workspace con el payload `obsidian-workspace/` embebido en la **misma rueda** vía `[tool.maturin] data = "wheel-data"`, §Enmienda 2026-12-01). Modelo de instalación espejo de codice-opencode: el directorio `obsidian-workspace/` del repo ES el `template/`: se copia a la ruta del vault elegido por el usuario (fusionando, nunca sobreescribiendo archivos del usuario), y luego las fases runtime preparan `.tepochcalli/`.
+Rust crate `tepochcalli` (workspace with the `obsidian-workspace/` payload embedded in the **same wheel** via `[tool.maturin] data = "wheel-data"`, §Amendment 2026-12-01). Installation model mirroring codice-opencode: the repo's `obsidian-workspace/` directory IS the `template/`: it is copied to the user-chosen vault path (merging, never overwriting user files), and then the runtime phases prepare `.tepochcalli/`.
 
 ## Detailed Design
 
-> **Histórico (pre-2026-12-07):** las «8 fases F1–F8», el swap de modelo con auto-GC y
-> `--keep-previous` de esta parte describen el contrato **anterior**, reemplazado por las
-> **etapas por operación I/U/C/D/R** (§Enmienda 2026-12-07) y por
-> [ADR-023](../docs/adr/adr-023-instalacion-por-etapas.md)/[ADR-024](../docs/adr/adr-024-update-backup-merge.md).
-> Se conserva como contexto; **no es contrato vigente** (errata 2026-12-09).
+> **Historical (pre-2026-12-07):** the "8 phases F1–F8", the auto-GC swap and `--keep-previous` describe the previous contract, replaced by the **I/U/C/D/R stages** (§Amendment 2026-12-07; [ADR-023](../docs/adr/adr-023-instalacion-por-etapas.md)/[ADR-024](../docs/adr/adr-024-update-backup-merge.md)).
+> Kept as context; **not a current contract** (2026-12-09 erratum).
 
-### Fases (atómicas, con compensación)
+### Phases (atomic, with compensation)
 
-```mermaid
-flowchart TD
-    S(["tepochcalli install --vault &lt;ruta&gt;"]) --> F1["1 Detección de prerrequisitos: Obsidian, OpenCode V2, SO/arch, RAM"]
-    F1 --> F2["2 Elegir/crear directorio del vault"]
-    F2 --> F3["3 Extraer payload template a &lt;vault&gt; (merge sin sobreescribir)"]
-    F3 --> F4["4 uv verificado y ejecutado en el state dir del SO; el vault recibe un symlink en .tepochcalli/bin/ (uv instala CPython gestionado)"]
-    F4 --> F5["5 uv venv + uv sync en .tepochcalli/venv/ (deps pineadas)"]
-    F5 --> F6["6 Paso Embedding provider — menú D7.1 (preselección, presets, test-embed, API LiteLLM, Configurar después)"]
-    F6 -->|"salidas 1-4"| F7["7 index-meta.json del embedder (sin indexar; index_refresh lo construye)"]
-    F6 -.->|"salida 5 o fallback por fallo de descarga/validación"| F8
-    F7 --> F8["8 Merge mcp.servers + verificación estructural (sin Python)"]
-    F8 --> OK["Listo: abrir el vault y usar OpenCode"]
-    F8 -.->|"estado degraded"| CHK["Checklist final de re-entrada: tepochcalli config embedder + index_refresh"]
-    F1 -. fallo .-> X["Rollback compensado + log + exit code"]
-    F4 -. fallo .-> X
-    F5 -. fallo .-> X
-    F7 -. fallo .-> X
-    F8 -. fallo .-> X
-    F2 -. usuario cancela .-> X
-```
+> *F1–F8 diagram retired in beta.18 as redundant with the following table and with §Amendment 2026-12-07; the complete history lives in [spec-installer-historial.md](spec-installer-historial.md).*
 
-Nota D7: el paso "Embedding provider" (fase 6) va **entre** el venv sync (fase 5) y F7 para las
-salidas 1-4 del menú; F7 solo escribe `index-meta.json` (el índice lo construye el harness) y la
-salida 5 la omite y termina con el checklist degraded. Un fallo de descarga o validación del modelo
-en la fase 6 **no aborta la instalación**: hace fallback a la salida 5 (ver §Fases, fila 6).
+Note D7: the "Embedding provider" step (phase 6) goes **between** the venv sync (phase 5) and F7 for exits 1-4; F7 only writes `index-meta.json` (the harness builds the index) and exit 5 skips it (degraded checklist). A download/validation failure in phase 6 **does not abort**: fallback to exit 5 (§Phases, row 6).
 
-| # | Fase | Compensación en fallo |
+| # | Phase | Compensation on failure |
 | --- | --- | --- |
-| 1 | Detectar prereqs (Obsidian en rutas estándar por SO; `opencode` en PATH; memoria/disco) | sin cambios; guía de qué instalar |
-| 2 | Seleccionar destino del vault (ruta nueva o vault existente) | sin cambios |
-| 3 | Copiar payload (carpetas numeradas, `.opencode/` con agents/commands/skills, `AGENTS.md` del vault, `opencode.json` base, `00-resources/` con muestras md+PDF) | borrar lo copiado en esta corrida (marca `.tepochcalli/.install-intent`) |
-| 4 | Descargar y verificar (SHA-256) el binario `uv`; chmod y ejecución desde `state_dir()` del SO (fuera del vault); `.tepochcalli/bin/uv` = symlink en Unix; uv asegura CPython gestionado (el usuario NO necesita Python) | eliminar `bin/` del vault y del state root y `.uv-stage` — nunca el state root (logs) |
-| 5 | `uv venv .tepochcalli/venv` + `uv sync` desde `pyproject.toml` (`cocoindex[lancedb,sentence-transformers,litellm]`, `markitdown[docx,pptx,xlsx,xls,pdf]` — ADR-011) | `rm -rf venv/` |
-| 6 | Paso **"Embedding provider"** (menú D7.1/ADR-007) con filas de transparencia de hardware (D8.1) y badges de detección del host (D8.2): salida 1 fila del catálogo sin preselección (p. ej. `paraphrase-multilingual-MiniLM-L12-v2`, ~470MB a `models/`), salida 2 presets `BAAI/bge-m3` / `all-MiniLM-L6-v2` de `presets.toml` con peso estimado y detección de GPU (advertencia, no bloqueo), salida 3 ID libre de HuggingFace tras el gate **test-embed** (`HF_TOKEN` opcional para gated), salida 4 API LiteLLM con clave en `.tepochcalli/tepochcalli.toml` (gitignored), salida 5 "Configurar después" | un fallo de descarga/validación **no aborta**: `rm -rf models/` parcial + fallback a salida 5 (instalación completa en estado `degraded`) |
-| 7 | Escribir `.tepochcalli/db/index-meta.json` con `{model, dims}` de F6 (temp+rename; **omitida en salida 5**). **No indexa**: el harness lo hace con `index_refresh` | borrar el sidecar y su `.tmp` |
-| 8 | Fusionar `mcp.servers` en `opencode.json` (ver abajo) y verificar en Rust los artefactos de arranque del MCP (sin proceso Python) | restaurar en memoria los bytes de `opencode.json` (ADR-022: sin `.bak`) |
+| 1 | Detect prerequisites (Obsidian at standard paths per OS; `opencode` on PATH; memory/disk) | no changes; guidance on what to install |
+| 2 | Select vault destination (new path or existing vault) | no changes |
+| 3 | Copy payload (numbered folders, `.opencode/` with agents/commands/skills, vault `AGENTS.md`, base `opencode.json`, `00-resources/` with md+PDF samples) | delete what this run copied (marker `.tepochcalli/.install-intent`) |
+| 4 | Download and verify (SHA-256) the `uv` binary; chmod and execution from the OS `state_dir()` (outside the vault); `.tepochcalli/bin/uv` = symlink on Unix; uv ensures managed CPython (the user does NOT need Python) | remove `bin/` from the vault and the state root and `.uv-stage` — never the state root (logs) |
+| 5 | `uv venv .tepochcalli/venv` + `uv sync` from `pyproject.toml` (`cocoindex[lancedb,sentence-transformers,litellm]`, `markitdown[docx,pptx,xlsx,xls,pdf]` — ADR-011) | `rm -rf venv/` |
+| 6 | **"Embedding provider"** step (D7.1/ADR-007 menu) with hardware-transparency rows (D8.1) and host-detection badges (D8.2): exit 1 catalog row with no preselection (e.g. `paraphrase-multilingual-MiniLM-L12-v2`, ~470MB to `models/`), exit 2 `BAAI/bge-m3` / `all-MiniLM-L6-v2` presets from `presets.toml` with estimated weight and GPU detection (warning, not blocking), exit 3 free HuggingFace ID after the **test-embed** gate (optional `HF_TOKEN` for gated), exit 4 LiteLLM API with key in `.tepochcalli/tepochcalli.toml` (gitignored), exit 5 "Set up later" | a download/validation failure **does not abort**: `rm -rf models/` partial + fallback to exit 5 (complete installation in `degraded` state) |
+| 7 | Write `.tepochcalli/db/index-meta.json` with F6's `{model, dims}` (temp+rename; **skipped on exit 5**). **Does not index**: the harness does it with `index_refresh` | delete the sidecar and its `.tmp` |
+| 8 | Merge `mcp.servers` into `opencode.json` (see below) and verify in Rust the MCP startup artifacts (no Python process) | restore `opencode.json`'s bytes in memory (ADR-022: no `.bak`) |
 
-* La fase 1 no puede "deshacerse"; las fases 3-8 crean solo artefactos propios → la compensación es puramente de archivos bajo rutas del runtime/payload de esta corrida. Nunca se tocan `.obsidian/` ni archivos previos del usuario (la merge del payload omite existentes salvo plantillas gestionadas).
-* Si la fase 8 detecta una entrada `tepochcalli-rag` previa, la valida (comando apunta al venv actual) y solo la reescribe si difiere, conservando las demás servers del usuario **y las claves de `environment` que no gestiona**: solo impone `TEPOCHCALLI_ROOT`, así que `INDEXER_DIR` y `TEPOCHCALLI_TOP_K` (declaradas en el payload) sobreviven a reinstalar.
-* **Contenido inicial de `00-resources/` (D22):** la fase 3 crea `00-resources/` con el case exacto que indexa el flow y deja 2 placeholders — 1 `.md` y 1 `.pdf` válido y parseable por markitdown — para que el primer `index_refresh` tenga material.
-* **Materialización del modelo (T6/D59, ADR-011):** F6 no descarga desde Rust (D25). Invoca el CLI del flow `python -m tepochcalli_flow embed-check --model <id> --revision <sha>`: ese comando descarga con la revisión pineada (de `presets.toml`, o el `sha` que devuelve la API de HF para un id libre) y materializa el directorio estable `<models>/<slug>@<sha>/` (`slug` = id con `/`→`__`). Tras el gate, el wizard **verifica** que el directorio existe y no está vacío **antes** de escribir `[embedding]` (`provider`, `model`, `revision`, `device`); si no, F6 falla y compensa a la salida 5. `rag_status.embedder.model` sigue reportando el **id**. Sin SHA conocido (API caída) la verificación acepta cualquier `<slug>@*` no vacío — `shortcut:` con falso positivo posible si coexiste un snapshot viejo del mismo modelo.
-* **Semántica de rollback del provider (D7.1):** si la descarga o el gate test-embed de la fase 6 fallan tras el reintento, el wizard **cae a la salida 5 en vez de abortar**: el vault se instala COMPLETO (todas las demás fases del wizard corren), F7 no escribe `index-meta.json`, RAG queda en estado `degraded`, y el wizard muestra el checklist final de re-entrada sin escribir half-config.
+* Phase 1 cannot be "undone"; phases 3-8 create only their own artifacts → compensation is purely file-based under this run's runtime/payload paths. `.obsidian/` and prior user files are never touched (the payload merge skips existing files except managed templates).
+* If phase 8 detects a previous `tepochcalli-rag` entry, it validates it (command points at the current venv) and rewrites it only if it differs, preserving the user's other servers **and the `environment` keys it does not manage**: it only imposes `TEPOCHCALLI_ROOT`, so `INDEXER_DIR` and `TEPOCHCALLI_TOP_K` (declared in the payload) survive reinstalling.
+* **Initial content of `00-resources/` (D22):** phase 3 creates `00-resources/` with the exact case the flow indexes and leaves 2 placeholders — 1 `.md` and 1 valid `.pdf` parseable by markitdown — so the first `index_refresh` has material.
+* **Model materialization (T6/D59, ADR-011):** F6 does not download from Rust (D25). It invokes the flow CLI `python -m tepochcalli_flow embed-check --model <id> --revision <sha>`: that command downloads with the pinned revision (from `presets.toml`, or the `sha` the HF API returns for a free id) and materializes the stable `<models>/<slug>@<sha>/` directory (`slug` = id with `/`→`__`). After the gate, the wizard **verifies** the directory exists and is non-empty **before** writing `[embedding]` (`provider`, `model`, `revision`, `device`); otherwise F6 fails and compensates to exit 5. `rag_status.embedder.model` keeps reporting the **id**. With no known SHA (API down) verification accepts any non-empty `<slug>@*` — `shortcut:` with a possible false positive if an old snapshot of the same model coexists.
+* **Provider rollback semantics (D7.1):** if phase 6's download or test-embed gate fails after the retry, the wizard **falls to exit 5 instead of aborting**: the vault installs COMPLETE (all other wizard phases run), F7 does not write `index-meta.json`, RAG stays `degraded`, and the wizard shows the final re-entry checklist without writing half-config.
 
-### Transparencia de hardware y detección de host en el paso embedder (D8.1-D8.3/ADR-008)
+### Hardware transparency and host detection in the embedder step (D8.1-D8.3/ADR-008)
 
-#### D8.1 — Filas de requisitos visibles ANTES de seleccionar (NFR cero-sorpresas)
+#### D8.1 — Requirement rows visible BEFORE selecting (zero-surprises NFR)
 
-Cada fila del menú "Embedding provider" —presets y IDs libres de HuggingFace por igual— muestra
-pre-elección: `💾 disk (MB) · 🧠 RAM requirement · 🎮 GPU status`, cada número con su procedencia
-(`medido`/`estimado`/`declarado`) — nunca presentar una estimación como promesa. Las tres fuentes, la
-fórmula `params × 4 bytes × 1.3` y la extracción de metadatos viven en specs/spec-embeddings.md
-§Tres fuentes de verdad; el RSS pico se muestrea en el gate test-embed para TODO camino local.
+Each "Embedding provider" menu row —presets and free HuggingFace IDs— shows pre-choice `💾 disk (MB) · 🧠 RAM requirement · 🎮 GPU status`, each number with provenance (`medido`/`estimado`/`declarado`), never an estimate as a promise. Sources, the `params × 4 bytes × 1.3` formula and metadata: specs/spec-embeddings.md §Three sources of truth; peak RSS is sampled at the test-embed gate for EVERY local path.
 
-#### D8.2 — Secuencia de detección del host (al entrar en el paso)
+#### D8.2 — Host-detection sequence (on entering the step)
 
-1. **Sondeo base:** RAM total + disco libre vía crate `sysinfo`.
-2. **Sondeo GPU (opcional):** probe de `nvidia-smi`/`rocm-smi` en PATH; ausencia silenciosa = no hay GPU, **no es un error**.
-3. **Cómputo de badge por opción**, ratio = `rec_ram_gb` / RAM disponible:
+1. **Base probe:** total RAM + free disk via the `sysinfo` crate.
+2. **GPU probe (optional):** `nvidia-smi`/`rocm-smi` probe on PATH; silent absence = no GPU, **not an error**.
+3. **Per-option badge computation**, ratio = `rec_ram_gb` / available RAM:
 
-| Badge | Criterio (testeable) |
+| Badge | Criterion (testable) |
 | --- | --- |
-| `recommended` | la opción cabe con ≥50% de margen (ratio ≤ 2/3 de la RAM disponible) |
-| `viable` | cabe, con margen bajo |
-| `no recomendado` | el requerimiento estimado excede la RAM disponible, **o** `gpu_recommended` && sin GPU detectada |
+| `recommended` | the option fits with ≥50% margin (ratio ≤ 2/3 of available RAM) |
+| `viable` | fits, with low margin |
+| `no recomendado` | the estimated requirement exceeds available RAM, **or** `gpu_recommended` && no GPU detected |
 
-   Fila canónica para tests (host de 4 GB): fila MiniLM (≈0,5 GB disk, ~0,9 GB est. RAM) con badge calculado por peso+hardware, sin preselección; `BAAI/bge-m3` `no recomendado` (≈2,3 GB disk, ~2,9 GB est. RAM).
-4. **Fallback:** si el sondeo falla (`/proc` ilegible, plataforma exótica) → valores declarados de `presets.toml`, **sin badge de veredicto**, y la instalación continúa — nunca un crash.
+   Canonical row for tests (4 GB host): MiniLM row (≈0.5 GB disk, ~0.9 GB est. RAM) with a badge computed by weight+hardware, no preselection; `BAAI/bge-m3` `no recomendado` (≈2.3 GB disk, ~2.9 GB est. RAM).
+4. **Fallback:** if the probe fails (unreadable `/proc`, exotic platform) → `presets.toml` declared values, **with no verdict badge**, and installation continues — never a crash.
 
-#### D8.3 — Advertir, nunca bloquear (locked)
+#### D8.3 — Warn, never block (locked)
 
-El badge `no recomendado` es advertencia; la selección sigue siendo posible (cuantización,
-"sé lo que hago", la máquina más grande de mañana). No se re-regula: aplica la fila existente
-de la matriz de edge cases de specs/spec-embeddings.md ("GPU insuficiente para `BAAI/bge-m3` →
-advertencia, no bloqueo").
+The `no recomendado` badge is a warning; selection remains possible (quantization, "I know what I'm doing", tomorrow's bigger machine). It is not re-regulated: the existing row of specs/spec-embeddings.md's edge-case matrix applies ("Insufficient GPU for `BAAI/bge-m3` → warning, not blocking").
 
-### Swap de modelo atómico sin reinstalar (D8.4/ADR-008)
+### Atomic model swap without reinstalling (D8.4/ADR-008)
 
-> **Histórico 2026-12-09:** el auto-GC y `--keep-previous` de este apartado ya **no son
-> contrato**; [ADR-023](../docs/adr/adr-023-instalacion-por-etapas.md) los retira (modelos se
-> acumulan; borrado explícito = etapa D2 o Remove, §Enmienda 2026-12-07). Se conserva como contexto.
+> **Historical 2026-12-09:** this section's auto-GC and `--keep-previous` are no longer a
+> contract; [ADR-023](../docs/adr/adr-023-instalacion-por-etapas.md) retires them (models
+> accumulate; explicit deletion = stage D2 or Remove, §Amendment 2026-12-07). Kept as context.
 
-Secuencia de estados de `tepochcalli config embedder` cuando el vault ya tiene un embedder
-activo (respuesta user-facing a "cambié de opinión / elegí mal"):
+State sequence of `uvx tepochcalli config embedder` when the vault already has an active embedder
+(user-facing answer to "I changed my mind / chose wrong"):
 
-1. **Mostrar estado actual:** model, dims, filas del índice, tamaño de db (lectura local con forma `rag_status`).
-2. **Elegir nuevo embedder:** el mismo menú D7.1 con transparencia D8.1 y badges D8.2.
-3. **Advertencia explícita de re-index:** re-index completo requerido (LanceDB no puede mezclar dimensiones — consecuencia ADR-006 §6); tiempo estimado desde el tamaño del índice actual; requiere `--confirm` (evoca el contrato D7.4: `tepochcalli reindex --confirm`).
-4. **Descarga + gate test-embed** del modelo nuevo (RSS medido registrado) **→ re-index** con el nuevo embedder. **Invariante: el índice viejo permanece intacto y servable durante todo el proceso** — el target gestionado de CocoIndex construye filas nuevas; la tabla vieja **no se elimina hasta el éxito**.
-5. **Éxito → conmutación atómica** de `config.model` + metadatos; **entonces** (y solo entonces) se borra el cache del modelo viejo de `models/` (auto-GC). El flag `--keep-previous` desactiva el borrado.
-6. **Fallo en cualquier paso → rollback:** config, índice viejo y modelo viejo quedan intactos (cambio de estado cero); el vault nunca queda en half-state. Durante todo el flujo, `search` solo degrada para la indexación de archivos nuevos, **nunca para lecturas del índice existente**.
+1. **Show current state:** model, dims, index rows, db size (local read with `rag_status` shape).
+2. **Choose a new embedder:** the same D7.1 menu with D8.1 transparency and D8.2 badges.
+3. **Explicit re-index warning:** full re-index required (LanceDB cannot mix dimensions — ADR-006 §6 consequence); estimated time from the current index size; requires `--confirm` (historical D7.4 contract; the current remedy is the MCP tool `index_refresh()`, which rebuilds on mismatch — there is no wizard reindex subcommand).
+4. **Download + test-embed gate** of the new model (measured RSS recorded) **→ re-index** with the new embedder. **Invariant: the old index stays intact and servable throughout the process** — CocoIndex's managed target builds new rows; the old table is **not deleted until success**.
+5. **Success → atomic switch** of `config.model` + metadata; **then** (and only then) the old model's cache is deleted from `models/` (auto-GC). The `--keep-previous` flag disables deletion.
+6. **Failure at any step → rollback:** config, old index and old model stay intact (zero state change); the vault never ends up half-configured. Throughout the flow, `search` only degrades for new-file indexing, **never for reads of the existing index**.
 
-### Merge/validación del bloque MCP (fase 8, resultado esperado)
+### MCP block merge/validation (phase 8, expected result)
 
 ```jsonc
 { "mcp": { "servers": {
     "tepochcalli-rag": {
       "type": "local",
-      "command": [".tepochcalli/venv/bin/python", "-m", "tepochcalli_mcp"],
+      "command": [".tepochcalli/venv/bin/python", "-P", "-m", "tepochcalli_mcp"],
       "cwd": ".",
       "environment": { "TEPOCHCALLI_ROOT": ".", "MODEL_DIR": ".tepochcalli/models" },
       "disabled": false
@@ -154,288 +122,378 @@ activo (respuesta user-facing a "cambié de opinión / elegí mal"):
 } } }
 ```
 
-La única entrada gestionada es `tepochcalli-rag` (D19): la fase 8 **no registra `mcp.servers.markitdown`** — la conversión a Markdown es **en proceso** vía `add_source` (librería `markitdown`, no server standalone), retirada del payload en `ee26073` y reforzada por `tests/unit/test_opencode_payload_registration.py` (`MANAGED_KEYS`). Si el vault del usuario trae una entrada `markitdown` previa, la fase 8 la elimina. **Enmienda beta.13 (2026-12-10):** la forma gestionada gana `"protocol": "legacy"` tras `cwd` (el snippet de arriba queda como histórico); el merge sigue tocando solo `tepochcalli-rag` — ver [`spec-mcp-server` §Enmienda 2026-12-10](spec-mcp-server.md).
+The sole managed entry is `tepochcalli-rag` (D19): phase 8 **does not register `mcp.servers.markitdown`** — Markdown conversion is **in-process** via `add_source` (`markitdown` library, not a standalone server), retired from the payload in `ee26073` and reinforced by `tests/unit/test_opencode_payload_registration.py` (`MANAGED_KEYS`). If the user's vault carries a previous `markitdown` entry, phase 8 deletes it. **Amendment beta.13 (2026-12-10):** the managed shape gains `"protocol": "legacy"` after `cwd` (the snippet above remains as history); the merge still touches only `tepochcalli-rag` — see [`spec-mcp-server` §Amendment 2026-12-10](spec-mcp-server.md).
 
-El comando del MCP se **genera por SO** (D20): `.tepochcalli/venv/bin/python` en POSIX y `.tepochcalli/venv/Scripts/python.exe` en Windows, con `-m tepochcalli_mcp` en ambos casos (D17: forma `python -m`, nunca console script).
+The MCP command is **generated per OS** (D20): `.tepochcalli/venv/bin/python` on POSIX and `.tepochcalli/venv/Scripts/python.exe` on Windows, with `-P -m tepochcalli_mcp` in both cases (D17: `python -m` shape, never a console script; `-P` keeps the vault cwd off `sys.path`).
 
-(Snippet canónico y justificación del venv en vez de `uvx`: spec-markitdown §config.)
+(Canonical snippet and justification of venv instead of `uvx`: spec-markitdown §config.)
 
 ### TUI (D23)
 
-El wizard usa una TUI line-based con `dialoguer` (`Select` con default preseleccionado, `Input` para texto, `Confirm` para confirmaciones) — no `ratatui` full-screen. La TUI **nunca** se usa sin TTY: el modo `--non-interactive` es obligatorio en CI y falla con error tipado si le falta una respuesta.
+The wizard uses a line-based TUI with `dialoguer` (`Select` with preselected default, `Input` for text, `Confirm` for confirmations) — not full-screen `ratatui`. The TUI is **never** used without a TTY: `--non-interactive` mode is mandatory in CI and fails with a typed error if an answer is missing.
 
 ### Flags
 
-* `--offline`: omite fases que requieren red (modelo/wheels — el payload viaja en la rueda, §Enmienda 2026-12-01): requiere caché previa (`models/`, cache uv). Regla D7.3: `--offline` solo es válido si existe `models/` cacheado **o** una config de API externa presente; si falta lo necesario, fallo limpio con `E_OFFLINE_NO_CACHE` nombrando qué se necesita descargar.
-* `--skip-model`: equivale no-interactivamente a la salida 5 del menú embedder ("Configurar después"): el vault se instala COMPLETO (todas las demás fases del wizard corren), F7 no escribe `index-meta.json`, RAG queda en estado `degraded`, y el wizard muestra el checklist final de re-entrada sin escribir half-config. `search` responderá `E_NO_EMBEDDER` hasta completar la re-entrada.
-* (v2 sugerido) `--vault <ruta>`, `--non-interactive` para CI.
+* `--offline`: skips phases requiring network (model/wheels — the payload travels in the wheel, §Amendment 2026-12-01): requires a prior cache (`models/`, uv cache). Rule D7.3: `--offline` is valid only if cached `models/` **or** an external API config exists; if what is needed is missing, clean failure with `E_OFFLINE_NO_CACHE` naming what must be downloaded.
+* `--skip-model`: non-interactively equivalent to embedder-menu exit 5 ("Set up later"): the vault installs COMPLETE (all other wizard phases run), F7 does not write `index-meta.json`, RAG stays `degraded`, and the wizard shows the final re-entry checklist without writing half-config. `search` will answer `E_NO_EMBEDDER` until re-entry completes.
+* (suggested v2) `--vault <path>`, `--non-interactive` for CI.
 
-### Re-entrada y superficie CLI post-instalación (D7.4/ADR-007)
+### Re-entry and post-installation CLI surface (D7.4/ADR-007)
 
-* `tepochcalli config embedder` — reabre el menú "Embedding provider" (D7.1) sobre un vault ya instalado; escribe `[embedding]` en `.tepochcalli/tepochcalli.toml`, corre el gate test-embed para IDs libres, y si hay un embedder activo ejecuta el flujo completo de swap atómico D8.4 (§Swap de modelo atómico; flags `--confirm`, `--keep-previous`). *(Histórico 2026-12-09: el swap/auto-GC y `--keep-previous` los retira ADR-023; hoy `config` = Change C1–C3.)*
-* `tepochcalli reindex --confirm` — swap de modelo = re-index completo **destructivo** (vacía y regenera `chunks` en `.tepochcalli/db/`); requiere confirmación explícita; procedimiento alineado con specs/spec-embeddings.md §Procedimiento de swap de modelo.
-* `tepochcalli install [--resume]` — corrida atómica de 8 fases (arriba); `--resume` reusa artefactos válidos. *(Histórico 2026-12-09: hoy son las etapas Install I1–I5, §Enmienda 2026-12-07.)*
-* `tepochcalli remove --vault <ruta>` — canónico (`0.1.0-beta.7` **declarado**, no publicado); `uninstall`/`desinstall` son alias deprecados que nombran `remove` y caducan en `0.1.0` estable (ADR-019 §4.5); retiro de `ratatui`/`crossterm` completado en S7, quedan `dialoguer 0.12` + `indicatif` — ver §Rollback / Monitoring.
-* (P2, nice-to-have D8.4) `tepochcalli models list` / `tepochcalli models prune` — higiene de la cache `models/` tras swaps: inventario con procedencia (medido/declarado) y limpieza de modelos huérfanos.
-* Checklist de re-entrada (salida 5): `tepochcalli config embedder` → provider + descarga/API → `index_refresh()` (o re-ejecutar `install --resume`) → smoke-test `search`. El wizard lo imprime al terminar la instalación degraded.
+* `uvx tepochcalli config embedder` — reopens the "Embedding provider" menu (D7.1) over an already installed vault; writes `[embedding]` to `.tepochcalli/tepochcalli.toml`, runs the test-embed gate for free IDs, and if there is an active embedder runs the complete D8.4 atomic-swap flow (§Atomic model swap; flags `--confirm`, `--keep-previous`). *(Historical 2026-12-09: ADR-023 retires the swap/auto-GC and `--keep-previous`; today `config` = Change C1–C3.)*
+* With no reindexing subcommand: after a model swap, recovery is the MCP tool `index_refresh()` from the harness (rebuilds on mismatch); the wizard is only invoked as `uvx tepochcalli …`.
+* `uvx tepochcalli install [--resume]` — atomic 8-phase run (above); `--resume` reuses valid artifacts. *(Historical 2026-12-09: today these are the Install I1–I5 stages, §Amendment 2026-12-07.)*
+* `uvx tepochcalli remove --vault <path>` — canonical (`0.1.0-beta.7` **declared**, not published; no `uninstall`/`desinstall` alias); `ratatui`/`crossterm` retirement completed in S7, `dialoguer 0.12` + `indicatif` remain — see §Rollback / Monitoring.
+* (P2, D8.4 nice-to-have) `uvx tepochcalli models list` / `uvx tepochcalli models prune` — `models/` cache hygiene after swaps: inventory with provenance (measured/declared) and orphan-model cleanup.
+* Re-entry checklist (exit 5): `uvx tepochcalli config embedder` → provider + download/API → `index_refresh()` (or re-run `uvx tepochcalli install --resume`) → `search` smoke test. The wizard prints it when a degraded installation finishes.
 
-### Versionado y release (D5/ADR-003; canal superado por ADR-014)
+### Versioning and release (D5/ADR-003; channel superseded by ADR-014)
 
-* One-version rule: el binario y el payload comparten semver y viajan en la misma rueda
-  (§Enmienda 2026-12-01); el tarball `tepochcalli-workspace-<ver>.tar.gz` del tag queda como
-  compatibilidad. El detalle del canal heredado (cargo-dist/binstall) vive en §Enmienda canal
-  2026-11-13 y §Enmienda 2026-11-18; ADR-003/013/014 son la fuente.
+* One-version rule: the binary and the payload share semver and travel in the same wheel
+  (§Amendment 2026-12-01); the tag's `tepochcalli-workspace-<ver>.tar.gz` tarball remains as
+  compatibility. The legacy-channel detail (cargo-dist/binstall) lives in §channel amendment
+  2026-11-13 and §Amendment 2026-11-18; ADR-003/013/014 are the source.
 
-### UX de fallo
+### Failure UX
 
-* Panel final rojo con: fase fallida, `status:` (exit code o «killed by a signal»), `detail:` (cola del stderr, 20 líneas/4 KB), comando de reintento (`tepochcalli install --resume`) y ruta del log abierto al arrancar (`$XDG_STATE_HOME/tepochcalli/install-<pid>.log` o el equivalente de `%LOCALAPPDATA%`; el log NO vive en el vault).
-* Códigos de salida: 0 ok; 10-19 prereqs; 20-29 red; 30-39 disco/permisos; 40+ fallo interno del motor.
+* Final red panel with: failed phase, `status:` (exit code or "killed by a signal"), `detail:` (stderr tail, 20 lines/4 KB), retry command (`uvx tepochcalli install --resume`) and the log path opened at startup (`$XDG_STATE_HOME/tepochcalli/install-<pid>.log` or the `%LOCALAPPDATA%` equivalent; the log does NOT live in the vault).
+* Exit codes: 0 ok; 10-19 prerequisites; 20-29 network; 30-39 disk/permissions; 40+ internal engine failure.
 
-## Alternatives Considered
+## Alternatives Considered / Trade-offs
 
-* **bunx/npm (modelo de codice-opencode):** rechazado en D5 — añade Node/bun al host; **crates.io + cargo install:** exige toolchain Rust (ADR-003).
-* **Script bash + pip al host:** sin aislamiento ni rollback, contamina site-packages; **instalador gráfico/app store:** coste de mantenimiento sin beneficio para el perfil CLI/TUI.
-
-## Trade-offs
-
-* ✅ **Pros:** un comando; cero prereqs Python; atómico/resumible; el vault resultante es portable y auditable.
-* ⚠️ **Cons / Risks:** primer arranque requiere internet (wheels + modelo — límite declarado); binario multi-plataforma implica CI que mantener; un payload grande sube el tamaño de la rueda.
-* ⚖️ **Neutral:** aparece un sub-proyecto Rust en el repo (crates + dist) con su propio CI.
+**bunx/npm** (adds Node/bun to the host, D5), **crates.io/cargo install** (Rust toolchain, ADR-003), **bash script + pip to the host** (no isolation or rollback) and **graphical installer** (cost with no CLI benefit) rejected. Pros: one command, zero Python prerequisites, atomic/resumable, portable vault. Cons: first start with internet, multi-platform CI and a large payload in the wheel.
 
 ## Testing Strategy
 
-* Matrix + idempotencia: VM limpia por plataforma (Ubuntu latest, macOS arm64, Windows) — acceptance "clean VM → installed vault with one command incl. deps" (Phase 3 exit, docs/WORKFLOW.md); **Windows soportado con verificación pendiente** (§Enmienda D-b). `install` dos veces → mismo estado, cero duplicados en `opencode.json`/`00-resources/` (SPEC.md §Testing).
-* Fallo inducido y `--offline` con/sin cachés → rollback, `.bak` intacto y `E_OFFLINE_NO_CACHE`
-  (detalle en §Enmienda 2026-11-20).
-* Salida 5 (y `--skip-model`): instalación COMPLETA sin fase 7 + checklist degraded + `search` → `E_NO_EMBEDDER` + `rag_status` → `degraded` con `fix_hint` (ADR-007). Gate test-embed con ID HF no-embedding → rechazo en fase 6, sin half-config, fallback a salida 5.
-* D8.1/D8.2: host fixture de 4 GB → fila `BAAI/bge-m3` con badge `no recomendado` pero SELECCIONABLE; fila MiniLM con badge calculado, sin preselección; todo número muestra etiqueta `medido`/`estimado`/`declarado`.
-* D8.4 swap atómico: durante el re-index una `search` resuelve contra el índice viejo (servable); tras éxito el modelo viejo no está en `models/` (sí con `--keep-previous`); descarga interrumpida a mitad del swap → cambio de estado cero (config/índice/modelo viejos byte-a-byte intactos). *(Histórico 2026-12-09: el swap/auto-GC y `--keep-previous` ya no son contrato; ADR-023.)*
+* Matrix + idempotency: clean VM per platform (Ubuntu latest, macOS arm64, Windows) — acceptance "clean VM → installed vault with one command incl. deps" (Phase 3 exit, docs/WORKFLOW.md); **Windows supported with pending verification** (§Amendment D-b). `install` twice → same state, zero duplicates in `opencode.json`/`00-resources/` (SPEC.md §Testing).
+* Induced failure and `--offline` with/without caches → rollback, `.bak` intact and `E_OFFLINE_NO_CACHE`
+  (detail in §Amendment 2026-11-20).
+* Exit 5 (and `--skip-model`): COMPLETE installation with no phase 7 + degraded checklist + `search` → `E_NO_EMBEDDER` + `rag_status` → `degraded` with `fix_hint` (ADR-007). test-embed gate with a non-embedding HF ID → rejection in phase 6, no half-config, fallback to exit 5.
+* D8.1/D8.2: 4 GB host fixture → `BAAI/bge-m3` row with a `no recomendado` badge but SELECTABLE; MiniLM row with computed badge, no preselection; every number shows a `medido`/`estimado`/`declarado` label.
+* D8.4 atomic swap: during the re-index a `search` resolves against the old index (servable); after success the old model is not in `models/` (it is with `--keep-previous`); a download interrupted mid-swap → zero state change (old config/index/model byte-for-byte intact). *(Historical 2026-12-09: the swap/auto-GC and `--keep-previous` are no longer a contract; ADR-023.)*
 
 ## Security Considerations
 
-* Verificación SHA-256 de los wheels de PyPI y de los assets del canal heredado; en el default el
-  payload no se descarga: viaja dentro de la rueda (§Enmienda 2026-12-01). Histórico: `cargo
-  binstall` y `curl | sh` con el caveat de inspección (docs/SECURITY.md).
-* El modelo se descarga de HuggingFace; uv baja wheels de PyPI — ambas provenancias declaradas en SECURITY.
-* El wizard solo escribe la clave API de la salida 4 (LiteLLM) en `.tepochcalli/tepochcalli.toml` (gitignored por fichero) — nunca en logs, `opencode.json` ni fuera del vault; `HF_TOKEN` vive solo en el entorno del proceso de descarga (specs/spec-embeddings.md §HF_TOKEN).
+* SHA-256 verification of PyPI wheels and legacy-channel assets; by default the
+  payload is not downloaded: it travels inside the wheel (§Amendment 2026-12-01). Historical: `cargo
+  binstall` and `curl | sh` with the inspection caveat (docs/SECURITY.md).
+* The model is downloaded from HuggingFace; uv fetches wheels from PyPI — both provenances declared in SECURITY.
+* The wizard only writes the exit-4 API key (LiteLLM) to `.tepochcalli/tepochcalli.toml` (per-file gitignored) — never to logs, `opencode.json` or outside the vault; `HF_TOKEN` lives only in the download-process environment (specs/spec-embeddings.md §HF_TOKEN).
 
 ## Rollback / Monitoring
 
-* Remove: `tepochcalli remove --vault <ruta>` elimina `.tepochcalli/` y deja notas (payload de usuario no se borra); telemetría: ninguna por default, solo logs locales para soporte.
+* Remove: `uvx tepochcalli remove --vault <path>` deletes `.tepochcalli/` and leaves notes (user payload is not deleted); telemetry: none by default, local logs for support only.
 
 ## Open Questions
 
-Ninguna pendiente. Resuelta (D21): `--resume` **deduce por artefactos presentes + marker `.tepochcalli/.install-state`** — no guarda el estado de fase en `bin/.install-state`; reusa artefactos válidos y reanuda desde la primera fase incompleta.
+None pending. Resolved (D21): `--resume` **deduces from present artifacts + marker `.tepochcalli/.install-state`** — it does not store phase state in `bin/.install-state`; it reuses valid artifacts and resumes from the first incomplete phase.
 
-## Historial de enmiendas (movido 2026-12-08)
+## History of amendments (moved 2026-12-08)
 
-Las enmiendas Accepted 2026-11-13…2026-12-04 (b10) —canal `cargo binstall`, flujo destino,
-resiliencia offline, filesystem-agnóstico, TUI responsive, F6/cancelación, QA beta.6, payload
-embebido, wizard CLI, V-18/V-05, V-10, staging atómico y b10— viven intactas en
-[spec-installer-historial.md](spec-installer-historial.md) (split TD-82/TD-83, S3). El contrato
-vigente empieza en la Enmienda 2026-12-07.
+The Accepted 2026-11-13…2026-12-04 (b10) amendments live intact in [spec-installer-historial.md](spec-installer-historial.md) (TD-82/TD-83 split, S3); the current contract starts at Amendment 2026-12-07.
 
-## Enmienda 2026-12-07 — Etapas por operación (ADR-023/ADR-024, Accepted 2026-12-07)
+## Amendment 2026-12-07 — Per-operation stages (ADR-023/ADR-024, Accepted 2026-12-07)
 
-**Status: Accepted 2026-12-07** — orden del dueño 2026-12-07, **FTR del dueño concedido el 2026-12-07**. Decisiones de
-fondo: [ADR-023](../docs/adr/adr-023-instalacion-por-etapas.md) (etapas, `MODEL_DIR` canónico,
-descarga por CLI de HF, log por niveles) y [ADR-024](../docs/adr/adr-024-update-backup-merge.md)
-(backup de Update y merge de Install — reemplazo parcial de ADR-022). Registro:
-[wizard-etapas-instalacion](../docs/backlog/wizard-etapas-instalacion.md) §6 (D-014…D-020 y erratas)
-y §7 (P1–P6 con las respuestas del dueño). UI normativa:
-[wizard-cli-vistas](../docs/backlog/wizard-cli-vistas.md) (V-01…V-19 y su appflow). **No cambian** el
-canal `uvx`, la UI/UX, los códigos de salida ni el contrato MCP; cambia la mecánica interna de
-V-06/V-09/V-13/V-15/V-16: las 8 fases F1–F8 pasan a **etapas por operación** con id interno y label
-en inglés.
+**Status: Accepted 2026-12-07** — **owner's FTR granted on 2026-12-07**. Decisions: [ADR-023](../docs/adr/adr-023-instalacion-por-etapas.md) (stages, canonical `MODEL_DIR`, HF CLI download, leveled log) and [ADR-024](../docs/adr/adr-024-update-backup-merge.md) (Update backup and Install merge — partial replacement of ADR-022). Record: [wizard-etapas-instalacion](../docs/backlog/wizard-etapas-instalacion.md) §6 (D-014…D-020 and errata) and §7 (P1–P6). Normative UI: [wizard-cli-vistas](../docs/backlog/wizard-cli-vistas.md) (V-01…V-19 and its appflow). Channel `uvx`, UI/UX, exit codes and the MCP contract **do not change**; the 8 phases F1–F8 become **per-operation stages** (internal id, English label) in V-06/V-09/V-13/V-15/V-16.
 
-**Preámbulo (sin numerar, por operación):** prereqs + destino + **preflight R-offline-1 por
-operación** — sondea PyPI y HuggingFace según lo que la operación necesite; la sonda `--dry-run` de
-V-14/V-11 aporta evidencia viva de la descarga — todo **antes del primer escrito**; **V-05** confirma
-la acción (salir de V-05 ⇒ exit **41**, vault byte-idéntico).
+**Preamble (unnumbered, per operation):** prerequisites + destination + **R-offline-1 preflight per operation** (probes PyPI/HuggingFace per what the operation needs; the V-14/V-11 `--dry-run` probe provides live evidence) — all **before the first write**; **V-05** confirms the action (leaving V-05 ⇒ exit **41**, vault byte-identical).
 
 ### 🟦 Install — I1–I5 (V-15 → V-19 → V-15 → V-17)
 
-| Etapa · label UI | Qué materializa | Compensación si falla/cancela | Objetivo |
+| Stage · UI label | What it materializes | Compensation if it fails/cancels | Target |
 | --- | --- | --- | --- |
-| **I1** `install-copy-payload` · "Copying workspace files…" | Unión de árboles del payload: los ficheros gestionados del payload **ganan** en conflicto en `.tepochcalli/` y `.opencode/`, los extras del usuario sobreviven; `opencode.json` merge por clave `mcp.servers.tepochcalli-rag` — **así `MODEL_DIR` queda vivo antes de I2** (D-015, default `.tepochcalli/models`); `AGENTS.md`, `LICENSE`, `.gitignore`, `00-resources/` y `.obsidian/` solo si ausentes (P1); staging atómico (ADR-022); markers `.install-intent`/`.install-state` con los ids de etapa | descartar el staging y restaurar los bytes del snapshot | <1 min |
-| **I2** `install-download-model` · "Downloading embedding model…" | Omitida si «Set up later» (V-14) o API (V-12). Hijo `uvx --from "huggingface_hub==1.33.0" hf download <id> --revision <sha-40> --exclude "onnx/*" --exclude "openvino/*" --exclude "openvino_model.*" --exclude "*.h5" --exclude "*.onnx" --exclude "*.msgpack" --local-dir <MODEL_DIR>/<slug>@<sha>` desde `state_dir()` — el `uvx` del host, no el `uv` pineado de I4 (D-016; sustituye la descarga en proceso de ADR-020 §4.6). Tras el hijo: verificar snapshot presente y no vacío. tqdm del stderr alimenta la barra; el `%` sale del `--dry-run` — sin red no hay `%` (R-offline-1 ya sondeó) | `kill_group` del hijo y purga de parciales (nunca del snapshot completo) | <10 min/GB |
-| **I3** `install-write-config` · "Writing configuration…" | **Solo** `.tepochcalli/tepochcalli.toml` (`600`, ADR-021) con `provider`/`model`/`revision`/`device` (+ `trust_remote_code` si hubo concesión) y la sección `[chunking]` con los defaults documentados `max_chunk_size = 1536` / `overlap = 192` (BYTES, spec-rag-engine §Chunking) | borrar el TOML escrito en esta corrida (Install sigue sin backup propio) | <10 s |
-| **V-19** puerta antes de I4 · "Dependencies" | Lista las dependencias desde `.tepochcalli/uv.lock` con scan de `[[package]]` — sin parser TOML nuevo; `shortcut:` tamaños por paquete omitidos, entran si se autoriza red. «No» o `Esc` ⇒ V-18 con la excepción P2; `--non-interactive` ⇒ YES implícito con WARN (P3); `--skip-model` **no** la salta | sin escrituras pendientes: V-18 compensa I1–I3 | <3 s |
-| **I4** `install-create-venv` · "Creating virtual environment…" | Sub-paso bootstrap del `uv` pineado (SHA-256, `state_dir()` + symlink en el vault, ADR-017) + `uv venv` con `--clear` idempotente | retirar `venv/` y `bin/` del vault y del state root, nunca el state root (logs) | <30 s |
-| **I5** `install-dependencies` · "Installing dependencies…" | `uv sync --frozen` + import check + gate `test-embed`, que **corre aquí** porque exige `sentence-transformers` del venv, tras la puerta **V‑20 opt-in**: default `Saltar` (sin responder = no correr), duración anunciada desde el presupuesto del gate; `--non-interactive` omite con el hito `gate omitted: non-interactive`; saltar **no** es fallo (`dims: null` en el meta, la verificación corre igual y V‑17 avisa «modelo sin verificar»); Esc en V‑20 ⇒ rollback V‑18. Fallo del gate si corre: con `device` CUDA se pregunta si reintentar el gate en CPU ([ADR-027](../docs/adr/adr-027-torch-por-compute-capability.md) §6) — aceptar persiste `device = "cpu"` (escritor de I3, provider/modelo intactos) y completa sin re-descargar ni re-sincronizar; declinar/Esc o un segundo fallo ⇒ `stage_failed` (rollback V‑18, exit 45, snapshot de I2 conservado, que sobrevive acumulado en todo caso). Cierra con `index-meta.json` `{model, dims, revision}` y la verificación estructural **ex-F8** (Rust, sin Python) | borrar `venv/` y `index-meta.json`; snapshot de I2 conservado | <6 min (presupuesto del gate `embed-check`: 1800 s, override `TEPOCHCALLI_GATE_TIMEOUT_SECS` — en NTFS/fuseblk en frío el arranque solo puede superar los antiguos 900 s: import-check frío 175,3 s e imports ML 269,4 s medidos en beta.11) |
+| **I1** `install-copy-payload` · "Copying workspace files…" | Payload tree union: the payload's managed files **win** on conflict in `.tepochcalli/` and `.opencode/`, user extras survive; `opencode.json` merge by `mcp.servers.tepochcalli-rag` key — **so `MODEL_DIR` is alive before I2** (D-015, default `.tepochcalli/models`); `AGENTS.md`, `LICENSE`, `.gitignore`, `00-resources/` and `.obsidian/` only if absent (P1); atomic staging (ADR-022); `.install-intent`/`.install-state` markers with stage ids | discard the staging and restore the snapshot bytes | <1 min |
+| **I2** `install-download-model` · "Downloading embedding model…" | Skipped if "Set up later" (V-14) or API (V-12). Child `uvx --from "huggingface_hub==1.33.0" hf download <id> --revision <sha-40> --exclude "onnx/*" --exclude "openvino/*" --exclude "openvino_model.*" --exclude "*.h5" --exclude "*.onnx" --exclude "*.msgpack" --local-dir <MODEL_DIR>/<slug>@<sha>` from `state_dir()` — the host's `uvx`, not I4's pinned `uv` (D-016; replaces ADR-020 §4.6's in-process download). After the child: verify the snapshot is present and non-empty. stderr tqdm feeds the bar; the `%` comes from `--dry-run` — with no network there is no `%` (R-offline-1 already probed) | `kill_group` of the child and purge of partials (never of the complete snapshot) | <10 min/GB |
+| **I3** `install-write-config` · "Writing configuration…" | **Only** `.tepochcalli/tepochcalli.toml` (`600`, ADR-021) with `provider`/`model`/`revision`/`device` (+ `trust_remote_code` if there was a concession) and the `[chunking]` section with the documented defaults `max_chunk_size = 1536` / `overlap = 192` (BYTES, spec-rag-engine §Chunking) | delete the TOML written in this run (Install still has no own backup) | <10 s |
+| **V-19** gate before I4 · "Dependencies" | Lists only the old→new delta from `.tepochcalli/uv.lock` (scan of `[[package]]` with no new TOML parser; beta.22: never the whole lock; fresh Install = all `NEW`; with no readable locks, generic text); `shortcut:` per-package sizes omitted, they enter if network is authorized. "No" or `Esc` ⇒ V-18 with the P2 exception; `--non-interactive` ⇒ implicit YES with WARN (P3); `--skip-model` does **not** skip it | no pending writes: V-18 compensates I1–I3 | <3 s |
+| **I4** `install-create-venv` · "Creating virtual environment…" | Bootstrap sub-step of the pinned `uv` (SHA-256, `state_dir()` + vault symlink, ADR-017) + `uv venv` with idempotent `--clear` | remove `venv/` and `bin/` from the vault and the state root, never the state root (logs) | <30 s |
+| **I5** `install-dependencies` · "Installing dependencies…" | `uv sync --frozen` + import check + `test-embed` gate, which **runs here** because it requires the venv's `sentence-transformers`, after the opt-in **V‑20 gate**: default `Saltar` (not answering = do not run), duration announced from the gate budget; `--non-interactive` skips it with the `gate omitted: non-interactive` milestone; skipping is **not** a failure (`dims: null` in the meta, verification runs anyway and V‑17 warns "unverified model"); Esc at V‑20 ⇒ V‑18 rollback. Gate failure if it runs: with CUDA `device` it asks whether to retry the gate on CPU ([ADR-027](../docs/adr/adr-027-torch-por-compute-capability.md) §6) — accepting persists `device = "cpu"` (I3's writer, provider/model intact) and completes with no re-download or re-sync; declining/Esc or a second failure ⇒ `stage_failed` (V‑18 rollback, exit 45, I2 snapshot kept, which survives accumulated in any case). Closes with `index-meta.json` `{model, dims, revision}` and the ex-F8 structural verification (Rust, no Python) | delete `venv/` and `index-meta.json`; I2 snapshot kept | <6 min (gate budget `embed-check`: 1800 s, `TEPOCHCALLI_GATE_TIMEOUT_SECS` override — on cold NTFS/fuseblk startup alone can exceed the former 900 s: cold import-check 175.3 s and ML imports 269.4 s measured in beta.11) |
 
-* **Errata 2026-12-09 (I2 `--exclude`):** el comando canónico usa **un solo** `--exclude` con lista
-  separada por comas (`EXCLUDE_GLOBS` en `application/hf_cli.rs:32`), como fija
-  [ADR-023 §4.4](../docs/adr/adr-023-instalacion-por-etapas.md); los `--exclude` repetidos de la
-  fila I2 son la forma histórica del borrador.
+* **Erratum 2026-12-09 (I2 `--exclude`):** the canonical command uses **a single** `--exclude` with a comma-separated list (`EXCLUDE_GLOBS` in `application/hf_cli.rs:32`; [ADR-023 §4.4](../docs/adr/adr-023-instalacion-por-etapas.md)); the I2 row's repeated `--exclude`s are the draft's historical shape.
 
-* **Regla V-18 Install (P2):** la cancelación o el fallo en I4/I5 —y el «No» de V-19— **conserva el
-  snapshot `<slug>@<sha>` completo** bajado en esta corrida; el log y el panel publican `Kept:
-  embedding model <id>@<sha> — reused on next install` y solo se purgan los parciales. Excepción
-  expresa a R-offline-3, donde «documentos» = notas, PDFs y config del usuario. `--resume`: I2 hecho
-  ⇔ snapshot materializado — no se re-baja (`hf` omite los ficheros completos por etag; sigue sin
-  haber reanudación a nivel de byte).
+* **V-18 Install rule (P2):** cancellation or failure in I4/I5 —and V-19's "No"— **keeps the complete `<slug>@<sha>` snapshot**; log and panel publish `Kept: embedding model <id>@<sha> — reused on next install` and only partials are purged (express exception to R-offline-3, where "documents" = notes, PDFs and user config). `--resume`: I2 done ⇔ materialized snapshot — no re-download (`hf` skips by etag; no byte-level resumption).
 
 ### 🟩 Update — U1–U5 (V-06 → V-19 → V-06 → V-17)
 
-| Etapa · label UI | Qué | Compensación | Objetivo |
+| Stage · UI label | What | Compensation | Target |
 | --- | --- | --- | --- |
-| **U1** `update-backup-configs` · "Backing up configurations…" | `tepochcalli.toml` + `opencode.json` a `.tepochcalli-backup-<UTC>/` en la raíz del vault — **única ruta con backup** (ADR-024; Install y Remove siguen sin él) | borrar el backup si la operación no llega a pisar los configs | <10 s |
-| **U2** `update-refresh-config` · "Refreshing configuration…" | TOML: refresh gestionado **conservando `[embedding]` y `api_key`** (P4); `tepochcalli.toml.example` se regenera solo si cambió frente a la versión instalada; `opencode.json` merge gestionado por clave | restaurar los 2 configs desde U1 | <30 s |
-| **U3** `update-copy-payload` · "Copying workspace files…" | Solo `.tepochcalli/`, `.opencode/` y `opencode.json`, por fichero, excluyendo `venv`/`db`/`models`/`bin`/`tepochcalli.toml`. **Invariante: `MODEL_DIR` queda fuera del `rename`** — los modelos del usuario se conservan. `AGENTS.md` y `.gitignore` fuera de alcance, salvo las 2 líneas de gitignore si faltan (P5, ADR-024) | restaurar los 2 configs desde U1 y descartar el staging | <1 min |
-| **U4** `update-create-venv` · "Updating virtual environment…" | = I4 en modo update, tras la puerta V-19 con `--confirm` gemelo | como I4 | <30 s |
-| **U5** `update-install-deps` · "Updating dependencies…" | = I5 en modo update | como I5 | <5 min |
+| **U1** `update-backup-configs` · "Backing up configurations…" | `tepochcalli.toml` + `opencode.json` to `.tepochcalli-backup-<UTC>/` at the vault root — **only path with backup** (ADR-024; Install and Remove still have none) | delete the backup if the operation never overwrites the configs | <10 s |
+| **U2** `update-refresh-config` · "Refreshing configuration…" | TOML: managed refresh **preserving `[embedding]` and `api_key`** (P4) + bounded migration of the real TOML (ADR-031: rename `api_key_env`→`env_name_api_key`, a commented `[extraction]` block if missing and exact allowlist translation of Spanish wizard comment lines to English, ADR-033; never overwrites values or creates the file); `tepochcalli.toml.example` regenerates only if changed versus the installed version; `opencode.json` managed merge by key | restore the 2 configs from U1 | <30 s |
+| **U3** `update-copy-payload` · "Copying workspace files…" | Only `.tepochcalli/`, `.opencode/` and `opencode.json`, per file, excluding `venv`/`db`/`models`/`bin`/`tepochcalli.toml`. **Invariant: `MODEL_DIR` stays outside the `rename`** — user models are kept. `AGENTS.md` and `.gitignore` out of scope, except the 2 gitignore lines if missing (P5, ADR-024) | restore the 2 configs from U1 and discard the staging | <1 min |
+| **U4** `update-create-venv` · "Updating virtual environment…" | = I4 in update mode, after the V-19 gate with its twin `--confirm` and the already formatted delta; with total skip (beta.22) it neither asks nor recreates the venv | as I4 | <30 s |
+| **U5** `update-install-deps` · "Updating dependencies…" | = I5 in update mode; decides by delta/flip/I5/`venv_ok` (beta.22), not by lock byte-diff | as I5 | <5 min |
 
-* **V-18 Update:** restaura los 2 configs **solo** desde el backup de U1.
+* **V-18 Update:** restores the 2 configs **only** from U1's backup.
 
-> **Erratas 2026-12-09 (Update, contra el código y ADR-023/ADR-024):**
+> **Errata 2026-12-09 (Update, against the code and ADR-023/ADR-024):**
 >
-> * **U2 label:** el literal vigente es `Updating configuration…` — lo fijan
->   [ADR-023:91](../docs/adr/adr-023-instalacion-por-etapas.md) y `domain/phase.rs:95`; la fila de
->   arriba dice `Refreshing configuration…` (histórico del borrador).
-> * **U1 backup:** el backup **no se borra** si la operación no llega a pisar los configs; el código
->   (`rollback_update`) restaura y **conserva** el directorio (ADR-024 §4.1: los backups no se purgan
->   solos, los gestiona el usuario). La compensación de la fila U1 queda superada.
-> * **U3 granularidad:** el código publica **solo `.opencode/` y `.tepochcalli/`** por `rename`;
->   `opencode.json` se fusiona por clave en **U2**, no en U3. Las «3 entradas» del ADR nombran la
->   superficie gestionada, no tres `rename` distintos.
+> * **U2 label:** the current literal is `Updating configuration…` ([ADR-023:91](../docs/adr/adr-023-instalacion-por-etapas.md), `domain/phase.rs:95`); the row above says `Refreshing configuration…` (draft history).
+> * **U1 backup:** the backup is **not deleted** if the operation never overwrites the configs; `rollback_update` restores and **keeps** the directory (ADR-024 §4.1: backups are not auto-purged, the user manages them). The U1 row's compensation is superseded.
+> * **U3 granularity:** the code publishes **only `.opencode/` and `.tepochcalli/`** by `rename`; `opencode.json` is merged by key in **U2**, not U3 ("3 entries" = managed surface, not three `rename`s).
+> * **Amendment 2026-12-17 (Accepted, beta.22 — [ADR-031](../docs/adr/adr-031-migracion-toml-en-update.md)) — real-TOML U2 migration:** rename `api_key_env`→`env_name_api_key` in `[embedding]` + commented `[extraction]` if missing (only if changed; atomic `600` write, U1 rollback if it fails). Conservative negatives (non-UTF-8, symlink, no `[embedding]`, duplicated sections/keys, unrecognized lines, `"""`/`'''`) ⇒ intact + value-less notice via `emit_log` and Update continues; up to date ⇒ silence. C3/D3 preserve `[extraction]` verbatim; Re-Install (I3) unchanged. **Comment lines (ADR-033):** whole-line exact allowlist only — a real-TOML line exactly equal to a known Spanish wizard `[chunking]`/`[extraction]` comment line is replaced by its English equivalent (template/long `[chunking]` mirrors included); values, keys, near-misses and arbitrary user comments (Spanish or not) stay byte-identical, `api_key` is never touched or logged, and the appended `[extraction]` block is already in English.
+> * **Amendment 2026-12-29 (Phase 6.15 S5b — [ADR-024](../docs/adr/adr-024-update-backup-merge.md)) — payload `permissions` on Update:** during U3 the staged payload's top-level `permissions` replaces the vault's wholesale (payload wins; a missing key is added) — the U3-granularity erratum above stands for the raw publish, but the `permissions` key merge now happens with the staged file in U3; `mcp.servers.*` (still U2) and every other user key are untouched, and Install (I1) does not propagate `permissions`.
 
 ### 🟪 Change — C1–C3 · 🟥 Delete — D1–D3 · 🔴 Remove — R1–R4
 
-| Etapa | Qué | Objetivo |
+| Stage | What | Target |
 | --- | --- | --- |
-| **C1** `change-list-models` | Inventario de `MODEL_DIR` con badge `update` (ya existe) o `install` (no) — mismo formato en los tres listados | <3 s |
-| **C2** `change-download-model` | `hf download` del id nuevo, o **update al HEAD** si ya está en `MODEL_DIR`; el SHA del HEAD se resuelve con `uvx --from "huggingface_hub==1.33.0" hf models info <id> --format json`. Tras la descarga, puerta **V‑20 opt-in** (solo local): Saltar ⇒ la config nueva se aplica **sin verificar** y el resumen avisa «modelo sin verificar»; Probar ⇒ el gate corre antes de C3 y su fallo aborta sin aplicar | <10 min/GB |
-| **C3** `change-write-config` | `[embedding]` del TOML, **preservando verbatim** una sección `[chunking]` existente (valores y comentarios del usuario; si no la hay, el default 1536/192 de I3); **V-17 avisa** «índice obsoleto hasta `index_refresh`» (D-019: sin re-index en el wizard) y lista los modelos de `MODEL_DIR` con su peso en GB (du propio, ~20 líneas con `std::fs`) | <10 s |
-| **D1** `delete-list-models` | Inventario con badge `delete` en el modelo objetivo | <3 s |
-| **D2** `delete-model` | **Único borrado de modelo fuera de Remove:** `<MODEL_DIR>/<slug>@<sha>` del activo | <2 min/GB |
-| **D3** `delete-clear-config` | Deja vacías en el TOML las variables afectadas (si el activo era API: `api_key` + id de modelo/proveedor) | <10 s |
-| **R1** `remove-list-models` | Inventario de `MODEL_DIR` con badge `delete` | <3 s |
-| **R2** `remove-harness` | Elimina `.opencode/` y `opencode.json` | <10 s |
-| **R3** `remove-models` | Elimina `MODEL_DIR` y su contenido | <2 min/GB |
-| **R4** `remove-runtime` | Elimina `.tepochcalli/` y todo su contenido | <5 min |
+| **C1** `change-list-models` | `MODEL_DIR` inventory with badge `update` (already exists) or `install` (not) — same format in all three listings | <3 s |
+| **C2** `change-download-model` | `hf download` of the new id, or **update to HEAD** if already in `MODEL_DIR`; the HEAD SHA is resolved with `uvx --from "huggingface_hub==1.33.0" hf models info <id> --format json`. After download, opt-in **V‑20 gate** (local only): Skip ⇒ the new config applies **unverified** and the summary warns "unverified model"; Test ⇒ the gate runs before C3 and its failure aborts without applying. **Installed pick (2026-12-29):** a V-11 row for an installed materialized snapshot skips this download and the HEAD re-pin entirely — the row's sha is reused verbatim, no download, no network; a typed ID keeps the path above (§Amendment 2026-12-29) | <10 min/GB |
+| **C3** `change-write-config` | `[embedding]` of the TOML, **preserving verbatim** an existing `[chunking]` section (user values and comments; if none, I3's 1536/192 default) **and unknown `[embedding]` keys** (`precision`, an existing `trust_remote_code`; only the managed provider/model/revision/device values change); **V-17 warns** "index stale until `index_refresh`" (D-019: no re-index in the wizard) and lists `MODEL_DIR` models with their ADR-036 preferred-format weight, labelled "Weights" (never the raw directory sum) | <10 s |
+| **D1** `delete-list-models` | Inventory with badge `delete` on the target model | <3 s |
+| **D2** `delete-model` | **sole model deletion outside Remove:** the active `<MODEL_DIR>/<slug>@<sha>` | <2 min/GB |
+| **D3** `delete-clear-config` | Leaves the affected variables empty in the TOML (if the active one was API: `api_key` + model/provider id) | <10 s |
+| **R1** `remove-list-models` | `MODEL_DIR` inventory with badge `delete` | <3 s |
+| **R2** `remove-harness` | Deletes `.opencode/` and `opencode.json` | <10 s |
+| **R3** `remove-models` | Deletes `MODEL_DIR` and its content | <2 min/GB |
+| **R4** `remove-runtime` | Deletes `.tepochcalli/` and all its content | <5 min |
 
-* **V-18 Remove (P6):** sin restore — Remove borra directo (ADR-022); la cancelación deja el staging y
-  el menú detecta el estado parcial y ofrece **"Finish removal"**.
-* **Acumulación (D-015):** los modelos se acumulan; el auto-GC del swap D8.4 §5 y `--keep-previous`
-  quedan obsoletos (borrar = D2 o Remove).
+* **V-18 Remove (P6):** no restore — Remove deletes directly (ADR-022); cancellation leaves the staging and the menu detects the partial state and offers **"Finish removal"**.
+* **Accumulation (D-015):** models accumulate; the D8.4 §5 swap auto-GC and `--keep-previous` become obsolete (delete = D2 or Remove).
 
-### Retiro de nomenclatura
+### Naming retirement
 
-* **F1–F8 y H5–H11 dejan de usarse en docs vivos** — las etapas I/U/C/D/R los reemplazan como contrato.
-  Los textos *Accepted* anteriores y los históricos congelados (registro en `CHANGELOG.md`, columnas «Antes»,
-  instantáneas) **no se reescriben**. El dominio del código pasa de `Phase*` a `Stage*`: TD nueva en
-  `docs/TECH_DEBT.md` (la abre el agente de gobernanza).
+* **F1–F8 and H5–H11 stop being used in live docs** — the I/U/C/D/R stages replace them as the contract.
+  Previous *Accepted* texts and frozen histories (record in `CHANGELOG.md`, "Before" columns,
+  snapshots) are **not rewritten**. The code domain moves from `Phase*` to `Stage*`: new TD in
+  `docs/TECH_DEBT.md` (opened by the governance agent).
 
-### Log por niveles (D-018)
+### Leveled log (D-018)
 
-| Aspecto | Regla |
+| Aspect | Rule |
 | --- | --- |
-| Dependencias | `tracing 0.1.44` + `tracing-subscriber 0.3.23` + `tracing-appender 0.2.5` — autorizadas por el dueño el 2026-12-07 |
-| Niveles | `TRACE` por entrada · `DEBUG` decisiones por fichero y comandos hijo · `INFO` inicio/fin de etapa con `elapsed_ms` · `WARN` degradado, gates y puertas (V-19) · `ERROR` salida tipada |
-| Archivo | `state_dir()/run-<pid>.log` **unificado** — jubila `install-<pid>.log` y el fallback `install-<unix-secs>.log` |
-| Pantalla | trail = una línea por evento vía `bar.println`, **sin ring buffer**; la línea banner del verbo sigue directamente al aviso ESC, sin línea placeholder de logs |
-| Precedencia | `TEPOCHCALLI_LOG` > `RUST_LOG` > default por versión: `CARGO_PKG_VERSION` contiene "beta" ⇒ `DEBUG` archivo + trail; estable ⇒ `INFO` archivo / `WARN` trail |
-| Secretos | redacción de `hf_…`/`sk-…` en una única garganta `MakeWriter`; el stderr del hijo pasa por la misma redacción |
+| Dependencies | `tracing 0.1.44` + `tracing-subscriber 0.3.23` + `tracing-appender 0.2.5` — authorized by the owner on 2026-12-07 |
+| Levels | `TRACE` per entry · `DEBUG` per-file decisions and child commands · `INFO` stage start/end with `elapsed_ms` · `WARN` degraded, gates and gates (V-19) · `ERROR` typed exit |
+| File | **unified** `state_dir()/run-<pid>.log` — retires `install-<pid>.log` and the `install-<unix-secs>.log` fallback |
+| Screen | trail = one line per event via `bar.println`, **no ring buffer**; the verb's banner line follows the ESC notice directly, with no log placeholder line |
+| Precedence | `TEPOCHCALLI_LOG` > `RUST_LOG` > per-version default: `CARGO_PKG_VERSION` contains "beta" ⇒ `DEBUG` file + trail; stable ⇒ `INFO` file / `WARN` trail |
+| Secrets | redaction of `hf_…`/`sk-…` in a single `MakeWriter` throat; child stderr passes through the same redaction |
 
-### Testing exigido
+### Required testing
 
-* Renombre de los gates de tests (`int_architecture.rs` y los `e2e_*`) a la nomenclatura de etapas.
-* El assert «sin restos» **admite el snapshot conservado** por P2: va nombrado en V-17, no es fuga.
-* `--resume` evaluado por etapas I; dry-run sin red ⇒ sin `%`; U1 crea el backup y U2 conserva
-  `[embedding]`; Remove cancelado a mitad ⇒ "Finish removal" en el menú.
-* El `grep` que veta `journal`/`.bak` (ADR-022) **sigue vigente**, ahora permitiendo
-  `.tepochcalli-backup` en la ruta de Update.
+* Renaming of the test gates (`int_architecture.rs` and the `e2e_*`) to the stage nomenclature.
+* The "no remnants" assert **admits the snapshot kept** by P2: it is named in V-17, not a leak.
+* `--resume` evaluated by I stages; no-network dry-run ⇒ no `%`; U1 creates the backup and U2 keeps
+  `[embedding]`; Remove cancelled mid-way ⇒ "Finish removal" in the menu.
+* The `grep` vetoing `journal`/`.bak` (ADR-022) **stays current**, now allowing
+  `.tepochcalli-backup` on the Update path.
 
-* **Enlaces:** [ADR-023](../docs/adr/adr-023-instalacion-por-etapas.md) ·
+* **Links:** [ADR-023](../docs/adr/adr-023-instalacion-por-etapas.md) ·
   [ADR-024](../docs/adr/adr-024-update-backup-merge.md) ·
-  [registro §6/§7](../docs/backlog/wizard-etapas-instalacion.md) ·
-  [vistas normativas](../docs/backlog/wizard-cli-vistas.md)
+  [record §6/§7](../docs/backlog/wizard-etapas-instalacion.md) ·
+  [normative views](../docs/backlog/wizard-cli-vistas.md)
 
-## Enmienda 2026-12-08 — S3 Install I1–I5 (Phase 6.13)
+## Amendment 2026-12-08 — S3 Install I1–I5 (Phase 6.13)
 
-**Status:** Documental S3 — implementa el contrato de la Enmienda 2026-12-07 en Install; S5
-(swap/GC), Update/Remove/CUDA/log intactos. Sin tag, Release, PyPI ni push.
+**Status:** S3 documentation — implements §Amendment 2026-12-07 on Install (contract pinned there; here only the S3 report). No tag, Release, PyPI or push.
 
-* **Enum `Stage` + runner:** `domain/phase.rs` pasa de F1–F8 a etapas por operación I/U/C/D/R con
-  los literales UI en inglés de ADR-023; el runner recorre I1→I5 en Install.
-* **I1** `install-copy-payload` («Copying workspace files…»): unión de árboles con el payload
-  ganando en conflicto en `.tepochcalli/`/`.opencode/`, merge por clave de
-  `mcp.servers.tepochcalli-rag` en `opencode.json` — **así `MODEL_DIR` queda vivo antes de I2**;
-  markers `.install-intent`/`.install-state` con los ids de etapa.
-* **I2** `install-download-model` («Downloading embedding model…»): hijo
-  `uvx --from "huggingface_hub==1.33.0" hf download` (S2) con tqdm del stderr a la barra; omitida
-  con «Set up later» (V-14) o API (V-12). *shortcut:* probe de exclusiones grueso en I2 — un
-  `find *.onnx` con red real lo verificaría (riesgo declarado en S2, no migrado aquí).
-* **I3** `install-write-config` («Writing configuration…»): escribe **solo**
-  `.tepochcalli/tepochcalli.toml` (`600`, ADR-021). *shortcut:* el token de una concesión
-  `trust_remote_code` previa no se migra solo — requiere `--trust-remote-code` explícito.
-* **V-19 + I4:** puerta «Dependencies» (scan de `uv.lock` sin parser TOML nuevo); «No»/Esc ⇒ V-18;
-  `--non-interactive` ⇒ YES implícito con WARN (P3); `--skip-model` **no** la salta. I4
-  `install-create-venv` («Creating virtual environment…») = bootstrap del `uv` pineado + `uv venv`.
-* **I5** `install-dependencies` («Installing dependencies…»): `uv sync --frozen` + import check +
-  gate `test-embed` (corre aquí porque exige `sentence-transformers` del venv; fallo ⇒
-  `provider = none`, RAG `degraded`, snapshot de I2 acumulado); cierra con `index-meta.json`
-  `{model, dims, revision}` y la verificación estructural ex-F8 (Rust, sin Python).
-* **Flags/compat:** `--skip-model` omite I2 + rama embedder; `--resume` evalúa por etapa (I2 hecho
-  ⇔ snapshot materializado); `.install-state` legacy b10 mapeado a `Stage` sin abortar re-entrada;
-  V-18 de Install conserva el snapshot completo (excepción P2 a R-offline-3, publicada como
-  `Kept: <id>@<sha>`).
-* **Evidencia:** 323 tests reescritos a `Stage`; `just rust-ci` 64 targets y `just quality`
-  (771 passed) verdes sobre `f279382`; split a 14 módulos <500. S5 (swap/GC), Update/Remove/CUDA
-  y log por niveles intactos.
+* **Enum/runner:** `domain/phase.rs` moves from F1–F8 to `Stage` I/U/C/D/R (ADR-023's EN UI literals); Install walks I1→I5.
+* **I1/I2:** tree union with the payload winning + merge by key (`MODEL_DIR` alive before I2; stage markers); `hf download` (S2) with tqdm to the bar, skipped with "Set up later"/API. *shortcut:* coarse exclusion probe in I2.
+* **I3/V-19/I4:** writes only `tepochcalli.toml` (`600`); *shortcut:* a prior `trust_remote_code` concession is not migrated without `--trust-remote-code`. Dependencies gate (scan with no new parser; No/Esc⇒V-18; `--non-interactive`⇒YES+WARN; `--skip-model` does not skip it) + `uv`/`venv` bootstrap.
+* **I5:** `uv sync --frozen` + import check + `test-embed` gate (failure ⇒ `provider = none`/`degraded`, snapshot kept); closes with `index-meta.json` and ex-F8 structural verification.
+* **Flags:** `--skip-model` skips I2+embedder; `--resume` per stage; legacy `.install-state` mapped to `Stage`; V-18 keeps the snapshot (`Kept: <id>@<sha>`).
+* **S3 evidence:** 323 tests on `Stage`; `rust-ci`/`quality` green over `f279382`. Update/Remove/CUDA/log intact.
 
-## Excepciones a la guía visual (2026-12-10)
+## Exceptions to the visual guide (2026-12-10)
 
-La guía visual vigente es `docs/backlog/wizard-cli-vistas.md` (V-01…V-20). El
-corrector de 2026-12-10 la implementa literalmente **con estas excepciones
-declaradas** (textos nuevos siempre en inglés, equivalente EN de la guía):
+The current visual guide is `docs/backlog/wizard-cli-vistas.md` (V-01…V-20); the 2026-12-10 corrector implements it **with these declared exceptions** (new texts in English, EN equivalent of the guide):
 
-* **UI en inglés (contrato):** todas las cadenas visibles van en inglés
-  (`KEYS_MENU`/`KEYS_OPERATION`, estados del menú, prompts, etapas, resumen).
-  La guía está en español; se conserva por decisión del dueño.
-* **Barra S4 sin porcentaje/ETA fingidos:** la línea de progreso es
-  `{etapa} · {n}/{total} · elapsed {reloj} · ETA {declarada|—}`. Nunca hay
-  `{percent}` ni ETA calculada: sin estimación declarada se pinta `ETA —`.
-* **V-19 lista filtrada por extra:** la lista de dependencias excluye la
-  variante de torch no elegida (ADR-026); la guía pide «todas» (`:483`).
-* **Extra de torch por compute capability (ADR-027):** con CC sonda conocido
-  5.0 ≤ CC <7.5 el sync usa `--extra cu126` (la rueda `+cu130` no compila esas
-  arch); CC ≥7.5, desconocido o <5.0 → `cu130`; sin device CUDA → `cpu`. Las
-  filas CUDA de V-08/V-10 muestran el CC medido (y «cu126 wheel» bajo 7.5); el
-  filtro de V-19 discrimina los forks por extra (sufijo de torch,
-  `nvidia-*-cu12`/`-cu13`, versión de `cuda-toolkit`/`cuda-bindings`, subárbol
-  `rocm-sdk-*` desde ADR-028). Ausente de la guía.
-* **Filas GPU por vendor con badges y bloqueo (ADR-028):** la sonda prueba
-  ambas herramientas (NVIDIA y AMD) sin retorno temprano; V-08/V-10 ofrecen
-  solo los bloques del vendor detectado, con badge tras el token
-  (`CUDA [NVIDIA]`, `ROCm [AMD]`, `cuda:N [NVIDIA]`, `rocm:N [AMD]`) y el
-  sufijo medido (CC/cu126 en NVIDIA, `(gfx…, rocm7.14 wheel)` en AMD). El
-  vendor equivocado se anuncia `[Blocked option]` en el cuerpo (con la GPU
-  detectada y su CC/gfx) y **nunca** entra en las opciones del `Select`.
-  AMD → `--extra rocm714` (TheRock `device-all`, solo Linux; persiste
-  `device = "cuda"` vía HIP). Ausente de la guía.
-* **V-04 todo bloqueado salvo Exit:** con versión instalada futura solo
-  queda Exit habilitado; la guía no bloquea Update (`:102,112`).
-* **Salida forzada en V-18:** un segundo SIGINT durante la compensación
-  puede terminar el proceso (130, ADR-019); la guía dice «sin ESC hasta
-  terminar» (`:580`).
-* **Fila `cuda:N` extra** en V-08/V-10/V-14 cuando hay GPU (S7), ausente
-  de la guía.
-* **«Configure later» pasa por Aceptar + V-05** (manda el Appflow `:586`,
-  no la nota «directo a V-15» de `:443`).
-* **ESC en V-11 vuelve al menú** (no sale): el input marca «volver» y el
-  bucle regresa a V-01…V-04 sin escribir nada.
-* **Sin línea placeholder de logs en las vistas de operación:** la guía
-  reserva una línea tras el aviso ESC para el trail; el render actual no
-  la pinta — la línea banner del verbo sigue directamente al aviso ESC.
-* **ESC en V-20 durante Change:** pinta la pantalla V-18 honesta (sin
-  cambios de config aplicados; snapshot descargado conservado en
-  `MODEL_DIR`) y aborta con 41 — no hay compensación de la descarga,
-  que se acumula por diseño (D-015).
+* **UI in English (contract):** all visible strings are in English
+  (`KEYS_MENU`/`KEYS_OPERATION`, menu states, prompts, stages, summary).
+  The guide is in Spanish; kept by owner's decision.
+* **S4 bar with no faked percentage/ETA:** the progress line is
+  `{stage} · {n}/{total} · elapsed {clock} · ETA {declared|—}`. There is never
+  `{percent}` nor a computed ETA: with no declared estimate `ETA —` is painted.
+* **V-19 by delta (beta.22):** the gate lists only old→new changes filtered by extra (ADR-026/027/028), never the whole lock; the guide asks for "all" (`:483`).
+* **Torch extra by compute capability (ADR-027):** with a known probed CC
+  5.0 ≤ CC <7.5 the sync uses `--extra cu126` (the `+cu130` wheel does not compile those
+  archs); CC ≥7.5, unknown or <5.0 → `cu130`; no CUDA device → `cpu`. The
+  CUDA rows of V-08/V-10 show the probed CC (and "cu126 wheel" under 7.5); the
+  V-19 filter discriminates the forks by extra (torch suffix,
+  `nvidia-*-cu12`/`-cu13`, `cuda-toolkit`/`cuda-bindings` version, `rocm-sdk-*` subtree
+  since ADR-028). Absent from the guide.
+* **GPU rows by vendor with badges and blocking (ADR-028):** the probe tests
+  both tools (NVIDIA and AMD) with no early return; V-08/V-10 offer
+  only the detected vendor's blocks, with a badge after the token
+  (`CUDA [NVIDIA]`, `ROCm [AMD]`, `cuda:N [NVIDIA]`, `rocm:N [AMD]`) and the
+  probed suffix (CC/cu126 on NVIDIA, `(gfx…, rocm7.14 wheel)` on AMD). The
+  wrong vendor is announced `[Blocked option]` in the body (with the detected
+  GPU and its CC/gfx) and **never** enters the `Select` options.
+  AMD → `--extra rocm714` (TheRock `device-all`, Linux only; persists
+  `device = "cuda"` via HIP). Absent from the guide.
+* **V-04 all blocked except Exit:** with a future installed version only Exit stays enabled; the guide does not block Update (`:102,112`).
+* **Forced exit at V-18:** a second SIGINT during compensation can terminate the process (130, ADR-019); the guide says "no ESC until finished" (`:580`).
+* **Extra `cuda:N` row** at V-08/V-10/V-14 when there is a GPU (S7), absent from the guide.
+* **"Configure later" goes through Accept + V-05** (the Appflow `:586` mandates it,
+  not the `:443` "straight to V-15" note).
+* **ESC at V-11 returns to the menu** (does not exit): the input marks "back" and the loop returns to V-01…V-04 writing nothing.
+* **No log placeholder line in the operation views:** the guide reserves a line after the ESC notice for the trail; the current render does not paint it — the verb's banner line follows the ESC notice directly.
+* **ESC at V-20 during Change:** paints the honest V-18 screen (no applied
+  config changes; downloaded snapshot kept in
+  `MODEL_DIR`) and aborts with 41 — there is no download compensation,
+  which accumulates by design (D-015).
+
+## Amendment beta.17 — contract freeze
+
+**Status: freeze 2026-12-14** — decisions closed by the owner on 2026-12-14 (report
+[../docs/diagnosis/fix07-beta16-field-report.md](../docs/diagnosis/fix07-beta16-field-report.md) §3/§6/§7).
+It only freezes the API screen **V-12** and its probe; stages I/U/C/D/R, the V-01…V-20 visual guide and the
+local `test-embed` gate stay intact. Contract of the `api_base` field and of the construction:
+[spec-embeddings](spec-embeddings.md) §Amendment beta.17. The guide `docs/backlog/wizard-cli-vistas.md`
+is someone else's work in progress and is **not touched** in this wave: this amendment is the contractual source
+until that one picks it up.
+
+### V-12 API: three free fields, no presets
+
+* V-12 presents **three free fields**: base URL (optional), exact model ID (mandatory) and
+  key (mandatory to save). **No** selectable **presets** from any provider. As
+  help, **text examples** are allowed next to the field — e.g. ID `qwen3-embedding-8b` and
+  Go base `https://opencode.ai/inference/go/openai/v1` — which prefill or preselect
+  nothing (ADR-020's same "no preselection" rule).
+* If the base stays empty, `api_base` is **not written** to the TOML: absence = previous
+  behavior (LiteLLM derives by the id prefix). If filled, it is written as-is to
+  `[embedding].api_base`; the saved `model` is the ID unrewritten (the
+  `openai/<id>` normalization lives only in the embedder construction, spec-embeddings §Amendment beta.17).
+
+### On-screen validations (correctable, never silent)
+
+* **Base:** mandatory `https`, except `http` on loopback (`localhost`, `127.0.0.1`, `::1`); no
+  userinfo, no query, no fragment and **no `/embeddings` suffix** (the base is the `…/v1` level;
+  the suffix is added by the call). Invalid value ⇒ error in the field and no advance.
+* **ID:** exactly as the endpoint expects it — no URL and with no user-supplied `openai/`
+  prefix (it is only text help; the construction tolerates an already-present prefix without duplicating it).
+  An ID containing **`://`** is rejected with the **"separate base and ID"** guidance (visible text in
+  English, current UI contract): what looks like a URL goes to the base field, and the rest to the ID.
+
+### V-20-style manual probe (1 call, only if the user asks)
+
+* Explicit "Test model" (*Test model*) action: selecting it makes **exactly 1
+  real call** to `(api_base, id, key)`. With no selection there is no call at all (nor an automatic
+  gate nor retries).
+* **Success** ⇒ measured dimensions and latency are shown. **Executed and failed** ⇒ classified
+  cause with no key leaked (same table as the wire,
+  [spec-mcp-server](spec-mcp-server.md) §Amendment beta.17) and **no configuration is written**:
+  it returns to V-12 to correct. **Skipped** ⇒ saving is allowed with a visible "untested"
+  notice next to the summary.
+* The key never travels via **argv**: it reaches the probe process via an environment variable or a
+  `600` file. This probe is the API analogue of V-20's local `test-embed` gate, without
+  replacing it: local keeps testing by downloading and loading the model.
+
+### Acceptance criteria of this freeze
+
+* `external_config` with base ⇒ TOML with `api_base` + bare `model`; with no base ⇒ TOML with no
+  `api_base` key (no change with respect to beta.16).
+* ID with `://`, non-loopback `http` base, with userinfo/query/fragment or ending in
+  `/embeddings` ⇒ rejected on screen before writing anything.
+* Probe: call counter = 0 when skipped, = 1 when requested; failure ⇒ config intact.
+
+## Amendment beta.18 — V-12 with no duplicated prompt and probe with progress
+
+**Status: documentation freeze 2026-12-15** — owner's beta.17 field report
+([../docs/diagnosis/fix08-beta17-field-report.md](../docs/diagnosis/fix08-beta17-field-report.md)).
+Refines §Amendment beta.17 (V-12 and its probe) without touching stages I/U/C/D/R or the local gate.
+
+### D-UI1 — V-12: one prompt per field, no duplication
+
+* The screen now **NO LONGER** paints field labels or fake "▶️ Type…" lines. Body =
+  files to touch + key notice (mode `600`/gitignored) only.
+* Each field is asked **ONCE**, in base→ID→key order, with the single `dialoguer`
+  prompt carrying label+example+help:
+  1. `Provider base URL (optional; e.g. https://openrouter.ai/api/v1/ — leave empty for the provider default, without /embeddings)`
+  2. `Embedding model ID (e.g. nvidia/nemotron-3.5-embed-8b:free)`
+  3. `API Key (not shown on screen)` secret (no-echo `input_secret` prompt).
+* Retries on invalid input: repaint the screen with a static ⚠️ line (no echo of what was
+  typed, never of the key) and re-ask the **SAME** prompt; Esc cancels via the port as today.
+
+### D-UI2 — V-12 sanitization (capture)
+
+* **Base:** current `validated_api_base` rules (https except loopback http, no
+  userinfo/query/fragment/`/embeddings`, no whitespace/control, port 1..65535,
+  trim + no trailing `/` when saving) — no contract change, only declared current.
+* **Model ID:** trim; non-empty; no interior whitespace or control; no `://`;
+  no quotes, backslash or backtick; does not start with `-`; length ≤512. (Deliberate
+  denylist: each provider's exact free IDs, ADR-020.)
+* **Key:** trim; non-empty; no control or interior whitespace after the trim; registered
+  with `note_secrets` BEFORE the probe (current); no error message contains it.
+* **Declared behavior change:** empty ID/key stops aborting silently:
+  a re-ask loop with ⚠️ (Esc still exits). The hand-edited-TOML Python loader is
+  NOT hardened further in beta.18 except on evidenced parity.
+
+### D-PROBE — Manual probe with V-13-style progress
+
+* The manual probe runs inside a V-13-style operation screen via
+  `ui.run_stages` (clears the view, spinner+bar, "Testing embedded model" banner/stage,
+  1 milestone): initial host-only log line `POST {host}/embeddings — 1 call` (bare host
+  of the validated base; no key, no userinfo, no body).
+* On leaving `run_stages`, the result panel (Embedding OK dims/latency, or a ⚠️ line
+  by retained cause A11y-I1/I2) is repainted clean before Accept/Cancel. `Skip`/
+  unavailable stay as today. On no-TTY, `run_stages` runs in plain text with no ANSI
+  (current contract, untouched).
+
+### Acceptance criteria of this amendment
+
+* V-12's render contains no duplicated labels or "▶️ Type…"; D-UI1's three prompts appear
+  once each, in base→ID→key order.
+* Empty or invalid ID/key ⇒ ⚠️ with no echo and a re-ask of the same prompt; Esc exits via the
+  current port. No error contains the key.
+* Probe: during the single call there is visible progress on a TTY and the log line is
+  host-only; on finishing, a clean panel before Accept/Cancel; failure ⇒ config intact.
+
+## Amendment beta.20 — Preserved effective extra, honest V-19 and stage observability
+
+**Status: amendment beta.20 (FZ-4)** — closes beta.19 §A field gap ([../docs/diagnosis/fix10-beta19-field-report.md](../docs/diagnosis/fix10-beta19-field-report.md) §A): an Update charged 392.9 s for a deferred `cu126 → cpu` flip no previous command had synced. Owner's decisions: Update preserves the effective `extra`/`device` and `config embedder` never syncs the `venv`.
+
+### Preserved effective extra (marker + reuse in U5)
+
+* The wizard persists the `extra` the last sync installed —marker under `.tepochcalli/` or derived from the `torch` present in the venv— behind the planning seam `installed_extra` (new module `installed_extra.rs`; `installer_venv.rs`, 1226 lines, does not grow) and **U5 REUSES it** instead of re-deriving it from the TOML/probe.
+* It re-probes vendor/CC only on Install, on an explicit embedder change, or if the marker is missing/does not match the present `torch` (mitigation: a vault moved to another GPU). With an API provider (`device=None`) the `extra` stays the already-installed one and a deferred flip is never silently charged.
+
+### V-19 gate: the flip is announced before being charged
+
+* If the effective `extra` differs from the desired one, V-19 announces the flip **before** charging it ("`cu126 → cpu`: the environment is reinstalled" + qualitative cost); with no flip, current text. The cost stops being discovered at U5.
+
+### `config embedder`: TOML + marker only, never venv sync
+
+* `config embedder` only updates `tepochcalli.toml` + marker; it **NEVER** syncs the venv (owner's decision). Verifiable invariant: the only callers of `run_deps_sync` remain Install and U5 (current stage order).
+
+### U4/U5 stage observability
+
+* U4/U5 record per-stage `elapsed` in the wizard log (INFO start/finish, D-018), with no time change: the orphan 122.6 s beta.19-field U4 becomes attributable in future runs.
+
+### `uv` 0.13.16 in a separate commit
+
+* The `uv 0.12.9 → 0.13.16` bump goes in a **separate commit**, after the rest of S-pins, with re-verification of the `UV_PROJECT_ENVIRONMENT` quirk (removing it only on evidence); it is not mixed with the relock.
+
+### Acceptance criteria
+
+* Vault with a cu126 venv + API embedder with no device ⇒ Update with no embedder change = 0 torch uninstalls/installs; a decided flip ⇒ announced at V-19.
+
+## Amendment beta.22 — V‑19 by delta; U5 no-op with no dependency changes
+
+**Status: amendment beta.22 (Fix 1)** — specifies what the V‑19 gate lists and when U5 is a no-op, within ADR-023/ADR-024. No new ADR: the UI changes neither phase nor scope (U4/U5 remain the stages); the gate's content and U5's guard change.
+
+* **Pure delta** (`application/deps_delta.rs`): old lock + `old_extra` captured before publishing at U3 versus the new lock, filtered by extra and collapsed by PEP 503 name (duplicate: the `+` suffix wins); excludes the editable root and the root's `[package.dev-dependencies]` dev roots. *shortcut:* dev-only transitives may stay in the delta. Ordered lines `name old -> new` | `name -> NEW` | `name old -> DELETE`; with no readable old lock or no reliable extra, everything is `NEW`; with no readable new lock, generic text.
+* **V‑19:** header `(N)` with N = number of changes and only those lines — never the whole lock on Update; on a fresh Install everything is `NEW`; `--non-interactive` counts the delta in the WARN; the flip announcement is kept.
+* **U4/U5 skip only if ALL:** empty delta with explicit `old_extra` == destination · `derived_from_venv` == destination · I4 and I5 done · `verify_installation` green before the sync (pure FS, no subprocess) · venv not recreated in this run. With skip: no question nor `uv sync`, `.venv` intact and INFO milestone `U4 dependencies unchanged: sync skipped`. If anything fails: delta screen and sync as until now.
+* **U5 decides** with `!delta.is_empty() || force_sync || !is_phase_done(I5) || !venv_ok` instead of the lock's byte-diff (the root-version line alone no longer triggers the sync).
+
+### beta.22 acceptance criteria
+
+* beta.20→beta.21 (only the own root version changes): empty delta, no ~144-line list nor re-sync. A changed pin ⇒ one line and sync. A decided flip ⇒ announced at V‑19 before being charged.
+* **TD-92 device-usable check:** Install I5 with a skipped V-20 gate still runs a cheap torch probe on a persisted `cuda*` device (failure ⇒ typed stage failure, or the same interactive CPU retry as a gate failure); `verify_installation` and both `config embedder` writers (C3, V-08) reject a local `cuda*` device over a CPU torch extra before persisting/succeeding, with the single remedy `uvx tepochcalli config embedder` choosing a compatible device — the real-GPU cu126/cu130/ROCm runs remain TD-92 field residuals.
+
+## Amendment 2026-12-29 — V-11 installed snapshots, C3 preservation and honest display (Phase 6.15 S3)
+
+**Status: contract text (owner seals 2026-12-29; implemented in Phase 6.15 S3b/S3c)** — [ADR-020](../docs/adr/adr-020-catalogo-embedders-sin-default.md) and [ADR-023](../docs/adr/adr-023-instalacion-por-etapas.md) Amendment 2026-12-29 prevail at the points listed; stages, `MODEL_DIR` and NO_DEFAULT intact.
+
+* **V-10/V-11:** V-10 is the execution-mode selector (CPU/CUDA/API), V-11 the HF ID / local-model screen. V-11 lists installed materialized snapshots as `<hf-id> @ <sha7> (<weight>) [(active)]`, plus "Type a new HuggingFace ID" and "Cancel"; picking a row reuses its sha verbatim — no download, no network, no HEAD re-pin (C2 skipped for that pick); a typed ID keeps the HEAD-pin/download path. No row is preselected (`NO_DEFAULT`).
+* **C3:** rewrites `[embedding]` preserving unknown keys verbatim (`precision`, existing `trust_remote_code`), like `[chunking]`/`[extraction]` (C3 row above).
+* **Display:** a snapshot's weight uses the ADR-036 preferred-format rule, labelled "Weights"; a persisted `cuda*` device with no NVIDIA GPU detected is annotated unavailable ("unavailable: no NVIDIA GPU detected", display only); `gpu_probe` distinguishes "tool absent" from "probe failed".
+* **Post-close review (2026-12-29) — C3 and display:** same clarification as [spec-embeddings](spec-embeddings.md) §Amendment 2026-12-29 — one base managed key list (`provider`, `model`, `revision`, `device`, `api_key`, `api_base`, `last_probe_dims`, `last_probe_latency_ms`) plus per-destination keys: API also drops `env_name_api_key`, `api_version`, `trust_remote_code` (same-provider API→API Change too), local also drops `api_version`, `env_name_api_key` and `trust_remote_code` only with fresh consent (preserved otherwise). The `cuda*` unavailable note is emitted only when no probed GPU backs the device (probed NVIDIA or AMD/ROCm GPU — ROCm persists `device = "cuda"`, ADR-028 — yields no note); no GPU probed: `ToolAbsent` keeps "unavailable: no NVIDIA GPU detected" and `Failed` reports the GPU-probe-failed text of the hardware block, never "no NVIDIA GPU detected"; display only.
+* **Post-close review (2026-12-29) — Update pre-warm and staged permissions:** the best-effort `compileall` pre-warm after U5 runs only when Update published something (`written > 0`; a no-op Update spawns nothing), with its success line through `emit_log` and its failures/skips through `emit_warn` (visible at the default `tepochcalli=warn`); under the `Updating permissions` stage, a staged payload `opencode.json` missing, unparseable or without `permissions` is skipped once via `emit_warn` leaving the vault file untouched, and when Update replaces the vault permissions array it warns naming the U1 backup (`.tepochcalli-backup-*`).
 
 ## References
 
-* Fisherk2/codice-opencode (modelo `template/` → instalación) · uv — <https://docs.astral.sh/uv/>
+* Fisherk2/codice-opencode (`template/` model → installation) · uv — <https://docs.astral.sh/uv/>
 * cargo-dist — <https://opensource.axo.dev/cargo-dist/> · cargo-binstall — <https://github.com/cargo-bins/cargo-binstall> · SUPPORT (`pkg-url`) — <https://github.com/cargo-bins/cargo-binstall/blob/main/SUPPORT.md>
-* ADR-003 / ADR-004 / ADR-007 (paso embedder + re-entrada) / ADR-008 (transparencia hardware + swap atómico) / ADR-013 (canal `cargo binstall`) / ADR-016 (resiliencia offline) / ADR-017 (filesystem-agnóstico) / ADR-019-020-021 (Accepted 2026-12-01); docs/APPFLOW.md journeys d, e y f
+* ADR-003 / ADR-004 / ADR-007 (embedder step + re-entry) / ADR-008 (hardware transparency + atomic swap) / ADR-013 (`cargo binstall` channel) / ADR-016 (offline resilience) / ADR-017 (filesystem-agnostic) / ADR-019-020-021 (Accepted 2026-12-01); docs/APPFLOW.md journeys d, e and f

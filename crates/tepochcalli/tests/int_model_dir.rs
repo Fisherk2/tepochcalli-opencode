@@ -1,7 +1,7 @@
-//! `MODEL_DIR` del `opencode.json` gobierna el wizard (ADR-023 §4.3): R3
-//! borra el directorio del override, no el default.
+//! The `opencode.json` `MODEL_DIR` governs the wizard (ADR-023 §4.3): R3
+//! deletes the override's directory, not the default.
 //!
-//! Tier `int_`: FS real (`tempfile`) + `TapUi`; sin proceso.
+//! Tier `int_`: real FS (`tempfile`) + `TapUi`; no process.
 
 mod common;
 
@@ -21,7 +21,7 @@ fn write(root: &Path, rel: &str, body: &str) {
     std::fs::write(path, body).expect("file");
 }
 
-/// Sin `opencode.json` el wizard usa el default canónico.
+/// With no `opencode.json` the wizard uses the canonical default.
 #[test]
 fn resolve_defaults_when_the_config_is_absent() {
     let vault = tmp();
@@ -31,7 +31,7 @@ fn resolve_defaults_when_the_config_is_absent() {
     );
 }
 
-/// El override gobierna el layout del snapshot (I2) y el listado (C1/D1/R1).
+/// The override governs the snapshot layout (I2) and the listing (C1/D1/R1).
 #[test]
 fn resolved_override_drives_listing_and_snapshot_layout() {
     const SHA: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -59,8 +59,8 @@ fn resolved_override_drives_listing_and_snapshot_layout() {
     );
 }
 
-/// R3 borra el directorio del override (fuera de `.tepochcalli/`), no el
-/// default que el vault nunca usó.
+/// R3 deletes the override's directory (outside `.tepochcalli/`), not the
+/// default the vault never used.
 #[test]
 fn remove_deletes_the_override_models_dir_not_the_default() {
     let vault = tmp();
@@ -87,7 +87,7 @@ fn remove_deletes_the_override_models_dir_not_the_default() {
 
     assert!(
         !vault.path().join("custom-models").exists(),
-        "R3 borró el MODEL_DIR del override"
+        "R3 deleted the override's MODEL_DIR"
     );
     assert!(!vault.path().join(".opencode").exists());
     assert!(!vault.path().join(".tepochcalli").exists());

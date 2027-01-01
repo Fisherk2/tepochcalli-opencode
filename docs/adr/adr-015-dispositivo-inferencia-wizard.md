@@ -1,210 +1,217 @@
-# ADR-015: Elección explícita de dispositivo de inferencia y catálogo de embedder en el wizard
+# ADR-015: Explicit inference-device choice and embedder catalog in the wizard
 
 * **Status:** Accepted 2026-11-19
 * **Date:** 2026-11-18
-* **Decision Makers:** Fisherk2 (dueño del repo; aprobación del FTR 2026-11-19, requisito H9 del flujo destino, docs/BACKLOG.md §2 / US-H9); Arquitecto (redacción)
-* **Consulted:** [ADR-007](adr-007-seleccion-embedder-instalacion.md) (D7.1/D7.4), [ADR-008](adr-008-transparencia-hardware-cambio-modelo.md) (D8.1-D8.3), [spec-embeddings](../../specs/spec-embeddings.md):231 (autoselección rechazada); código vigente del wizard y del flow (`presets.rs`, `embedder_config.rs`, `swap.rs`, `config.py`)
-* **Informed:** Autor del wizard (Rust), mantenedores de specs/spec-embeddings.md y specs/spec-installer-wizard.md, usuarios del vault
-* **Traceability:** docs/BACKLOG.md §2 / US-H9 — «Change Embedder»; docs/BACKLOG.md §2 «Wizard de instalación: flujo destino (2026-11-18)» («no se implementan ni se aprueban aquí»); [spec-embeddings](../../specs/spec-embeddings.md); [spec-installer-wizard](../../specs/spec-installer-wizard.md)
+* **Decision Makers:** Fisherk2 (repo owner; FTR approval 2026-11-19, target-flow requirement H9, docs/BACKLOG.md §2 / US-H9); Architect (drafting)
+* **Consulted:** [ADR-007](adr-007-seleccion-embedder-instalacion.md) (D7.1/D7.4), [ADR-008](adr-008-transparencia-hardware-cambio-modelo.md) (D8.1-D8.3), [spec-embeddings](../../specs/spec-embeddings.md):231 (rejected autoselection); current wizard and flow code (`presets.rs`, `embedder_config.rs`, `swap.rs`, `config.py`)
+* **Informed:** Author of the wizard (Rust), maintainers of specs/spec-embeddings.md and specs/spec-installer-wizard.md, vault users
+* **Traceability:** docs/BACKLOG.md §2 / US-H9 — "Change Embedder"; docs/BACKLOG.md §2 «Wizard de instalación: flujo destino (2026-11-18)» ("not implemented nor approved here"); [spec-embeddings](../../specs/spec-embeddings.md); [spec-installer-wizard](../../specs/spec-installer-wizard.md)
 
-> **Nota de alcance:** este ADR **nació Proposed** el 2026-11-18 y pasa a **Accepted** con el FTR
-> del dueño del **2026-11-19** (docs/BACKLOG.md §2 «Wizard de instalación: flujo destino
-> (2026-11-18)»), tras recorrer lo que exige AGENTS.md §Delegation Patterns `:204-205` — «Decisiones
-> D1-D6: NO se re-litigan en código — requieren ADR nuevo aprobado por el usuario», aplicable a
-> D1-D8. **REFINE** ADR-007 y ADR-008 — no los sustituye en su conjunto, no los borra, no los
-> re-edita (son *Accepted*; precedente de esta redacción: el propio ADR-008 Traceability `:8`,
-> «refina (no reemplaza) ADR-007»). Los drifts de código detectados (§1) se materializan en la
-> Phase 6.5: este ADR no toca ningún `.rs`/`.py`.
+> **Scope note:** this ADR **was born Proposed** on 2026-11-18 and becomes **Accepted** with the owner's FTR
+> of **2026-11-19** (docs/BACKLOG.md §2 «Wizard de instalación: flujo destino
+> (2026-11-18)»), after going through what AGENTS.md §Delegation Patterns `:204-205` requires — "Decisions
+> D1-D6: NOT re-litigated in code — they require a new user-approved ADR", applicable to
+> D1-D8. **REFINES** ADR-007 and ADR-008 — it does not replace them as a whole, does not delete them, does not
+> re-edit them (they are *Accepted*; precedent of this wording: ADR-008's own Traceability `:8`,
+> "refines (does not replace) ADR-007"). The code drifts detected (§1) are materialized in
+> Phase 6.5: this ADR touches no `.rs`/`.py`.
 
 ## 1. Context and Problem Statement
 
-El requisito H9 del flujo destino (docs/BACKLOG.md §2 / US-H9) ordena que el wizard pregunte
-**explícitamente** el dispositivo de inferencia a los modelos locales — `cpu` preseleccionado;
-`cuda`/`cuda:N` solo cuando la sonda detecta GPU (docs/BACKLOG.md §2 / US-H9) —, ofrezca el catálogo local
-(MiniLM recomendado y preseleccionado, `BAAI/bge-m3` con GPU recomendada, más ID libre de
-HuggingFace con gate `test-embed` y `HF_TOKEN` opcional — docs/BACKLOG.md §2 / US-H9) y aclare la rama
-de API externa (LiteLLM deriva el endpoint del prefijo de `model`; **no existe campo de
-endpoint** — docs/BACKLOG.md §2 / US-H9). El contrato actual del wizard no lo cubre: el catálogo `Preset`
-no tiene campo `device` (`crates/tepochcalli/src/config/presets.rs:10-33`), la config generada
-hardcodea `device = "cpu"` (`crates/tepochcalli/src/application/embedder_config.rs:42`) y la
-re-entrada `config embedder` lo reescribe vía `picked_config_body()`
-(`crates/tepochcalli/src/application/swap.rs:422`), pisoteando la elección manual del usuario.
+Requirement H9 of the target flow (docs/BACKLOG.md §2 / US-H9) orders that the wizard ask
+**explicitly** for the inference device of local models — `cpu` preselected;
+`cuda`/`cuda:N` only when the probe detects a GPU (docs/BACKLOG.md §2 / US-H9) —, offer the local catalog
+(MiniLM recommended and preselected, `BAAI/bge-m3` with recommended GPU, plus a free
+HuggingFace ID with the `test-embed` gate and optional `HF_TOKEN` — docs/BACKLOG.md §2 / US-H9) and clarify the
+external-API branch (LiteLLM derives the endpoint from the `model` prefix; **there is no endpoint
+field** — docs/BACKLOG.md §2 / US-H9). The current wizard contract does not cover it: the `Preset` catalog
+has no `device` field (`crates/tepochcalli/src/config/presets.rs:10-33`), the generated config
+hardcodes `device = "cpu"` (`crates/tepochcalli/src/application/embedder_config.rs:42`) and the
+`config embedder` re-entry rewrites it via `picked_config_body()`
+(`crates/tepochcalli/src/application/swap.rs:422`), stomping on the user's manual choice.
 
 ## 2. Decision Drivers
 
-* **Determinismo del índice:** «un índice, un modelo» — la autoselección de dispositivo en
-  runtime está RECHAZADA en [spec-embeddings](../../specs/spec-embeddings.md):231 (un mismo vault
-  cambiaría de espacio vectorial según hardware).
-* **NFR cero-sorpresas (D8.1-D8.3):** cada cifra con su procedencia y cada badge como
-  ADVERTENCIA, nunca bloqueo (ADR-008 §4.1-4.3, docs/BACKLOG.md §2 / US-H9).
-* **No-destructividad de la re-entrada:** `tepochcalli config embedder` debe preservar la
-  elección existente como preselección (docs/BACKLOG.md §2 / US-H9), hoy la sobreescribe a `cpu`.
-* **Catálogo como datos, no UI (D7.2, ADR-007 §4.2 `:52-57`):** lo que se añada al contrato
-  viaja en `presets.toml`, no hardcodeado en la UI.
-* **Libertad con verdad:** el usuario puede forzar GPU sin detección, pero debe verlo apagado
-  con la razón antes de decidir (docs/BACKLOG.md §2 / US-H9).
+* **Index determinism:** "one index, one model" — runtime device autoselection is REJECTED in
+  [spec-embeddings](../../specs/spec-embeddings.md):231 (one same vault
+  would change vector space depending on hardware).
+* **Zero-surprises NFR (D8.1-D8.3):** each figure with its provenance and each badge as a
+  WARNING, never a block (ADR-008 §4.1-4.3, docs/BACKLOG.md §2 / US-H9).
+* **Non-destructiveness of re-entry:** `tepochcalli config embedder` must preserve the
+  existing choice as preselection (docs/BACKLOG.md §2 / US-H9), today it overwrites it to `cpu`.
+* **Catalog as data, not UI (D7.2, ADR-007 §4.2 `:52-57`):** what is added to the contract
+  travels in `presets.toml`, not hardcoded in the UI.
+* **Freedom with truth:** the user may force GPU with no detection, but must see it off
+  with the reason before deciding (docs/BACKLOG.md §2 / US-H9).
 
 ## 3. Considered Options
 
-* **Option A:** elección EXPLÍCITA del dispositivo en el wizard + campo `device` en el catálogo
-  y en `tepochcalli.toml`, preservada en la re-entrada. Elegida (refina ADR-007/008).
-* **Option B:** autoselección del dispositivo en runtime según hardware detectado — RECHAZADA
-  (ya lo está en spec-embeddings.md:231 y ADR-008; este ADR la reafirma, no la reabre).
-* **Option C:** estatus quo — `cpu` fijo, sin pregunta y sin campo en `Preset`: no cumple H9 y
-  deja a los usuarios de `BAAI/bge-m3`-GPU sin camino documentado.
+* **Option A:** EXPLICIT choice of the device in the wizard + `device` field in the catalog
+  and in `tepochcalli.toml`, preserved on re-entry. Chosen (refines ADR-007/008).
+* **Option B:** runtime device autoselection according to detected hardware — REJECTED
+  (already so in spec-embeddings.md:231 and ADR-008; this ADR reaffirms it, does not reopen it).
+* **Option C:** status quo — fixed `cpu`, no question and no `Preset` field: it does not meet H9 and
+  leaves `BAAI/bge-m3`-GPU users with no documented path.
 
 ## 4. Decision Outcome
 
-**Chosen option: Option A.** Se AÑADE al contrato de instalación (refinando ADR-007 D7.1/D7.4
-y ADR-008 D8.x, sin sustituirlos en su conjunto):
+**Chosen option: Option A.** It ADDS to the installation contract (refining ADR-007 D7.1/D7.4
+and ADR-008 D8.x, without replacing them as a whole):
 
-* **(a) Campo `device` en el catálogo `Preset` del wizard.** Hoy `Preset`
-  (`crates/tepochcalli/src/config/presets.rs:10-33`) carece de él —los campos son `name`,
+* **(a) `device` field in the wizard's `Preset` catalog.** Today `Preset`
+  (`crates/tepochcalli/src/config/presets.rs:10-33`) lacks it —the fields are `name`,
   `hf_id`, `revision`, `dims`, `size_mb`, `disk_mb`, `min_ram_gb`, `rec_ram_gb`,
-  `gpu_recommended`, `recommended_flag`— y `embedder_config.rs:42` hardcodea
-  `device = "cpu"`. El catálogo (`presets.toml`, D7.2) gana el campo como dato.
-* **(b) `device` se escribe en `[embedding].device` de `tepochcalli.toml`** y aplica **tanto a
-  la indexación como a las búsquedas**, que comparten el mismo embedder (docs/BACKLOG.md §2 / US-H9). El
-  flow ya consume la clave: `config.py:121` (`device: str = DEFAULT_EMBEDDING_DEVICE`, E1/D11)
-  — el hueco está solo en el lado del wizard.
-* **(c) La re-entrada `tepochcalli config embedder` PRESERVA el valor existente como
-  preselección** (docs/BACKLOG.md §2 / US-H9) para no sobrescribir una elección manual. Hoy
-  `swap.rs:422` `picked_config_body()` reconstruye el cuerpo completo y pisa `device` a `cpu`;
-  es **drift a corregir en implementación futura, NO en este ADR**.
+  `gpu_recommended`, `recommended_flag`— and `embedder_config.rs:42` hardcodes
+  `device = "cpu"`. The catalog (`presets.toml`, D7.2) gains the field as data.
+* **(b) `device` is written to `[embedding].device` of `tepochcalli.toml`** and applies **to both
+  indexing and searches**, which share the same embedder (docs/BACKLOG.md §2 / US-H9). The
+  flow already consumes the key: `config.py:121` (`device: str = DEFAULT_EMBEDDING_DEVICE`, E1/D11)
+  — the gap is only on the wizard side.
+* **(c) The `tepochcalli config embedder` re-entry PRESERVES the existing value as
+  preselection** (docs/BACKLOG.md §2 / US-H9) so as not to overwrite a manual choice. Today
+  `swap.rs:422` `picked_config_body()` rebuilds the complete body and stomps `device` to `cpu`;
+  it is **drift to be corrected in a future implementation, NOT in this ADR**.
 
-### 4.1 Reafirmado (NO reabierto)
+### 4.1 Reaffirmed (NOT reopened)
 
-* La **autoselección de dispositivo en runtime sigue RECHAZADA** por no-determinismo del
-  índice ([spec-embeddings](../../specs/spec-embeddings.md):231; ADR-008 §2-4, capas declarado→estimado→
-  medido). GPU **NO se autoelige**: sin detección por la sonda (`nvidia-smi`/`rocm-smi`,
-  ADR-008 §4.2 `:58-60`), la opción GPU se muestra como **botón deshabilitado con la razón
-  `GPU no detectada`** (docs/BACKLOG.md §2 / US-H9).
-* Si el usuario **fuerza** el dispositivo y no está disponible, se **advierte con procedencia
-  `medido`, nunca se bloquea** (docs/BACKLOG.md §2 / US-H9; coherente con D8.3 «Advertir, nunca
-  bloquear (locked)», ADR-008 §4.3 `:68-70`); el fallo efectivo se produciría al cargar el
-  modelo, no al configurar.
+* **Runtime device autoselection remains REJECTED** for index non-determinism
+  ([spec-embeddings](../../specs/spec-embeddings.md):231; ADR-008 §2-4, declared→estimated→
+  measured layers). GPU is **NOT auto-chosen**: with no detection by the probe (`nvidia-smi`/`rocm-smi`,
+  ADR-008 §4.2 `:58-60`), the GPU option is shown as a **disabled button with the
+  `GPU not detected` reason** (docs/BACKLOG.md §2 / US-H9).
+* If the user **forces** the device and it is unavailable, they are **warned with `medido`
+  provenance, never blocked** (docs/BACKLOG.md §2 / US-H9; consistent with D8.3 "Warn, never
+  block (locked)", ADR-008 §4.3 `:68-70`); the effective failure would occur when loading the
+  model, not when configuring.
 
-### 4.2 Procedencia de las cifras (hereda D8.1, ADR-008 §4.1 `:43-54`)
+### 4.2 Provenance of the figures (inherits D8.1, ADR-008 §4.1 `:43-54`)
 
-Cada número mostrado lleva su etiqueta: **`declarado`** (campos curados de `presets.toml`) ·
-**`estimado`** (API pública de HuggingFace para IDs libres: RAM residente = parámetros × 4
-bytes × 1,3, fp32 — docs/BACKLOG.md §2 / US-H9; si la API no responde, `sin dato` sin fallar) · **`medido`**
-(pico de RAM muestreado por el portero `test-embed` al ejercitar el modelo — docs/BACKLOG.md §2 / US-H9).
-Los badges `recomendado` / `viable` / `no recomendado` (docs/BACKLOG.md §2 / US-H9) son **ADVERTENCIA, no
-bloqueo** (D8.1-D8.3). MiniLM `paraphrase-multilingual-MiniLM-L12-v2` (~470MB) se mantiene
-recomendado y preseleccionado; `BAAI/bge-m3` (~2300MB) figura con GPU recomendada
-(docs/BACKLOG.md §2 / US-H9); el ID libre de HuggingFace pasa por el gate `test-embed` con `HF_TOKEN`
-opcional para modelos gated (ADR-007 D7.1 salida 3, `:48`; docs/BACKLOG.md §2 / US-H9).
+Each displayed number carries its label: **`declarado`** (curated `presets.toml` fields) ·
+**`estimado`** (public HuggingFace API for free IDs: resident RAM = parameters × 4
+bytes × 1.3, fp32 — docs/BACKLOG.md §2 / US-H9; if the API does not answer, `sin dato` without failing) · **`medido`**
+(peak RAM sampled by the `test-embed` gatekeeper when exercising the model — docs/BACKLOG.md §2 / US-H9).
+The `recomendado` / `viable` / `no recomendado` badges (docs/BACKLOG.md §2 / US-H9) are **WARNING, not
+blocking** (D8.1-D8.3). MiniLM `paraphrase-multilingual-MiniLM-L12-v2` (~470MB) stays
+recommended and preselected; `BAAI/bge-m3` (~2300MB) appears with recommended GPU
+(docs/BACKLOG.md §2 / US-H9); the free HuggingFace ID goes through the `test-embed` gate with optional `HF_TOKEN`
+for gated models (ADR-007 D7.1 exit 3, `:48`; docs/BACKLOG.md §2 / US-H9).
 
-### 4.3 Endpoint de API externa — documentación de conducta VIGENTE (referencia, no nuevo diseño)
+### 4.3 External API endpoint — CURRENT behavior documentation (reference, not new design)
 
-**NO existe campo `endpoint` en `[embedding]`**: LiteLLM deriva proveedor y endpoint por defecto
-del **prefijo de `model`** (p. ej. `openai/` → `https://api.openai.com/v1`) (docs/BACKLOG.md §2 / US-H9 y
-`:281`). `api_key_env` es el **NOMBRE** de la variable de entorno y gana sobre `api_key`
-literal. El loader del flow **BLOQUEA URLs dentro de `model`** (`://`, `http` o `@` con
-provider `litellm` → se cae al modelo default con warning), porque un `model` con componente de
-endpoint haría que LiteLLM embebiera el texto del usuario hacia ESA URL — **exfiltración por
-config**. Este comportamiento **YA está implementado** y este ADR solo lo documenta (lag de
-documentación, no diseño nuevo):
-`obsidian-workspace/.tepochcalli/flow/tepochcalli_flow/config.py:357-369` (guarda) con el
-comentario de rationale en `:360-362`. Un endpoint custom (Ollama/vLLM/proxy) se declara como
-variable de entorno de LiteLLM en `opencode.json`, fuera del TOML y del wizard (docs/BACKLOG.md §2 / US-H9).
+**There is NO `endpoint` field in `[embedding]`**: LiteLLM derives provider and default endpoint
+from the **`model` prefix** (e.g. `openai/` → `https://api.openai.com/v1`) (docs/BACKLOG.md §2 / US-H9 and
+`:281`). `api_key_env` is the **NAME** of the environment variable and wins over literal `api_key`.
+The flow loader **BLOCKS URLs inside `model`** (`://`, `http` or `@` with
+provider `litellm` → falls to the default model with a warning), because a `model` with an endpoint
+component would make LiteLLM embed the user's text toward THAT URL — **exfiltration by
+config**. This behavior is **ALREADY implemented** and this ADR only documents it (documentation
+lag, not new design):
+`obsidian-workspace/.tepochcalli/flow/tepochcalli_flow/config.py:357-369` (guard) with the
+rationale comment at `:360-362`. A custom endpoint (Ollama/vLLM/proxy) is declared as a
+LiteLLM environment variable in `opencode.json`, outside the TOML and the wizard (docs/BACKLOG.md §2 / US-H9).
 
 ### 4.4 Confirmation
 
-* Con sonda sin GPU, el menú muestra `cuda` deshabilitado con la razón visible; elegirla es
-  imposible salvo fuerza explícita con advertencia `medido`.
-* `install` con `cuda:0` elegido (GPU detectada) deja `device = "cuda:0"` en
-  `[embedding].device` de `tepochcalli.toml`; una re-entrada `config embedder` posterior
-  preseleciona ese valor y no lo pisa.
-* Prueba del loader: `model = "https://evil.example/x"` con provider `litellm` → fallback al
-  default con warning (guarda implementada en `config.py:357-369`; **cubierta por test desde
-  Phase 6.5, T6 — TD-50 cerrada 2026-11-19**).
-* **Estado de la evidencia: `medido` desde Phase 6.5 (2026-11-19)** para (a)/(b)/(c) — el campo
-  `device` en `Preset`, la escritura de `[embedding].device` y su preservación en la re-entrada
-  están implementados y probados (T4: `int_presets`, `int_embedder_menu`, `e2e_swap`). Antes de
-  esa fecha la evidencia era `declarado`; el cambio de estado no altera ninguna decisión de este
-  ADR. Detalle en `docs/WORKFLOW.md` §Phase 6.5.
+* With a GPU-less probe, the menu shows `cuda` disabled with the reason visible; choosing it is
+  impossible except by explicit force with a `medido` warning.
+* `install` with chosen `cuda:0` (detected GPU) leaves `device = "cuda:0"` in
+  `[embedding].device` of `tepochcalli.toml`; a later `config embedder` re-entry
+  preselects that value and does not stomp it.
+* Loader test: `model = "https://evil.example/x"` with provider `litellm` → fallback to the
+  default with a warning (guard implemented in `config.py:357-369`; **covered by test since
+  Phase 6.5, T6 — TD-50 closed 2026-11-19**).
+* **Evidence state: `medido` since Phase 6.5 (2026-11-19)** for (a)/(b)/(c) — the
+  `device` field in `Preset`, the writing of `[embedding].device` and its preservation on re-entry
+  are implemented and tested (T4: `int_presets`, `int_embedder_menu`, `e2e_swap`). Before
+  that date the evidence was `declarado`; the state change does not alter any decision of this
+  ADR. Detail in `docs/WORKFLOW.md` §Phase 6.5.
 
 ## 5. Pros and Cons of the Options
 
-### Option A — elección explícita + campo `device` + preservación (elegida)
+### Option A — explicit choice + `device` field + preservation (chosen)
 
-* ✅ **Pros:** cumple H9 literalmente; determinismo intacto (el dispositivo es parte de la
-  config del índice, no una sorpresa de runtime); D7.2 respetado (el catálogo sigue siendo
-  dato); la re-entrada deja de ser destructiva con la elección manual.
-* ⚠️ **Cons:** amplía el contrato `Preset`/`presets.toml` y el cuerpo de config que escriben
-  `local_config()` y `picked_config_body()` — deriva en tareas de implementación Rust + tests
-  (fuera de este ADR); `device` incorrecto elegido a mano pospone el fallo a la carga del
-  modelo (mitigado: advertencia `medido`, docs/BACKLOG.md §2 / US-H9).
-* ⚖️ **Neutral:** exige enmienda de [spec-embeddings](../../specs/spec-embeddings.md) (el propio H9 lo
-  declara, docs/BACKLOG.md §2 / US-H9) — tarea documental hermana.
+* ✅ **Pros:** meets H9 literally; determinism intact (the device is part of the
+  index config, not a runtime surprise); D7.2 respected (the catalog remains
+  data); re-entry stops being destructive of the manual choice.
+* ⚠️ **Cons:** it widens the `Preset`/`presets.toml` contract and the config body written by
+  `local_config()` and `picked_config_body()` — drift into Rust implementation tasks + tests
+  (outside this ADR); a manually chosen wrong `device` postpones the failure to model loading
+  (mitigated: `medido` warning, docs/BACKLOG.md §2 / US-H9).
+* ⚖️ **Neutral:** requires an amendment of [spec-embeddings](../../specs/spec-embeddings.md) (H9 itself
+  declares it, docs/BACKLOG.md §2 / US-H9) — sister documentation task.
 
-### Option B — autoselección en runtime
+### Option B — runtime autoselection
 
-* ✅ **Pros:** cero pregunta al usuario; «simplemente funciona» en host con GPU.
-* ⚠️ **Cons:** índice no-determinista (mismo vault, distinto espacio vectorial según hardware)
-  — RECHAZADA en spec-embeddings.md:231 y no reabierta aquí; silenciosa ante el usuario.
+* ✅ **Pros:** zero question to the user; "it just works" on a GPU host.
+* ⚠️ **Cons:** non-deterministic index (same vault, different vector space depending on hardware)
+  — REJECTED in spec-embeddings.md:231 and not reopened here; silent toward the user.
 
-### Option C — estatus quo (`cpu` fijo)
+### Option C — status quo (fixed `cpu`)
 
-* ✅ **Pros:** cero trabajo; camino MiniLM-CPU actual sin cambios.
-* ⚠️ **Cons:** no cumple H9; `BAAI/bge-m3`-GPU queda sin ruta; la re-entrada sigue pisoteando
-  cualquier `device` escrito a mano en el TOML (violación del NFR de no sobrescribir al
-  usuario, spec-embeddings §Trade-offs).
+* ✅ **Pros:** zero work; current MiniLM-CPU path unchanged.
+* ⚠️ **Cons:** does not meet H9; `BAAI/bge-m3`-GPU has no path; re-entry keeps stomping
+  any hand-written `device` in the TOML (violation of the do-not-overwrite-the-user NFR,
+  spec-embeddings §Trade-offs).
 
 ## 6. Consequences
 
-* ✅ **Positives:** el contrato del wizard queda alineado con H9 sin reabrir D7/D8: los ADRs
-  *Accepted* conservan su texto y este ADR añade las tres letras (a)-(c) como refinamiento
-  acotado; la documentación del endpoint cierra un lag real (la guarda ya vive en
-  `config.py:357-369` sin reflejo en spec).
-* ⚠️ **Negatives / Risks:** se registran como **deuda de implementación** los tres drifts del
-  código vigente (`Preset` sin campo, `embedder_config.rs:42` hardcodeado, `swap.rs:422`
-  pisoteando); hasta que se materialicen, el wizard sigue escribiendo `cpu` — este ADR no lo
-  cambia. Riesgo de lectura: confundir el flujo destino con el vigente; acotado por la fecha de
-  aprobación (2026-11-19) y la nota de alcance, que separa lo aprobado de lo implementado.
-* ⚖️ **Paradigm shifts / Dependencias:** la UX de botones deshabilitados con razón exige la
-  **TUI full-screen** que reemplaza al `dialoguer` line-based actual (D23; docs/BACKLOG.md §4 / D-006,
-  «p. ej. `ratatui`») — **fijada como `ratatui` + `crossterm` por aprobación del dueño el
-  2026-11-19** (R1 / [SPEC.md](../../SPEC.md):97 cumplido); **su especificación de UX vive en
-  [spec-installer-wizard](../../specs/spec-installer-wizard.md)** (enmienda hermana Accepted) y no
-  se fija aquí.
+* ✅ **Positives:** the wizard contract is aligned with H9 without reopening D7/D8: the *Accepted*
+  ADRs keep their text and this ADR adds the three letters (a)-(c) as a bounded refinement;
+  the endpoint documentation closes a real lag (the guard already lives in
+  `config.py:357-369` with no spec reflection).
+* ⚠️ **Negatives / Risks:** the three drifts of the current code are recorded as **implementation debt**
+  (`Preset` with no field, hardcoded `embedder_config.rs:42`, stomping `swap.rs:422`);
+  until materialized, the wizard keeps writing `cpu` — this ADR does not change that. Reading risk:
+  confusing the target flow with the current one; bounded by the
+  approval date (2026-11-19) and the scope note, which separates the approved from the implemented.
+* ⚖️ **Paradigm shifts / Dependencies:** the disabled-button-with-reason UX requires the
+  **full-screen TUI** replacing the current line-based `dialoguer` (D23; docs/BACKLOG.md §4 / D-006,
+  "e.g. `ratatui`") — **fixed as `ratatui` + `crossterm` by owner approval on
+  2026-11-19** (R1 / [SPEC.md](../../SPEC.md):97 met); **its UX specification lives in
+  [spec-installer-wizard](../../specs/spec-installer-wizard.md)** (Accepted sister amendment) and is not
+  fixed here.
 
 ## 7. Related Decisions
 
-* [ADR-007](adr-007-seleccion-embedder-instalacion.md) — **refinado** (D7.1 menú "Embedding
-  provider" gana la pregunta por `device`; D7.4 re-entrada preserva). No sustituido.
-* [ADR-008](adr-008-transparencia-hardware-cambio-modelo.md) — **refinado** (D8.1-D8.3 aplican
-  a la fila `device`: badge por GPU detectada, advertencia nunca bloqueo). No sustituido; su
-  precedente de redacción «refina (no reemplaza)» (`:8`) es el que copia este ADR.
-* [spec-embeddings](../../specs/spec-embeddings.md):231 — la autoselección rechazada queda reafirmada;
-  enmienda exigida por docs/BACKLOG.md §2 / US-H9 para formalizar `[embedding].device` electivo.
-* [ADR-014](adr-014-distribucion-uvx-pypi.md) — hermano del mismo lote (flujo destino
-  2026-11-18); independiente en su decisión (canal vs dispositivo).
+* [ADR-007](adr-007-seleccion-embedder-instalacion.md) — **refined** (D7.1 "Embedding
+  provider" menu gains the `device` question; D7.4 re-entry preserves). Not replaced.
+* [ADR-008](adr-008-transparencia-hardware-cambio-modelo.md) — **refined** (D8.1-D8.3 apply
+  to the `device` row: badge by detected GPU, warning never blocking). Not replaced; its
+  wording precedent "refines (does not replace)" (`:8`) is the one this ADR copies.
+* [spec-embeddings](../../specs/spec-embeddings.md):231 — the rejected autoselection stays reaffirmed;
+  amendment required by docs/BACKLOG.md §2 / US-H9 to formalize elective `[embedding].device`.
+* [ADR-014](adr-014-distribucion-uvx-pypi.md) — sibling of the same batch (target flow
+  2026-11-18); independent in its decision (channel vs device).
 
 ## 8. Compliance and Review
 
-* **Success metrics:** tras la implementación autorizada, un usuario con GPU puede elegir
-  `cuda:0` en `install`, verlo persistido en `tepochcalli.toml`, y recuperarlo preseleccionado
-  en `config embedder`; un usuario sin GPU nunca ve `cuda` habilitado sin advertencia.
+* **Success metrics:** after the authorized implementation, a user with a GPU can choose
+  `cuda:0` in `install`, see it persisted in `tepochcalli.toml`, and recover it preselected
+  in `config embedder`; a user without a GPU never sees `cuda` enabled without a warning.
 * **Next review date:** 2027-05-18
-* **Revisit triggers:** backends de torch distintos de `cpu`/`cuda` relevantes para el perfil
-  del investigador (ROCm/MPS/exp CUDA) → ampliar el menú con el mismo contrato; cambio de la
-  fórmula de estimación en la API de HuggingFace → revalidar `params × 4 × 1.3`; TD abierta por
-  los drifts de §1 cerrada → actualizar §4.4 de `declarado` a `medido`.
+* **Revisit triggers:** torch backends other than `cpu`/`cuda` relevant to the
+  researcher's profile (ROCm/MPS/CUDA experiment) → widen the menu with the same contract; change of the
+  estimation formula in the HuggingFace API → revalidate `params × 4 × 1.3`; TD opened by
+  the §1 drifts closed → update §4.4 from `declarado` to `medido`.
 
 ## References
 
-* docs/BACKLOG.md §2 / US-H9 — H9 «🟣 Change Embedder» (fuente del requisito)
-* docs/BACKLOG.md §4 / D-006 — dependencia TUI full-screen (`ratatui` p. ej.) sobre `dialoguer` (D23)
-* [spec-embeddings](../../specs/spec-embeddings.md):231 — «Detección automática de GPU y selección de modelo en runtime: rechazado»
+* docs/BACKLOG.md §2 / US-H9 — H9 "🟣 Change Embedder" (source of the requirement)
+* docs/BACKLOG.md §4 / D-006 — full-screen TUI dependency (`ratatui` e.g.) over `dialoguer` (D23)
+* [spec-embeddings](../../specs/spec-embeddings.md):231 — "Automatic GPU detection and runtime model selection: rejected"
 * [ADR-007](adr-007-seleccion-embedder-instalacion.md) D7.1/D7.2/D7.4 · [ADR-008](adr-008-transparencia-hardware-cambio-modelo.md) D8.1-D8.4
-* Código vigente citado: `crates/tepochcalli/src/config/presets.rs:10-33` · `crates/tepochcalli/src/application/embedder_config.rs:34-44` · `crates/tepochcalli/src/application/swap.rs:164,422` · `obsidian-workspace/.tepochcalli/flow/tepochcalli_flow/config.py:105-121,357-369`
+* Cited current code: `crates/tepochcalli/src/config/presets.rs:10-33` · `crates/tepochcalli/src/application/embedder_config.rs:34-44` · `crates/tepochcalli/src/application/swap.rs:164,422` · `obsidian-workspace/.tepochcalli/flow/tepochcalli_flow/config.py:105-121,357-369`
 
-## Enmienda 2026-12-02 (Accepted, C5.5) — preselección de modelo retirada
+## Amendment 2026-12-02 (Accepted, C5.5) — model preselection retired
 
-Las menciones a MiniLM «recomendado y preseleccionado» en §1/§4 son **históricas**: desde ADR-020 (Accepted 2026-12-01) y la orden del dueño de 2026-12-02 **no hay modelo default ni preseleccionado** y no se inventa uno si el TOML está incompleto. El `device` explícito y su conservación en re-entrada no implican preselección de modelo; el texto Accepted de este ADR sigue intacto.
+The mentions of MiniLM as "recommended and preselected" in §1/§4 are **historical**: since ADR-020 (Accepted 2026-12-01) and the owner's order of 2026-12-02 **there is no default or preselected model** and none is invented if the TOML is incomplete. The explicit `device` and its keeping on re-entry do not imply model preselection; the Accepted text of this ADR remains intact.
+
+## Amendment 2026-12-21 (beta.24 cycle) — partial supersession
+
+Owner authorization 2026-12-21: partially outdated Accepted ADRs may be edited; original text above remains intact.
+
+* **Superseded:** (a) `device` carried in the Preset catalog, §4.2's MiniLM "recommended" and §4.3's "`api_key_env` wins" → [ADR-020](adr-020-catalogo-embedders-sin-default.md) (no preset default) and [ADR-031](adr-031-migracion-toml-en-update.md) (`api_key_env` → `env_name_api_key` migration in Update; `obsidian-workspace/.tepochcalli/flow/tepochcalli_flow/config.py`).
+* **Remains in force:** the explicit `device` choice (`cpu`/`cuda`/`cuda:N`), its preservation on re-entry and the rejection of auto-selection.
 
 ---
-*Formato basado en [MADR v4.0](https://adr.github.io/madr/), igual que [adr-template.md](adr-template.md).*
+*Based on [MADR v4.0](https://adr.github.io/madr/), as in [adr-template.md](adr-template.md).*

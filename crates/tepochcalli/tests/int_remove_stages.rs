@@ -1,11 +1,11 @@
-//! S6 · paths internos de `remove_stages` (auditoría 6.13, gap 5): la
-//! heurística `is_pending_remove`, el orden R2→R4 con un fallo parcial en R3
-//! y la cancelación que deja el staging (ADR-022 §5).
+//! S6 · internal `remove_stages` paths (audit 6.13, gap 5): the
+//! `is_pending_remove` heuristic, the R2→R4 order with a partial failure in R3
+//! and the cancellation leaving the staging (ADR-022 §5).
 //!
-//! Tier `int_`: FS real (`tempfile`) y fakes de UI (`TapUi`); ningún test
-//! spawnea el binario. Los estados de staging pre-construidos a mano viven en
-//! `int_cancel_scopes.rs`; aquí se ejercita el camino REAL de `run_uninstall*`
-//! con fallo y cancelación a mitad de corrida.
+//! Tier `int_`: real FS (`tempfile`) and UI fakes (`TapUi`); no test
+//! spawns the binary. Hand-built pre-staging states live in
+//! `int_cancel_scopes.rs`; here the REAL `run_uninstall*` path is exercised
+//! with failure and cancellation mid-run.
 
 mod common;
 
@@ -17,11 +17,11 @@ use tepochcalli::domain::{CancelToken, MenuAction, WizardError};
 use tepochcalli::ports::{MenuView, Ui};
 
 fn tmp() -> tempfile::TempDir {
-    tempfile::tempdir().expect("tempdir para los paths de remove")
+    tempfile::tempdir().expect("tempdir for the remove paths")
 }
 
-/// Vault completo: harness (R2), MODEL_DIR + config (R3/R4) y contenido del
-/// usuario que el remove jamás enumera.
+/// Complete vault: harness (R2), MODEL_DIR + config (R3/R4) and user content
+/// remove never enumerates.
 fn seed(vault: &Path) {
     std::fs::create_dir_all(vault.join(".opencode/agents")).expect("harness dir");
     std::fs::write(vault.join(".opencode/agents/x.md"), "x\n").expect("harness file");
@@ -34,9 +34,9 @@ fn seed(vault: &Path) {
         runtime.join("tepochcalli.toml"),
         "[embedding]\nprovider = \"none\"\n",
     )
-    .expect("config del runtime");
+    .expect("runtime config");
     std::fs::create_dir_all(vault.join("00-resources")).expect("recursos");
-    std::fs::write(vault.join("00-resources/nota.md"), "# mía\n").expect("nota del usuario");
+    std::fs::write(vault.join("00-resources/nota.md"), "# mía\n").expect("user note");
     std::fs::write(vault.join("AGENTS.md"), "# AGENTS\n").expect("AGENTS.md");
 }
 
@@ -44,27 +44,27 @@ fn staging_of(vault: &Path) -> PathBuf {
     vault.join(".tepochcalli-staging")
 }
 
-/// Snapshot `<slug>@<sha-40>` del fixture (D59): hijo de MODEL_DIR que este
-/// target pone de solo lectura para fallar el borrado de R3.
+/// Fixture `<slug>@<sha-40>` snapshot (D59): child of MODEL_DIR that this
+/// target makes read-only to fail R3's deletion.
 const SNAPSHOT: &str = "slug@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
-/// (a) positivo: staging con harness + vault SIN harness ⇒ la heurística
-/// lo detecta como remove pendiente, lo anuncia por log (F7, sin panel
-/// titulado) y lo termina ANTES de mover nada nuevo.
+/// (a) positive: staging with harness + vault WITHOUT harness ⇒ the heuristic
+/// detects it as a pending remove, announces it via log (F7, no titled
+/// panel) and finishes it BEFORE moving anything new.
 #[test]
 fn staging_con_harness_y_vault_sin_harness_se_como_finish_removal() {
     let vault = tmp();
     seed(vault.path());
-    // Un remove interrumpido dejó el vault sin harness (R2 ya lo sacó).
+    // An interrupted remove left the vault with no harness (R2 already took it out).
     std::fs::remove_dir_all(vault.path().join(".opencode")).expect("quita harness");
     std::fs::remove_file(vault.path().join("opencode.json")).expect("quita opencode.json");
     let staging = staging_of(vault.path());
-    std::fs::create_dir_all(staging.join(".opencode")).expect("staging con harness");
+    std::fs::create_dir_all(staging.join(".opencode")).expect("staging with harness");
     std::fs::write(staging.join(".opencode/agents.md"), "staged\n").expect("harness staged");
 
     let ui = TapUi::new(vec![], vec![]);
     let sink = LogSink::install();
-    let report = run_uninstall(&ui, vault.path()).expect("la corrida termina el remove");
+    let report = run_uninstall(&ui, vault.path()).expect("the run finishes the remove");
     LogSink::uninstall();
 
     assert!(report.removed);
@@ -72,24 +72,24 @@ fn staging_con_harness_y_vault_sin_harness_se_como_finish_removal() {
     assert!(
         log.contains(&staging.display().to_string())
             && log.contains("Completing the pending deletion"),
-        "el log nombra el staging pendiente que se termina: {log}"
+        "the log names the pending staging being finished: {log}"
     );
     let titles: Vec<String> = ui.panels().into_iter().map(|(title, _)| title).collect();
     assert!(
         !titles.iter().any(|title| title == "Finish removal"),
-        "sin pantalla titulada in-bar (F7): {titles:?}"
+        "no titled in-bar screen (F7): {titles:?}"
     );
-    assert!(!staging.exists(), "el staging pendiente se termina");
+    assert!(!staging.exists(), "the pending staging is finished");
     assert!(
         !vault.path().join(".opencode").exists(),
-        "el harness staged no vuelve al vault"
+        "the staged harness does not return to the vault"
     );
     assert!(!vault.path().join("opencode.json").exists());
     assert!(
         !vault.path().join(".tepochcalli").exists(),
-        "tras Finish removal, R3+R4 borran el runtime"
+        "after Finish removal, R3+R4 delete the runtime"
     );
-    // Lo del usuario jamás se enumera (V-18).
+    // The user's is never enumerated (V-18).
     assert!(vault.path().join("AGENTS.md").is_file());
     assert_eq!(
         std::fs::read_to_string(vault.path().join("00-resources/nota.md")).expect("nota"),
@@ -97,15 +97,15 @@ fn staging_con_harness_y_vault_sin_harness_se_como_finish_removal() {
     );
 }
 
-/// (a) negativo: staging de install/update cancelado (trae harness) con el
-/// vault INTACTO NO es un remove pendiente — se descarta en silencio al
-/// inicio y la corrida hace el remove normal sin «Finish removal».
+/// (a) negative: cancelled install/update staging (it brings a harness) with the
+/// vault INTACT is NOT a pending remove — it is silently discarded at the
+/// start and the run does the normal remove with no "Finish removal".
 #[test]
 fn staging_de_install_con_vault_intacto_se_descarta_en_silencio() {
     let vault = tmp();
     seed(vault.path());
     let staging = staging_of(vault.path());
-    std::fs::create_dir_all(staging.join(".opencode")).expect("staging de install");
+    std::fs::create_dir_all(staging.join(".opencode")).expect("install staging");
     std::fs::write(staging.join(".opencode/nuevo.md"), "payload\n").expect("payload staged");
 
     let ui = TapUi::new(vec![], vec![]);
@@ -116,21 +116,21 @@ fn staging_de_install_con_vault_intacto_se_descarta_en_silencio() {
     let titles: Vec<&str> = all.iter().map(|(title, _)| title.as_str()).collect();
     assert!(
         !titles.contains(&"Finish removal"),
-        "el vault intacto no reanuda nada: {titles:?}"
+        "the intact vault resumes nothing: {titles:?}"
     );
-    assert!(!staging.exists(), "el staging se descarta al inicio");
+    assert!(!staging.exists(), "the staging is discarded at the start");
     for gone in [".opencode", "opencode.json", ".tepochcalli"] {
         assert!(
             !vault.path().join(gone).exists(),
-            "{gone} se borra en el remove normal"
+            "{gone} is deleted in the normal remove"
         );
     }
 }
 
-/// (b) fallo en el RENAME de R3 (runtime de solo lectura ⇒ EACCES): R4 nunca
-/// se mueve, lo ya movido en R2 se devuelve y el vault queda intacto — el
-/// contrato del propio `remove_inner` («fallar al renombrar devuelve lo ya
-/// movido»). Root se salta (CAP_DAC_OVERRIDE): mismo patrón que
+/// (b) failure at R3's RENAME (read-only runtime ⇒ EACCES): R4 never
+/// moves, what R2 already moved is returned and the vault stays intact — the
+/// `remove_inner` contract itself ("failing at rename returns what was already
+/// moved"). Root is skipped (CAP_DAC_OVERRIDE): same pattern as
 /// `int_rollback_integrity`.
 #[cfg(unix)]
 #[test]
@@ -146,20 +146,20 @@ fn fallo_al_mover_r3_devuelve_r2_y_no_ejecuta_r4() {
     seed(vault.path());
     let runtime = vault.path().join(".tepochcalli");
     std::fs::set_permissions(&runtime, std::fs::Permissions::from_mode(0o555))
-        .expect("runtime de solo lectura");
+        .expect("read-only runtime");
 
     let ui = TapUi::new(vec![], vec![]);
-    let err = run_uninstall(&ui, vault.path()).expect_err("R3 no puede renombrar");
+    let err = run_uninstall(&ui, vault.path()).expect_err("R3 cannot rename");
 
     std::fs::set_permissions(&runtime, std::fs::Permissions::from_mode(0o755))
-        .expect("restaura permisos para la limpieza");
+        .expect("restores permissions for cleanup");
 
     assert_eq!(
         err,
         WizardError::PermissionDenied,
-        "EACCES del rename se mapea a un error tipado"
+        "rename EACCES maps to a typed error"
     );
-    // R2 se deshizo: el harness vuelve al vault.
+    // R2 was undone: the harness returns to the vault.
     assert!(
         vault.path().join(".opencode/agents/x.md").is_file(),
         "R2 restaurado"
@@ -168,32 +168,32 @@ fn fallo_al_mover_r3_devuelve_r2_y_no_ejecuta_r4() {
         vault.path().join("opencode.json").is_file(),
         "R2 restaurado"
     );
-    // R4 no corrió: el runtime (con sus modelos) sigue en el vault.
+    // R4 did not run: the runtime (with its models) stays in the vault.
     assert!(
         runtime.join("models").is_dir(),
-        "R3 falló y R4 jamás se movió"
+        "R3 failed and R4 never moved"
     );
     assert!(
         !staging_of(vault.path()).exists(),
-        "el staging se cierra tras devolver lo movido"
+        "the staging closes after returning what was moved"
     );
     let all = ui.panels();
     let titles: Vec<&str> = all.iter().map(|(title, _)| title.as_str()).collect();
     assert!(
         titles.contains(&"Remove interrupted"),
-        "el fallo se declara: {titles:?}"
+        "the failure is declared: {titles:?}"
     );
     assert!(
         !titles.contains(&"Remove complete"),
-        "sin éxito falso: {titles:?}"
+        "no false success: {titles:?}"
     );
     assert!(vault.path().join("AGENTS.md").is_file());
 }
 
-/// (b) fallo al BORRAR R3 (MODEL_DIR de solo lectura ⇒ EACCES al
-/// desvincular): R2 ya se borró, R4 no corre, el staging queda para la
-/// siguiente corrida y esa lo termina — sin tocar lo del usuario. Es el otro
-/// lado del contrato de `remove_inner` («fallar al borrar deja el staging»).
+/// (b) failure at DELETING R3 (read-only MODEL_DIR ⇒ EACCES when unlinking):
+/// R2 is already deleted, R4 does not run, the staging stays for the
+/// next run and that one finishes it — without touching the user's. It is the other
+/// side of the `remove_inner` contract ("failing at deletion leaves the staging").
 #[cfg(unix)]
 #[test]
 fn fallo_al_borrado_de_r3_deja_el_staging_para_la_siguiente_corrida() {
@@ -206,63 +206,63 @@ fn fallo_al_borrado_de_r3_deja_el_staging_para_la_siguiente_corrida() {
 
     let vault = tmp();
     seed(vault.path());
-    // El hijo dentro de MODEL_DIR es de solo lectura: el rename de R3 usa los
-    // permisos del padre (`models`, 0755) y SÍ renombra; el borrador no puede
-    // desvincular `config.json` del snapshot (EACCES) y falla en R3.
+    // The child inside MODEL_DIR is read-only: R3's rename uses the
+    // parent's permissions (`models`, 0755) and DOES rename; the deleter cannot
+    // unlink the snapshot's `config.json` (EACCES) and fails in R3.
     let snapshot = vault.path().join(".tepochcalli/models").join(SNAPSHOT);
     std::fs::set_permissions(&snapshot, std::fs::Permissions::from_mode(0o555))
-        .expect("snapshot de solo lectura");
+        .expect("read-only snapshot");
 
     let ui = TapUi::new(vec![], vec![]);
-    let err = run_uninstall(&ui, vault.path()).expect_err("R3 no se puede borrar");
+    let err = run_uninstall(&ui, vault.path()).expect_err("R3 cannot be deleted");
 
     assert_eq!(err, WizardError::PermissionDenied);
     let staging = staging_of(vault.path());
     assert!(
         staging.join(".tepochcalli").is_dir(),
-        "R4 no corrió: el runtime sigue entero en el staging"
+        "R4 did not run: the runtime stays whole in the staging"
     );
     assert!(
         staging.join("models").is_dir(),
-        "R3 movió el MODEL_DIR pero no pudo borrarlo"
+        "R3 moved MODEL_DIR but could not delete it"
     );
     assert!(
         !vault.path().join(".opencode").exists() && !vault.path().join("opencode.json").exists(),
-        "R2 sí se borró antes del fallo de R3"
+        "R2 was indeed deleted before R3's failure"
     );
     let all = ui.panels();
     let titles: Vec<&str> = all.iter().map(|(title, _)| title.as_str()).collect();
     assert!(
         titles.contains(&"Remove interrupted"),
-        "el fallo nombra el staging: {titles:?}"
+        "the failure names the staging: {titles:?}"
     );
     assert!(
         !titles.contains(&"Remove complete"),
-        "sin éxito falso: {titles:?}"
+        "no false success: {titles:?}"
     );
 
-    // La siguiente corrida lo termina (ADR-022 §5): restaurar el modo para
-    // que el borrado del staging pueda desvincular las entradas del snapshot.
+    // The next run finishes it (ADR-022 §5): restore the mode so that
+    // deleting the staging can unlink the snapshot entries.
     std::fs::set_permissions(
         staging.join("models").join(SNAPSHOT),
         std::fs::Permissions::from_mode(0o755),
     )
-    .expect("restaura el snapshot para la limpieza");
+    .expect("restores the snapshot for cleanup");
     let ui2 = TapUi::new(vec![], vec![]);
-    let report = run_uninstall(&ui2, vault.path()).expect("la segunda corrida termina");
-    assert!(!report.removed, "no queda nada gestionado que quitar");
-    assert!(!staging.exists(), "el staging residual se elimina");
+    let report = run_uninstall(&ui2, vault.path()).expect("the second run finishes");
+    assert!(!report.removed, "nothing managed remains to remove");
+    assert!(!staging.exists(), "the residual staging is eliminated");
     assert!(!vault.path().join(".tepochcalli").exists());
     for kept in ["AGENTS.md", "00-resources/nota.md"] {
         assert!(vault.path().join(kept).exists(), "{kept} intacto");
     }
 }
 
-/// (c) cancelación a mitad del remove (al emitirse el escaneo R1 por log,
-/// tras abrir el camino y antes del primer rename): ADR-022 §5 — el staging
-/// queda, nada se movió y la siguiente corrida lo elimina; `AGENTS.md` y
-/// `00-resources/` jamás se tocan. El disparador es el sink de log: desde
-/// F7 el scan ya no es un panel observable por la Ui fake.
+/// (c) cancellation mid-remove (upon emitting the R1 scan via log,
+/// after opening the path and before the first rename): ADR-022 §5 — the staging
+/// stays, nothing moved and the next run eliminates it; `AGENTS.md` and
+/// `00-resources/` are never touched. The trigger is the log sink: since
+/// F7 the scan is no longer a panel observable by the fake Ui.
 #[test]
 fn cancelacion_deja_el_staging_y_la_siguiente_corrida_lo_elimina() {
     let vault = tmp();
@@ -272,27 +272,27 @@ fn cancelacion_deja_el_staging_y_la_siguiente_corrida_lo_elimina() {
     let _sink = LogSink::install_cancelling("Installed model snapshots:", cancel.clone());
 
     let err = run_uninstall_with_cancel(&ui, vault.path(), &cancel)
-        .expect_err("un remove cancelado aborta tipado");
+        .expect_err("a cancelled remove aborts in a typed way");
     LogSink::uninstall();
     assert_eq!(err, WizardError::UserAborted);
 
     let staging = staging_of(vault.path());
     assert!(
         staging.is_dir(),
-        "ADR-022 §5: el staging queda para la corrida siguiente"
+        "ADR-022 §5: the staging stays for the next run"
     );
     for scope in [".opencode", "opencode.json", ".tepochcalli"] {
         assert!(
             vault.path().join(scope).exists(),
-            "{scope} intacto: la cancelación fue antes del primer rename"
+            "{scope} intact: the cancellation was before the first rename"
         );
     }
 
-    // Segunda corrida: elimina el staging residual y completa el remove.
+    // Second run: eliminates the residual staging and completes the remove.
     let ui2 = TapUi::new(vec![], vec![]);
-    let report = run_uninstall(&ui2, vault.path()).expect("la segunda corrida termina");
+    let report = run_uninstall(&ui2, vault.path()).expect("the second run finishes");
     assert!(report.removed);
-    assert!(!staging.exists(), "la segunda corrida elimina el staging");
+    assert!(!staging.exists(), "the second run eliminates the staging");
     for gone in [".opencode", "opencode.json", ".tepochcalli"] {
         assert!(!vault.path().join(gone).exists(), "{gone} borrado");
     }
@@ -300,16 +300,16 @@ fn cancelacion_deja_el_staging_y_la_siguiente_corrida_lo_elimina() {
     assert_eq!(
         std::fs::read_to_string(vault.path().join("00-resources/nota.md")).expect("nota"),
         "# mía\n",
-        "ADR-022 §5: 00-resources/ jamás se toca"
+        "ADR-022 §5: 00-resources/ is never touched"
     );
 }
 
-/// (a) P0: si el put-back falla, cerrar el staging borraría lo que no volvió.
-/// El fallo del put-back se fuerza de forma determinista: `rename_into` da por
-/// movida una fuente que desapareció (NotFound ⇒ Ok) y el put-back no la
-/// encuentra; el rename real que falla es R3 con el runtime de solo lectura.
-/// Un vault 0555 de entrada no sirve como escenario: `staging::open` no podría
-/// crear el staging (rename exige escritura en ambos padres).
+/// (a) P0: if the put-back fails, closing the staging would delete what did not return.
+/// The put-back failure is forced deterministically: `rename_into` deems
+/// a vanished source moved (NotFound ⇒ Ok) and the put-back does not find it;
+/// the real failing rename is R3 with the read-only runtime.
+/// An incoming 0555 vault does not serve as the scenario: `staging::open` could not
+/// create the staging (rename requires write on both parents).
 #[cfg(unix)]
 #[test]
 fn put_back_fallido_no_cierra_el_staging() {
@@ -325,18 +325,18 @@ fn put_back_fallido_no_cierra_el_staging() {
     let runtime = vault.path().join(".tepochcalli");
     let ui = RemoveFaultUi::new(vault.path());
 
-    let err = run_uninstall(&ui, vault.path()).expect_err("R3 no puede renombrar");
+    let err = run_uninstall(&ui, vault.path()).expect_err("R3 cannot rename");
     assert_eq!(err, WizardError::PermissionDenied);
 
     let staging = staging_of(vault.path());
     assert!(
         staging.exists(),
-        "el put-back falló: el staging no se cierra (cerrarlo perdería lo staged)"
+        "the put-back failed: the staging does not close (closing it would lose what was staged)"
     );
-    // El put-back sí devolvió lo que pudo: el harness está de vuelta.
+    // The put-back did return what it could: the harness is back.
     assert!(
         vault.path().join(".opencode/agents/x.md").is_file(),
-        "el put-back de R2 se intentó y volvió al vault"
+        "R2's put-back was attempted and returned to the vault"
     );
     let (_, body) = ui
         .inner
@@ -344,39 +344,39 @@ fn put_back_fallido_no_cierra_el_staging() {
         .into_iter()
         .rev()
         .find(|(title, _)| title == "Remove interrupted")
-        .expect("el fallo se declara");
+        .expect("the failure is declared");
     assert!(
         body.contains(&staging.display().to_string()),
-        "el panel nombra el staging que conserva las entradas: {body}"
+        "the panel names the staging preserving the entries: {body}"
     );
     assert!(
-        body.contains("rerun `tepochcalli remove` to finish"),
-        "el panel dice cómo terminar: {body}"
+        body.contains("rerun `uvx tepochcalli remove` to finish"),
+        "the panel says how to finish: {body}"
     );
 
-    // Permisos restaurados ⇒ la segunda corrida termina el remove.
+    // Restored permissions ⇒ the second run finishes the remove.
     std::fs::set_permissions(&runtime, std::fs::Permissions::from_mode(0o755))
-        .expect("restaura el runtime para la limpieza");
+        .expect("restores the runtime for cleanup");
     let ui2 = TapUi::new(vec![], vec![]);
-    let report = run_uninstall(&ui2, vault.path()).expect("la segunda corrida termina");
+    let report = run_uninstall(&ui2, vault.path()).expect("the second run finishes");
     assert!(report.removed);
-    assert!(!staging.exists(), "el staging residual se elimina");
+    assert!(!staging.exists(), "the residual staging is eliminated");
     for gone in [".opencode", ".tepochcalli"] {
         assert!(!vault.path().join(gone).exists(), "{gone} borrado");
     }
     assert!(vault.path().join("AGENTS.md").is_file());
 }
 
-/// (b) heurística por entrada: un staging con SOLO `models` (R3/R4 a medias) y
-/// el harness intacto en el vault es un remove pendiente — antes se descartaba
-/// porque la heurística solo miraba el harness, y el borrado seguía.
+/// (b) per-entry heuristic: a staging with ONLY `models` (R3/R4 half-way) and
+/// the harness intact in the vault is a pending remove — before it was discarded
+/// because the heuristic only looked at the harness, and deletion continued.
 #[test]
 fn staging_solo_con_models_y_vault_sin_el_se_detecta_y_termina() {
     let vault = tmp();
     seed(vault.path());
     let runtime = vault.path().join(".tepochcalli");
-    // Un remove interrumpido dejó `models` en el staging y el vault sin él.
-    std::fs::remove_dir_all(runtime.join("models")).expect("quita MODEL_DIR del vault");
+    // An interrupted remove left `models` in the staging and the vault without it.
+    std::fs::remove_dir_all(runtime.join("models")).expect("removes MODEL_DIR from the vault");
     let staging = staging_of(vault.path());
     let staged_model = staging.join("models").join(SNAPSHOT);
     std::fs::create_dir_all(&staged_model).expect("models staged");
@@ -384,41 +384,41 @@ fn staging_solo_con_models_y_vault_sin_el_se_detecta_y_termina() {
 
     let ui = TapUi::new(vec![], vec![]);
     let sink = LogSink::install();
-    let report = run_uninstall(&ui, vault.path()).expect("la corrida termina el remove");
+    let report = run_uninstall(&ui, vault.path()).expect("the run finishes the remove");
     LogSink::uninstall();
 
     assert!(report.removed);
     let log = sink.text();
     assert!(
         log.contains("Completing the pending deletion"),
-        "el staging sin harness se detecta y se anuncia por log: {log}"
+        "the staging with no harness is detected and announced via log: {log}"
     );
     let titles: Vec<String> = ui.panels().into_iter().map(|(title, _)| title).collect();
     assert!(
         !titles.iter().any(|title| title == "Finish removal"),
-        "sin pantalla titulada in-bar (F7): {titles:?}"
+        "no titled in-bar screen (F7): {titles:?}"
     );
-    assert!(!staging.exists(), "el staging pendiente se termina");
+    assert!(!staging.exists(), "the pending staging is finished");
     assert!(
         !vault.path().join(".opencode").exists(),
-        "el harness intacto del vault se borra en R2"
+        "the vault's intact harness is deleted in R2"
     );
-    assert!(!runtime.exists(), "R4 borra el runtime");
+    assert!(!runtime.exists(), "R4 deletes the runtime");
     assert!(vault.path().join("AGENTS.md").is_file());
     assert_eq!(
         std::fs::read_to_string(vault.path().join("00-resources/nota.md")).expect("nota"),
         "# mía\n",
-        "00-resources/ jamás se toca"
+        "00-resources/ is never touched"
     );
 }
 
-/// UI que prepara el put-back fallido al entrar en el trabajo cancelable
-/// (tras planificar los movimientos, antes del primer rename): borra
-/// `opencode.json` — `rename_into` da NotFound por movido y el put-back
-/// no halla la fuente — y deja el runtime de solo lectura para que falle
-/// el rename real de R3. (El disparador era el panel previo a la barra;
-/// el corrector 2026-12-10 lo borra y `run_cancellable` conserva el
-/// mismo punto determinista pre-rename.)
+/// UI preparing the failed put-back upon entering the cancellable work
+/// (after planning the moves, before the first rename): it deletes
+/// `opencode.json` — `rename_into` deems NotFound as moved and the put-back
+/// cannot find the source — and leaves the runtime read-only so that the
+/// real R3 rename fails. (The trigger was the pre-bar panel; the
+/// 2026-12-10 correction deletes it and `run_cancellable` keeps the
+/// same deterministic pre-rename point.)
 #[cfg(unix)]
 struct RemoveFaultUi {
     inner: TapUi,
@@ -463,9 +463,9 @@ impl Ui for RemoveFaultUi {
     fn run_cancellable(&self, _title: &str, _cancel: &CancelToken, work: &mut dyn FnMut()) {
         use std::os::unix::fs::PermissionsExt as _;
 
-        std::fs::remove_file(&self.json).expect("borra opencode.json antes del rename");
+        std::fs::remove_file(&self.json).expect("deletes opencode.json before the rename");
         std::fs::set_permissions(&self.runtime, std::fs::Permissions::from_mode(0o555))
-            .expect("runtime de solo lectura");
+            .expect("read-only runtime");
         work();
     }
 
@@ -474,6 +474,6 @@ impl Ui for RemoveFaultUi {
     }
 }
 
-// El antiguo `CancelAtScan` (disparo al ver el panel R1) se retira con
-// F7: el scan va por log y el disparador determinista equivalente es
-// `LogSink::install_cancelling` sobre la primera línea del scan.
+// The old `CancelAtScan` (firing upon seeing the R1 panel) is retired with
+// F7: the scan goes via log and the equivalent deterministic trigger is
+// `LogSink::install_cancelling` over the scan's first line.
