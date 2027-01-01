@@ -4,8 +4,6 @@
 
 Known debt accepted when designing the system. Each entry: description, why it exists, cost if ignored, and action/oracle to pay it.
 
-> Status at 2026-12-31: **70 pending `| TD-` rows (82 pending rows including every ID)** and **44 completed `| TD-` rows (52 completed rows including every ID)**, plus **1 deferred owner-gated proposal (TD-94, not counted)**. Measured recount over the table rows of each section; debt marked "Bounded" or partially paid counts as pending. Order: owner priorities first (Office CLI TD-22; OCR TD-95; multiplatform TD-52/55/77/96 + related TD-71), then remaining L → M → S (ties by ascending ID).
->
 > **Release gate (owner, 2026-12-23):** the project is officially set at version 1.0.0 only when all pending technical debt is closed (the pending tables have zero rows) and TD-94 has an explicit owner disposition (implement or retire).
 
 ## Completed technical debt
@@ -158,12 +156,6 @@ Known debt accepted when designing the system. Each entry: description, why it e
 | CR-2 | `INDEXED_FIELDS` with no `Final` | S | Add `Final` when touching `add_source` |
 | CR-3 | Pending `_meta_seam` rename in `rag_status` | S | Rename with the next `rag_status` wiring |
 | CR-4 | Shadowing of `effective_top_k` in `search.py` | S | Rename the variable in the next pass over `search` |
-
-## Deferred proposals (owner-gated, not counted as pending debt)
-
-| ID | Debt | Complexity | Next action |
-| --- | --- | --- | --- |
-| TD-94 | **Alpha publication — future proposal, NOT implemented.** Turn `just pypi-publish-beta` into `just pypi-publish-alpha` for `alpha` prereleases; betas and full releases go through the tag-driven protocol of `CONTRIBUTING.md` (tag == Cargo.toml == CHANGELOG guard and `release` environment). The `Justfile:570` regex already accepts `alpha`, so only the recipe name/default and the version carriers would change when implemented. **This order does not touch the Justfile** | S | With express authorization of the owner: rename the recipe + default and align version carriers in the same change; with no touch to `CONTRIBUTING.md` or the Justfile in this documentation pass |
 
 ## Unaccepted debt (avoided by design)
 
