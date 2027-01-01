@@ -1,38 +1,38 @@
-"""Guardrails de sintaxis/esquema de los frontmatters del payload (solo forma).
+"""Syntax/schema guardrails of the payload frontmatters (form only).
 
-Alcance autorizado: únicamente (a) sintaxis/esquema de los frontmatters de
-agentes, comandos y skills contra la documentación oficial de OpenCode V2.
-Nada de contenido (cuerpos, presupuestos, hash, idioma, citas).
+Authorized scope: only (a) syntax/schema of agent, command and skill frontmatters
+against the official OpenCode V2 documentation.
+Nothing of content (bodies, budgets, hash, language, citations).
 
-Reglas y fuentes (consultadas el 2026-11-09):
+Rules and sources (consulted on 2026-11-09):
 
-* Agentes — https://opencode.ai/docs/agents/ : el frontmatter es un mapping
-  validable como `Config.AgentEncoded` del esquema oficial
-  https://opencode.ai/config.json (vendorizado en
-  `tests/fixtures/opencode-config.schema.json`). Ese esquema es
-  `additionalProperties: false`, así que rechaza de paso las claves V1
-  deprecadas (`temperature`, `top_p`, `prompt`, `permission`, `tools`,
-  `disable`, `maxSteps`) que la docs prohíbe en V2. `permissions` se valida
-  además contra `Permission.Ruleset`: cada regla exige `action`, `resource` y
-  `effect`, con `effect` en {allow, ask, deny} y sin claves extra.
-* Comandos — https://opencode.ai/docs/commands/ : las claves del frontmatter
-  son `Config.CommandEncoded` MENOS `template` ("Do not put template in
-  Markdown frontmatter; the body supplies it"). `subtask` sigue siendo
-  válido: alias deprecado que la docs acepta, no se rechaza.
-* Skills — https://opencode.ai/docs/skills/ : frontmatter presente, `name` y
-  `description` strings no vacíos (sin `description` la skill no se anuncia
-  al modelo). Sin lista cerrada de claves extra: la docs admite campos de
-  portabilidad (`license`, `compatibility`, `metadata`) y el payload real
-  trae además `allowed-tools`, `author`, `origin`, `version` y `reference`.
-* Invariante `name` == directorio (bug `920acdd`): el `name` de una SKILL.md
-  debe igualar al nombre de su directorio padre — un rename desalineado dejó
-  el frontmatter divergente y la comprobación fue manual. El guardrail sobre
-  el payload real se acompaña de un caso sintético que demuestra que la
-  aserción dispara.
+* Agents — https://opencode.ai/docs/agents/ : the frontmatter is a mapping
+validatable as `Config.AgentEncoded` of the official schema
+https://opencode.ai/config.json (vendored at
+`tests/fixtures/opencode-config.schema.json`). That schema is
+`additionalProperties: false`, so it also rejects the deprecated V1
+keys (`temperature`, `top_p`, `prompt`, `permission`, `tools`,
+`disable`, `maxSteps`) that the docs forbid in V2. `permissions` is additionally validated
+against `Permission.Ruleset`: each rule demands `action`, `resource` and
+`effect`, with `effect` in {allow, ask, deny} and no extra keys.
+* Commands — https://opencode.ai/docs/commands/ : the frontmatter keys
+are `Config.CommandEncoded` MINUS `template` (“Do not put template in
+Markdown frontmatter; the body supplies it”). `subtask` stays
+valid: a deprecated alias the docs accept, not rejected.
+* Skills — https://opencode.ai/docs/skills/ : frontmatter present, `name` and
+`description` non-empty strings (with no `description` the skill is not announced
+to the model). No closed list of extra keys: the docs admit portability
+fields (`license`, `compatibility`, `metadata`) and the real payload also
+carries `allowed-tools`, `author`, `origin`, `version` and `reference`.
+* `name` == directory invariant (`920acdd` bug): a SKILL.md's `name`
+must equal its parent directory's name — a misaligned rename left the
+frontmatter divergent and the check was manual. The guardrail over the
+real payload is accompanied by a synthetic case proving the assertion
+fires.
 
-Los tests sobre datos reales nacen verdes (los frontmatters ya cumplen): es
-la naturaleza de un guardrail. El portero muerde en los controles negativos,
-que exigen `jsonschema.ValidationError` sobre instancias mutadas.
+Tests over real data are born green (the frontmatters already comply): that is
+the nature of a guardrail. The gatekeeper bites in the negative controls,
+which demand `jsonschema.ValidationError` over mutated instances.
 """
 
 from __future__ import annotations
@@ -55,18 +55,18 @@ SCHEMA_PATH = REPO_ROOT / "tests" / "fixtures" / "opencode-config.schema.json"
 
 SCHEMA: dict[str, Any] = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
 
-# `$ref` raíz al `$defs` oficial: valida instancias como `Config.AgentEncoded`
-# (additionalProperties: false ⇒ las claves V1 deprecadas quedan rechazadas).
+# Root `$ref` to the official `$defs`: validates instances as `Config.AgentEncoded`
+# (additionalProperties: false ⇒ deprecated V1 keys are rejected).
 AGENT_SCHEMA: dict[str, Any] = {"$ref": "#/$defs/Config.AgentEncoded", "$defs": SCHEMA["$defs"]}
 
-# Derivado de `Config.CommandEncoded`: sin `template` (el cuerpo del .md lo
-# aporta) y sin su `required` (solo exigía `template`).
+# Derived from `Config.CommandEncoded`: with no `template` (the .md body
+# supplies it) and without its `required` (it only demanded `template`).
 COMMAND_SCHEMA: dict[str, Any] = copy.deepcopy(SCHEMA["$defs"]["Config.CommandEncoded"])
 COMMAND_SCHEMA["properties"].pop("template", None)
 COMMAND_SCHEMA.pop("required", None)
 
-# Regla mínima de la docs de skills: `name` y `description` no vacíos. Sin
-# `additionalProperties: false` a propósito: la docs admite campos extra.
+# Minimum rule of the skills docs: non-empty `name` and `description`. With
+# no `additionalProperties: false` on purpose: the docs admit extra fields.
 SKILL_SCHEMA: dict[str, Any] = {
     "type": "object",
     "required": ["name", "description"],
@@ -78,23 +78,23 @@ SKILL_SCHEMA: dict[str, Any] = {
 
 
 def _frontmatter(path: Path) -> dict[str, Any]:
-    """Extrae el primer bloque YAML de un `.md` y exige que sea un mapping.
+    """Extract the first YAML block of a `.md` and demands it be a mapping.
 
-    Patrón del repo (ver `test_payload_permissions.py`): sin frontmatter o
-    con un frontmatter que no es mapa ⇒ `AssertionError` con la ruta.
+    Repo pattern (see `test_payload_permissions.py`): with no frontmatter or
+    a frontmatter that is not a map ⇒ `AssertionError` with the path.
     """
     text = path.read_text(encoding="utf-8")
-    assert text.startswith("---"), f"{path}: sin frontmatter YAML"
+    assert text.startswith("---"), f"{path}: no YAML frontmatter"
     data = yaml.safe_load(text.split("---", 2)[1])
-    assert isinstance(data, dict), f"{path}: el frontmatter no es un mapping"
+    assert isinstance(data, dict), f"{path}: the frontmatter is not a mapping"
     return data
 
 
 def _validation_errors(paths: list[Path], schema: dict[str, Any]) -> list[str]:
-    """Valida el frontmatter de cada ruta contra `schema` y junta los errores.
+    """Validate each path's frontmatter against `schema` and gathers the errors.
 
-    Acumula TODOS los fallos (no solo el primero) para que un guardrail rojo
-    diga de un vistazo qué ficheros incumplen y por qué.
+    Accumulates ALL failures (not just the first) so a red guardrail
+    says at a glance which files breach and why.
     """
     errors: list[str] = []
     for path in paths:
@@ -106,45 +106,45 @@ def _validation_errors(paths: list[Path], schema: dict[str, Any]) -> list[str]:
 
 
 def test_agent_frontmatters_are_valid_against_the_official_agent_schema() -> None:
-    """Todo frontmatter de agente valida como `Config.AgentEncoded` (docs de agents)."""
-    # shortcut: glob plano — el payload es plano; si algún día se anidan rutas
-    # (`.opencode/agents/team/x.md`), pasar a `rglob("*.md")`.
+    """Every agent frontmatter validates as `Config.AgentEncoded` (agents docs)."""
+    # shortcut: flat glob — the payload is flat; if paths are ever nested
+    # (`.opencode/agents/team/x.md`), switch to `rglob("*.md")`.
     paths = sorted(AGENTS_DIR.glob("*.md"))
-    assert paths, "el payload sin agentes dejaría este guardrail vacío"
+    assert paths, "a payload with no agents would leave this guardrail empty"
     errors = _validation_errors(paths, AGENT_SCHEMA)
     assert not errors, "frontmatters de agente inválidos:\n" + "\n".join(errors)
 
 
 def test_command_frontmatters_are_valid_against_the_official_command_schema() -> None:
-    """Todo frontmatter de comando valida como `CommandEncoded` sin `template` (docs)."""
+    """Every command frontmatter validates as `CommandEncoded` with no `template` (docs)."""
     paths = sorted(COMMANDS_DIR.glob("*.md"))
-    assert paths, "el payload sin comandos dejaría este guardrail vacío"
+    assert paths, "a payload with no commands would leave this guardrail empty"
     errors = _validation_errors(paths, COMMAND_SCHEMA)
     assert not errors, "frontmatters de comando inválidos:\n" + "\n".join(errors)
 
 
 def test_skill_frontmatters_declare_a_non_empty_name_and_description() -> None:
-    """Toda SKILL.md trae `name` y `description` no vacíos (regla mínima de skills)."""
-    # shortcut: un solo nivel — la docs de skills dice que un directorio con
-    # SKILL.md no se busca dentro; si se añaden directorios de agrupación
-    # (`skills/teams/x/SKILL.md`), ampliar el patrón.
+    """Every SKILL.md carries non-empty `name` and `description` (minimum skills rule)."""
+    # shortcut: a single level — the skills docs say a directory with
+    # SKILL.md is not searched inside; if grouping directories are added
+    # (`skills/teams/x/SKILL.md`), widen the pattern.
     paths = sorted(SKILLS_DIR.glob("*/SKILL.md"))
-    assert paths, "el payload sin skills dejaría este guardrail vacío"
+    assert paths, "a payload with no skills would leave this guardrail empty"
     errors = _validation_errors(paths, SKILL_SCHEMA)
     assert not errors, "frontmatters de skill inválidos:\n" + "\n".join(errors)
 
 
 def _assert_skill_names_match_directories(skills_dir: Path) -> None:
-    """Exige que el `name` de cada SKILL.md iguale al nombre de su directorio padre.
+    """Demands each SKILL.md's `name` equal its parent directory's name.
 
-    Invariante post-`920acdd`: un skill renombró su carpeta y el frontmatter
-    quedó divergente; la verificación fue manual. Acumula TODOS los desajustes
-    (mismo patrón que `_validation_errors`) para que un guardrail rojo liste de
-    un vistazo qué skills incumplen, con qué valores y en qué ruta.
+    Post-`920acdd` invariant: a skill renamed its folder and the frontmatter
+    stayed divergent; verification was manual. Accumulates ALL mismatches
+    (same pattern as `_validation_errors`) so a red guardrail lists at
+    a glance which skills breach, with which values and at which path.
     """
-    # shortcut: un solo nivel — misma razón que el glob del schema de skills.
+    # shortcut: a single level — same reason as the skills-schema glob.
     paths = sorted(skills_dir.glob("*/SKILL.md"))
-    assert paths, f"{skills_dir}: sin skills dejaría este guardrail vacío"
+    assert paths, f"{skills_dir}: with no skills this guardrail would be empty"
     errors: list[str] = []
     for path in paths:
         directory = path.parent.name
@@ -155,19 +155,19 @@ def _assert_skill_names_match_directories(skills_dir: Path) -> None:
 
 
 def test_skill_frontmatter_name_equals_the_parent_directory_name() -> None:
-    """Cada SKILL.md real declara `name` == nombre de su directorio (920acdd).
+    """Each real SKILL.md declares `name` == its directory's name (920acdd).
 
-    Guardrail nacido verde (hoy el invariante se cumple): su valor es cortar
-    renames a medias como el de `920acdd` antes de que lleguen al payload.
+    Guardrail born green (the invariant holds today): its value is cutting
+    half-renames like `920acdd`'s before they reach the payload.
     """
     _assert_skill_names_match_directories(SKILLS_DIR)
 
 
 def test_skill_name_guardrail_fires_when_name_diverges_from_directory(tmp_path: Path) -> None:
-    """Sensibilidad: un `name` distinto del directorio SÍ dispara la aserción.
+    """Sensitivity: a `name` different from the directory DOES fire the assertion.
 
-    Sin este control, el guardrail sobre el payload real pasaría a la primera
-    sin probar que la aserción muerde — el caso sintético es la prueba.
+    Without this control, the guardrail over the real payload would pass at first
+    without proving the assertion bites — the synthetic case is the proof.
     """
     skill_dir = tmp_path / "skill-renombrada"
     skill_dir.mkdir()
@@ -181,68 +181,68 @@ def test_skill_name_guardrail_fires_when_name_diverges_from_directory(tmp_path: 
     message = str(excinfo.value)
     assert all(
         fragment in message for fragment in (str(skill_dir), "skill-original", "skill-renombrada")
-    ), f"el mensaje debe citar la ruta y ambos valores: {message}"
+    ), f"the message must cite the path and both values: {message}"
 
 
-# --- Controles negativos: la validación DEBE fallar sobre instancias mutadas. ---
+# --- Negative controls: validation MUST fail over mutated instances. ---
 
 
 def test_agent_schema_rejects_the_deprecated_v1_temperature_key() -> None:
-    """`temperature` es clave V1 deprecada que la docs de V2 prohíbe ⇒ rechazada."""
+    """`temperature` is a deprecated V1 key the V2 docs forbid ⇒ rejected."""
     with pytest.raises(jsonschema.ValidationError):
         jsonschema.validate({"description": "x", "temperature": 0.5}, AGENT_SCHEMA)
 
 
 def test_agent_schema_rejects_an_unknown_mode() -> None:
-    """`mode` solo admite primary|subagent|all (enum del esquema oficial)."""
+    """`mode` only admits primary|subagent|all (official-schema enum)."""
     with pytest.raises(jsonschema.ValidationError):
         jsonschema.validate({"mode": "banana"}, AGENT_SCHEMA)
 
 
 def test_agent_schema_rejects_a_color_that_is_not_a_hex_triplet() -> None:
-    """`color` exige `^#[0-9a-fA-F]{6}$` (patrón del esquema oficial)."""
+    """`color` demands `^#[0-9a-fA-F]{6}$` (official-schema pattern)."""
     with pytest.raises(jsonschema.ValidationError):
         jsonschema.validate({"color": "red"}, AGENT_SCHEMA)
 
 
 def test_agent_schema_rejects_zero_steps() -> None:
-    """`steps` es entero > 0 (exclusiveMinimum 0 del esquema oficial)."""
+    """`steps` is an integer > 0 (official schema's exclusiveMinimum 0)."""
     with pytest.raises(jsonschema.ValidationError):
         jsonschema.validate({"steps": 0}, AGENT_SCHEMA)
 
 
 def test_agent_schema_rejects_a_permission_rule_without_effect() -> None:
-    """Cada regla de `permissions` exige `action`+`resource`+`effect` (Ruleset)."""
+    """Each `permissions` rule demands `action`+`resource`+`effect` (Ruleset)."""
     instance = {"permissions": [{"action": "edit", "resource": "*"}]}
     with pytest.raises(jsonschema.ValidationError):
         jsonschema.validate(instance, AGENT_SCHEMA)
 
 
 def test_command_schema_rejects_template_in_frontmatter() -> None:
-    """La docs de commands prohíbe `template` en el frontmatter: el cuerpo lo aporta."""
+    """The commands docs forbid `template` in the frontmatter: the body supplies it."""
     with pytest.raises(jsonschema.ValidationError):
         jsonschema.validate({"description": "x", "template": "hola"}, COMMAND_SCHEMA)
 
 
 def test_command_schema_accepts_the_deprecated_subtask_alias() -> None:
-    """`subtask` es alias deprecado VÁLIDO (docs): aceptarlo, no rechazarlo."""
+    """`subtask` is a VALID deprecated alias (docs): accept it, do not reject it."""
     jsonschema.validate({"description": "x", "subtask": True}, COMMAND_SCHEMA)
 
 
 def test_skill_schema_rejects_a_missing_description() -> None:
-    """Sin `description` la skill no se anuncia al modelo (docs de skills)."""
+    """With no `description` the skill is not announced to the model (skills docs)."""
     with pytest.raises(jsonschema.ValidationError):
         jsonschema.validate({"name": "x"}, SKILL_SCHEMA)
 
 
 def test_skill_schema_rejects_an_empty_description() -> None:
-    """`description: ""` no cumple el mínimo de string no vacío."""
+    """`description: ""` does not meet the non-empty-string minimum."""
     with pytest.raises(jsonschema.ValidationError):
         jsonschema.validate({"name": "x", "description": ""}, SKILL_SCHEMA)
 
 
 def test_skill_schema_accepts_extra_portability_fields() -> None:
-    """La docs admite `license`/`compatibility`/`metadata` y campos del payload."""
+    """The docs admit `license`/`compatibility`/`metadata` and payload fields."""
     instance = {
         "name": "x",
         "description": "y",

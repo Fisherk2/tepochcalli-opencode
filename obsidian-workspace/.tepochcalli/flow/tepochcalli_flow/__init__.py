@@ -4,23 +4,23 @@ import os
 
 from tepochcalli_flow.version import payload_version
 
-# cocoindex 1.0.25 emite el `tracing` de su núcleo Rust a STDOUT, y su telemetría
-# escribe `usage tracking event ... failed` cuando el ping a
-# `cocoindex.gateway.scarf.sh` no llega (timeout 5 s, fire-and-forget). Aquí
-# stdout es el wire JSON-RPC (ADR-005) y el JSON de una línea que parsea el
-# wizard: una sola línea de log rompe el protocolo. Se reprodujo y se caza en
+# cocoindex 1.0.25 emits its Rust core `tracing` to STDOUT, and its telemetry
+# writes `usage tracking event ... failed` when the ping to
+# `cocoindex.gateway.scarf.sh` does not arrive (5 s timeout, fire-and-forget). Here
+# stdout is the JSON-RPC wire (ADR-005) and the one-line JSON the
+# wizard parses: a single log line breaks the protocol. Reproduced and hunted down in
 # `tests/integration/test_mcp_refresh_progress.py`.
 #
-# Upstream lo movió a stderr en PR #2717 (2026-11-07), un mes DESPUÉS del pin
-# `cocoindex==1.0.25` ⇒ este release no lo lleva. Se fija en el `__init__` del
-# paquete porque es lo primero que corre en toda ruta de import
+# Upstream moved it to stderr in PR #2717 (2026-11-07), a month AFTER the pin
+# `cocoindex==1.0.25` ⇒ this release does not carry it. It is set in the package `__init__`
+# because it is the first thing that runs on every import path
 # (`tepochcalli_flow.app`, `python -m tepochcalli_mcp`, `python -m tepochcalli_flow`)
-# y el subscriber se instala exactamente en `import cocoindex`.
+# and the subscriber is installed exactly at `import cocoindex`.
 #
-# Asignación incondicional: si el operador exporta `RUST_LOG=info` vuelve a
-# romper el protocolo. Retirar estas dos líneas al subir el pin de cocoindex a un
-# release posterior a 2026-11-07 (incluye #2717) — cambio de dependencia pineada
-# que exige visto bueno del dueño.
+# Unconditional assignment: if the operator exports `RUST_LOG=info` it breaks
+# the protocol again. Remove these two lines when bumping the cocoindex pin to a
+# release after 2026-11-07 (includes #2717) — a pinned-dependency change
+# that requires the owner's approval.
 os.environ["RUST_LOG"] = "off"
 os.environ["COCOINDEX_DISABLE_USAGE_TRACKING"] = "1"
 

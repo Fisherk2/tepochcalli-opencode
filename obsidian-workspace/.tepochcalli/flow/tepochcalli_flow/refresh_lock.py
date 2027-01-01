@@ -1,10 +1,10 @@
-"""Candado de refresh de UN solo escriptor: fd lock exclusivo del SO (T8, ADR-003).
+"""Refresh lock of a SINGLE writer: exclusive OS fd lock (T8, ADR-003).
 
-Extraído de `app.py` (P7): app es wiring del engine; el candado es mecanismo
-propio sin motor. La semántica stale vive en el docstring de `layout.LOCK_RELPATH`
-(decisión T8): el lock es EXCLUSIVO DEL SO sobre el fd — un crash no puede
-retenerlo y el lock file residual se reutiliza; jamás se borra (el par
-`unlink`/`create` introduce carreras entre adquirentes).
+Extracted from `app.py` (P7): app is engine wiring; the lock is its own
+mechanism with no engine. The stale semantics live in the docstring of `layout.LOCK_RELPATH`
+(decision T8): the lock is the OS EXCLUSIVE lock on the fd — a crash cannot
+hold it and the residual lock file is reused; it is never deleted (the
+`unlink`/`create` pair introduces races between contenders).
 """
 
 from __future__ import annotations
@@ -20,12 +20,12 @@ from .layout import LOCK_RELPATH
 logger = logging.getLogger(__name__)
 
 _NOFOLLOW: int = getattr(os, "O_NOFOLLOW", 0)
-"""Anti-symlink del propio lock file (POSIX): un `refresh.lock` enlazado es
-material hostil (frontera de confianza); en win32 el flag no existe (0)."""
+"""Anti-symlink of the lock file itself (POSIX): a linked `refresh.lock` is
+hostile material (trust boundary); on win32 the flag does not exist (0)."""
 
 
 def _try_exclusive_lock(fd: int) -> None:
-    """Lock exclusivo NO bloqueante sobre `fd`; `OSError` de bloqueo = ya retenido."""
+    """Non-blocking exclusive lock on `fd`; blocking `OSError` = already held."""
     if sys.platform == "win32":
         import msvcrt
 
@@ -37,7 +37,7 @@ def _try_exclusive_lock(fd: int) -> None:
 
 
 def _release_os_lock(fd: int) -> None:
-    """Libera el lock del SO; la rama Windows exige volver a la posición 0."""
+    """Releases the OS lock; the Windows branch requires returning to position 0."""
     if sys.platform == "win32":
         import msvcrt
 
@@ -50,13 +50,13 @@ def _release_os_lock(fd: int) -> None:
 
 
 def acquire_refresh_lock(vault_root: Path) -> int | None:
-    """Devuelve el fd del candado de refresh retenido, o `None` si OTRO proceso lo retiene ya.
+    """Return the held refresh lock fd, or `None` if ANOTHER process already holds it.
 
-    Semántica de stale: el candado es el lock del SO, no el archivo — un crash
-    no puede dejarlo retenido y el lock file residual se REUTILIZA sin leer su
-    contenido. El pid se escribe solo como diagnóstico, tras retener. Un error
-    de bloqueo distinto de «ya retenido» se propaga: un disco roto no es un
-    refresh concurrente.
+    Stale semantics: the lock is the OS lock, not the file — a crash
+    cannot leave it held and the residual lock file is REUSED without reading its
+    content. The pid is written only as a diagnostic, after holding. A
+    blocking error other than “already held” propagates: a broken disk is not a
+    concurrent refresh.
     """
     path = vault_root / LOCK_RELPATH
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -73,15 +73,15 @@ def acquire_refresh_lock(vault_root: Path) -> int | None:
         os.ftruncate(fd, 0)
         os.write(fd, f"{os.getpid()}\n".encode())
     except OSError:
-        # Sin esta liberación, un write fallido (disco lleno) FUGA el fd y el
-        # candado queda retenido por este proceso muerto lógicamente (T8/r2).
+        # Without this release, a failed write (full disk) LEAKS the fd and the
+        # lock stays held by this logically dead process (T8/r2).
         os.close(fd)
         raise
     return fd
 
 
 def release_refresh_lock(fd: int) -> None:
-    """Suelta el candado y cierra el fd; el lock file persiste a propósito."""
+    """Releases the lock and closes the fd; the lock file persists on purpose."""
     try:
         _release_os_lock(fd)
     finally:

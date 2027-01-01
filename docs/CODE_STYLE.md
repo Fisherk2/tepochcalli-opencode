@@ -1,53 +1,54 @@
 # Code Style — Tepochcalli
 
-> Convenciones del repositorio. Lo automatizado (linter/formatter) se aplica con herramientas;
-> el resto se hace en revisión. Documentación en **español**; código y términos técnicos en inglés.
+> Repository conventions. What is automated (linter/formatter) is applied with tools;
+> the rest is done in review. Documentation in English; technical terms/identifiers unchanged ([ADR-032](adr/adr-032-documentation-in-english.md)).
 
-## Herramientas y comandos
+## Tools and commands
 
-| Área | Toolchain | Comandos (recetas del Justfile raíz) |
+| Area | Toolchain | Commands (root Justfile recipes) |
 | --- | --- | --- |
 | Python (`.tepochcalli/flow/`, `.tepochcalli/mcp/`) | ruff (lint+format) + mypy `--strict` + pytest | `just python-lint-fix` · `just python-fmt` · `just python-typecheck` · `just python-test-unit` · `just test-mcp-tools`/`test-mcp-wire`/`test-engine`/`test-converter` |
 | Rust (wizard `crates/tepochcalli`) | rustfmt, clippy | `just rust-fmt` · `just rust-lint` · `just rust-test` · `just rust-ci` |
-| Docs | markdownlint (reglas desactivadas: líneas largas en MD) | `just md-lint` |
-| Commits | Conventional Commits manuales (hook a decisión en Phase 1) | ver §Commits |
+| Docs | markdownlint (disabled rules: long lines in MD) | `just md-lint` |
+| Commits | Manual Conventional Commits (hook pending decision in Phase 1) | see §Commits |
 
-`just quality` y `just ci` cubren los dos lenguajes; las recetas `just python-*` / `just rust-*`
-tocan uno solo.
+`just quality` and `just ci` cover both languages; the `just python-*` / `just rust-*` recipes
+touch only one.
 
-Python se ejecuta SIEMPRE vía recetas de `just`: el Justfile exporta `UV_PROJECT_ENVIRONMENT=venv`
-(quirk uv 0.12.9: sin esa var, uv crea un `.venv` paralelo con deriva impredecible). Un `uv` crudo
-a mano fuera de la receta es la fuente de entornos dobles. El
-gate de tipos es **real y estricto**: `just typecheck` corre `mypy` con `strict = true` fijado en
-`[tool.mypy]` de su
-`pyproject.toml` — sin `[[tool.mypy.overrides]]` para el código propio ni flags de relajación, y en
-CI entre `ruff format --check` y `pytest` (`.github/workflows/ci.yml`). Superficie tipada:
-**`flow/` + `mcp/`** (`files = ["flow", "mcp"]` — ampliada en Phase 2 T1 con la creación del
-paquete `tepochcalli_mcp`), y los tests viven fuera de este proyecto uv (no se tipan). Los bordes de terceros sin
-anotaciones útiles se acotan con `cast` o `# type: ignore[código]` puntual y comentado — nunca con
-un override de módulo completo.
+Python ALWAYS runs via `just` recipes: the Justfile exports `UV_PROJECT_ENVIRONMENT=venv`
+(uv 0.13.16 quirk: without that variable, uv creates a parallel `.venv` with unpredictable drift). A raw
+`uv` by hand outside the recipe is the source of double environments. The
+type gate is **real and strict**: `just typecheck` runs `mypy` with `strict = true` pinned in
+`[tool.mypy]` of its
+`pyproject.toml` — no `[[tool.mypy.overrides]]` for the project's own code and no relaxation flags, and in
+CI between `ruff format --check` and `pytest` (`.github/workflows/ci.yml`). Typed surface:
+**`flow/` + `mcp/`** (`files = ["flow", "mcp"]` — expanded in Phase 2 T1 with the creation of the
+`tepochcalli_mcp` package), and the tests live outside this uv project (they are not typed). Third-party edges without
+useful annotations are bounded with `cast` or a specific, commented `# type: ignore[code]` — never with
+a whole-module override.
 
-## Convenciones Python (flow + MCP)
+## Python conventions (flow + MCP)
 
-* **Type hints estrictos en firmas públicas** de herramientas y transformaciones del flow;
-  `from __future__ import annotations`; sin `Any` en el borde de contrato — se validan args
-  explícitamente en las handlers de tool (spec-mcp-server).
-* Módulos pequeños: `flow/` = definición declarativa de transformaciones (funciones puras por
-  etapa, memoizadas con `@coco.fn(memo=True)`); `mcp/` = handlers + schemas + config loader;
-  sin lógica de negocio en `__main__`.
-* Errores: excepciones tipadas internas → mapeo único a códigos públicos
-  (`VALIDATION_ERROR` etc., spec-mcp-server §errores); nunca texto libre como error de tool.
-* Nombres: `snake_case` funciones/variables, `PascalCase` clases, constantes `UPPER_SNAKE`;
-  paquetes: `tepochcalli_flow`, `tepochcalli_mcp`.
-* Docstrings breves en español con ejemplo cuando la función afecta un criterio de aceptación
-  (latencia, tokens, citas).
+* **Strict type hints in public signatures** of flow tools and transformations;
+  `from __future__ import annotations`; no `Any` at the contract edge — args are validated
+  explicitly in the tool handlers (spec-mcp-server).
+* Small modules: `flow/` = declarative definition of transformations (pure functions per
+  stage, memoized with `@coco.fn(memo=True)`); `mcp/` = handlers + schemas + config loader;
+  no business logic in `__main__`.
+* Errors: internal typed exceptions → single mapping to public codes
+  (`VALIDATION_ERROR` etc., spec-mcp-server §Error handling); never free text as a tool error.
+* Names: `snake_case` functions/variables, `PascalCase` classes, `UPPER_SNAKE` constants;
+  packages: `tepochcalli_flow`, `tepochcalli_mcp`.
+* Brief docstrings in English ([ADR-033](adr/adr-033-codebase-documentation-in-english.md))
+  with an example when the function affects an acceptance criterion
+  (latency, tokens, citations).
 
 ```python
 def _truncate_for_budget(results: list[Chunk], max_tokens: int = 1600) -> list[Chunk]:
-    """Recorta resultados por score hasta el presupuesto de tokens del contrato.
+    """Truncate results by score down to the contract's token budget.
 
-    Garantiza criterio 4 (≤2000 tokens/consulta incluyendo contexto). El estimador
-    es chars/4 (aprox ES/EN); el margen hasta 2000 cubre pregunta + citas del agente.
+    Guarantees criterion 4 (≤2000 tokens per query including context). The estimator
+    is chars/4 (approx. ES/EN); the margin up to 2000 covers the question + agent citations.
     """
     out: list[Chunk] = []
     used = 0
@@ -60,135 +61,135 @@ def _truncate_for_budget(results: list[Chunk], max_tokens: int = 1600) -> list[C
     return out
 ```
 
-## Convenciones Rust (wizard)
+## Rust conventions (wizard)
 
-* `rustfmt` default; `cargo clippy -D warnings` en CI de PR.
-* Fases del instalador: un módulo por fase con `execute()` y `compensate()` explícitos
-  (rollback por compensación — spec-installer-wizard); estado como enum de fases, no booleans sueltos.
-* Códigos de salida del §UX de fallo como constantes nombradas (`EXIT_NETWORK_*`).
-* `thiserror` para errores del wizard; nada de `unwrap()` en rutas de usuario.
+* `rustfmt` default; `cargo clippy -D warnings` in PR CI.
+* Installer phases: one module per phase with explicit `execute()` and `compensate()`
+  (rollback by compensation — spec-installer-wizard); state as a phase enum, not loose booleans.
+* Exit codes from the §Failure UX as named constants (`EXIT_NETWORK_*`).
+* `thiserror` for wizard errors; no `unwrap()` on user paths.
 
-### Tests: el nivel va en la ubicación y en el nombre
+### Tests: level by location and name
 
-`crates/tepochcalli/tests/` no se divide en `unit/ integration/ e2e/`: Cargo solo compila
-`tests/*.rs` y `tests/<dir>/main.rs`, y un subdirectorio sin `main.rs` se ignora **en silencio**.
+`crates/tepochcalli/tests/` is not split into `unit/ integration/ e2e/`: Cargo only compiles
+`tests/*.rs` and `tests/<dir>/main.rs`, and a subdirectory without `main.rs` is ignored **silently**.
 
-* **Tier 1** — `src/<módulo>.rs` con `#[cfg(test)] mod tests`: lógica pura o privada
-  (parsers, escaping, estimadores, mapeos de error).
-* **`int_<tema>.rs`** — sin proceso hijo: puertos falsos, `tempfile`, API pública
+* **Tier 1** — `src/<module>.rs` with `#[cfg(test)] mod tests`: pure or private logic
+  (parsers, escaping, estimators, error mappings).
+* **`int_<topic>.rs`** — no child process: fake ports, `tempfile`, public API
   (`int_swap.rs`, `int_ports.rs`, `int_domain.rs`).
-* **`e2e_<tema>.rs`** — lanza el binario (`bin()`, `env!("CARGO_BIN_EXE_…")`) o un script
+* **`e2e_<topic>.rs`** — spawns the binary (`bin()`, `env!("CARGO_BIN_EXE_…")`) or a script
   (`e2e_installers.rs`, `e2e_cli_help.rs`).
-* **`tests/common/`** — soporte compartido, no es un target.
+* **`tests/common/`** — shared support, not a target.
 
-La convención la hace cumplir `int_architecture.rs` (`tests_layout_uses_tier_prefix`,
-`e2e_tests_spawn_a_process`, `int_tests_do_not_spawn_a_process`): un fichero mal clasificado
-pone el gate rojo, no la memoria del revisor. Al añadir un test: ¿necesita el binario? `e2e_`;
-¿necesita FS o fakes? `int_`; ¿es lógica pura? `#[cfg(test)]` en `src/`. Los instaladores se
-prueban por su costura `TEPOCHCALLI_RELEASE_BASE_URL` (mirror en loopback); PowerShell solo se
-fija de forma estática porque no corre en la CI Linux.
+`int_architecture.rs` enforces the convention (`tests_layout_uses_tier_prefix`,
+`e2e_tests_spawn_a_process`, `int_tests_do_not_spawn_a_process`): a misclassified file
+turns the gate red, not the reviewer's memory. When adding a test: does it need the binary? `e2e_`;
+does it need FS or fakes? `int_`; is it pure logic? `#[cfg(test)]` in `src/`. Installers are
+tested through their `TEPOCHCALLI_RELEASE_BASE_URL` seam (loopback mirror); PowerShell is only
+pinned statically because it does not run in Linux CI.
 
-## Umbral de líneas por fichero (código)
+## Line thresholds by file (code)
 
-Aplica a los ficheros de código del proyecto (`.py` bajo `flow/`/`mcp/`, `.rs` bajo
-`crates/`); los artefactos gitignored (`venv/`, `db/`, `models/`, `target/`) y la
-**documentación** (umbral propio en la sección siguiente) no cuentan. Objetivo: ficheros
-legibles, modulares y editables. Recuento = líneas totales del fichero (`wc -l`);
-**todo refactor exigido por la tabla baja el fichero a <500**.
+Applies to the project's code files (`.py` under `flow/`/`mcp/`, `.rs` under
+`crates/`); gitignored artifacts (`venv/`, `db/`, `models/`, `target/`) and the
+**documentation** (its own threshold in the next section) do not count. Goal: readable, modular, editable files.
+Count = total file lines (`wc -l`);
+**every refactor demanded by the table brings the file below <500**.
 
-| Líneas | Regla |
+| Lines | Rule |
 | --- | --- |
-| ≤ 500 | Conforme. |
-| 501 – 700 | Si **no** es justificable o necesario: refactorizar, simplificar y/o generar ficheros nuevos hasta <500. Si **es** justificable o necesario: se permite esa cifra. |
-| 701 – 1000 | Mismo criterio que el tramo anterior, pero la justificación solo se acepta **con advertencia** de refactorizar el código lo antes posible. |
-| > 1000 | **Obligatorio** refactorizar, simplificar y/o generar ficheros nuevos para reducir a **<500** — sin excepción por justificación. |
+| ≤ 500 | Compliant. |
+| 501 – 700 | If **not** justifiable or necessary: refactor, simplify and/or generate new files down to <500. If **justifiable** or necessary: that figure is allowed. |
+| 701 – 1000 | Same criterion as the previous band, but justification is only accepted **with a warning** to refactor the code as soon as possible. |
+| > 1000 | **Mandatory** to refactor, simplify and/or generate new files to reduce it to **<500** — no justification exception. |
 
-* La justificación de una cifra admitida (501–1000) consta en el commit/PR que crea o alarga
-  el fichero; si el porqué no se ve en el código, se deja comentario en el fichero.
-* Es regla de revisión, todavía **sin gate automático**: quien alargue un fichero por encima
-  de un umbral lo declara en la revisión.
+* The justification for an admitted figure (501–1000) is recorded in the commit/PR that creates or lengthens
+  the file; if the why is not visible in the code, leave a comment in the file.
+* It is a review rule, still **with no automatic gate**: whoever lengthens a file past a
+  threshold declares it in review.
 
-## Umbral de líneas por documentación (.md)
+## Line thresholds by documentation (.md)
 
-Aplica a los `.md` del proyecto — raíz, `docs/`, `specs/`, `tasks/` — **sin
-`obsidian-workspace/`** (payload congelado hasta Phase 5); tampoco cuentan los assets
-gitignored (`skills/`, `agents/`, `commands/` de la raíz) ni los `.md` que son datos de
-test (`tests/fixtures/`). Recuento = líneas totales (`wc -l`). Objetivo: documentación
-legible y mantenible.
+Applies to the project's `.md` files — root, `docs/`, `specs/`, `tasks/` — **without
+`obsidian-workspace/`** (payload frozen until Phase 5); gitignored assets also do not count
+(`skills/`, `agents/`, `commands/` at the root) nor `.md` files that are
+test data (`tests/fixtures/`). Count = total lines (`wc -l`). Goal: readable, maintainable
+documentation.
 
-| Documento | Umbral |
+| Document | Threshold |
 | --- | --- |
-| `CHANGELOG.md` · `README.md` (raíz) · `docs/BACKLOG.md` | **Sin límite** (CHANGELOG = historial y registro de cambios; BACKLOG = fuente de requisitos, no se edita sin autorización del dueño; si es decisión, exige ADR/enmienda; objetivo <500, ver §7 Split policy). |
-| `tasks/**` · `docs/diagnosis/**` | **< 1000** líneas. |
-| `docs/WORKFLOW.md` · `docs/TECH_DEBT.md` | **< 700** líneas. |
-| El resto de documentación | **< 500** líneas. |
+| `CHANGELOG.md` · `README.md` (root) · `docs/BACKLOG.md` | **No limit** (CHANGELOG = history and change log; BACKLOG = requirements source, do not edit without the owner's authorization; if it is a decision, it requires an ADR/amendment; goal <500, see §7 Split policy). |
+| `tasks/**` · `docs/diagnosis/**` | **< 1000** lines. |
+| `docs/WORKFLOW.md` · `docs/TECH_DEBT.md` | **< 700** lines. |
+| The rest of the documentation | **< 500** lines. |
 
-Al superar el umbral, las acciones dependen del tramo — el objetivo es bajar **por debajo del
-umbral de su propio tramo**, no a <500:
+When a threshold is exceeded, the actions depend on the band — the goal is to bring it **below
+its own band's threshold**, not to <500:
 
-* **Tramo `<500`:** refactorizar, simplificar, contraer y/o **generar documentos nuevos**
-  (dividir; actualizar el índice y los enlaces que referencien el documento dividido).
-* **Tramos `<700` y `<1000`:** solo refactorizar, simplificar, contraer, resumir contenido o
-  eliminar contenido desactualado e irrelevante — **sin dividir en documentos nuevos** (son
-  largos por naturaleza: plan, registro de deuda, tareas, diagnóstico).
-* El umbral lo fija la **ruta**, no el nombre: `docs/diagnosis/README.md` es tramo `<1000`,
-  no el README exento de la raíz.
+* **`<500` band:** refactor, simplify, contract and/or **generate new documents**
+  (split; update the index and the links that reference the split document).
+* **`<700` and `<1000` bands:** only refactor, simplify, contract, summarize content or
+  remove stale, irrelevant content — **without splitting into new documents** (they are
+  long by nature: plan, debt log, tasks, diagnosis).
+* The **path** sets the threshold, not the name: `docs/diagnosis/README.md` is the `<1000` band,
+  not the root README exempt from it.
 
-## Nomenclatura de archivos y docs
+## Naming of files and docs
 
-| Constructo | Convención | Ejemplo |
+| Construct | Convention | Example |
 | --- | --- | --- |
 | Specs | `specs/spec-<kebab>.md` | `spec-rag-engine.md` |
-| ADRs | `docs/adr/adr-NNN-<kebab>.md` (3 dígitos, secuencial inmutable) | `adr-001-motor-rag-cocoindex.md` |
-| Docs núcleo | `docs/<MAYUSCULAS>.md` fijos del proyecto | `APPFLOW.md`, `TECH_DEBT.md` |
-| Términos canónicos | exactos, en todo documento (ver checklist AGENTS.md) | `tepochcalli-rag` · `.tepochcalli/` · `00-resources/` · `cocoindex` · `markitdown` |
+| ADRs | `docs/adr/adr-NNN-<kebab>.md` (3 digits, immutable sequential) | `adr-001-motor-rag-cocoindex.md` |
+| Core docs | Fixed project `docs/<UPPERCASE>.md` files | `APPFLOW.md`, `TECH_DEBT.md` |
+| Canonical terms | Exact, in every document (see the AGENTS.md checklist) | `tepochcalli-rag` · `.tepochcalli/` · `00-resources/` · `cocoindex` · `markitdown` |
 | Branches | `feature/…` `fix/…` `chore/…` (git-workflow skill) | `feature/wizard-phase5` |
 
-* Archivos de código fuente Python/Rust: inglés (los artefactos viajan con el payload).
-* Prosa de documentación y mensajes de commit: español; identifiers y nombres de tools: los del contrato (inglés).
+* Python/Rust source files: English (the artifacts travel with the payload).
+* Documentation prose in English; commit subjects may be in Spanish; identifiers and tool names: those of the contract (English).
 
-## Markdown y diagramas
+## Markdown and diagrams
 
-* Mermaid: sintaxis valida en cada bloque (no se puede ejecutar "por ojo" — revisar balance de
-  corchetes/comillas); labels con caracteres especiales se entrecomillan: `A["texto (con) paréntesis"]`.
-* Tablas para comparaciones; código con ejemplo > párrafo descriptivo.
-* Enlaces relativos entre specs/docs siempre funcionales (verificar tras renombrar).
+* Mermaid: valid syntax in every block (it cannot be run "by eye" — check the balance of
+  brackets/quotes); labels with special characters are quoted: `A["text (with) parentheses"]`.
+* Tables for comparisons; code with an example > descriptive paragraph.
+* Relative links between specs/docs always functional (verify after renaming).
 
 ## Commits (Conventional Commits)
 
-* Formato: `type: resumen` (≤72 columnas; español permitido en subject) + cuerpo opcional
-  explicando el **por qué** + trailer obligatorio `Co-Authored-By: …`.
-* Tipos: `docs` `feat` `fix` `refactor` `test` `chore`. Un commit = una decisión lógica
-  (atomacidad; ej.: los ADRs entran separados de las specs y de los docs).
-* Nada de commits "megapatch": grupos lógicos alineados con las fases de docs/WORKFLOW.md.
+* Format: `type: summary` (≤72 columns; commit subjects may be in Spanish) + optional body
+  explaining the **why** + mandatory `Co-Authored-By: …` trailer.
+* Types: `docs` `feat` `fix` `refactor` `test` `chore`. One commit = one logical decision
+  (atomicity; e.g.: ADRs enter separately from the specs and the docs).
+* No "megapatch" commits: logical groups aligned with the docs/WORKFLOW.md phases.
 
-## Reglas específicas del payload
+## Payload-specific rules
 
-* `obsidian-workspace/opencode.json`: el wizard solo puede tocar `mcp.servers.*` de las
-  entradas gestionadas; el resto del JSON se preserva byte-a-byte (merge conservador).
-  **Excepción aprobada por el dueño (2026-11-18, revisada 2026-12-04):** en el flujo destino,
-  **Update (H7)** sobrescribe `.opencode/`, `.tepochcalli/`, `.gitignore`, `opencode.json` y
-  `AGENTS.md`; **Remove (H8)** remueve `.opencode/`, `.tepochcalli/` y `opencode.json` — **no**
-  `AGENTS.md` (BACKLOG.md §2 / US-H8) —; en ambos la escritura es por **staging atómico**
-  ([ADR-022](adr/adr-022-instalacion-staging-atomico.md)): el contenido nuevo se materializa y
-  valida en `.tepochcalli-staging/` y se publica por `rename`; **sin journal ni backup previo**.
-  Remove borra directo (renombra al staging y lo elimina) y su cancelación deja el staging para
-  borrar. La primera Install y las re-entradas `config` siguen con merge conservador byte-a-byte
-  salvo los `mcp.servers.*` gestionados. Referencias:
-  specs/spec-installer-wizard.md §Enmienda 2026-12-04 y ADR-022 (Accepted 2026-12-04).
-  **Revisada 2026-12-07 (Accepted 2026-12-07, [ADR-024](adr/adr-024-update-backup-merge.md) — el texto de
-  arriba queda como histórico con este puntero):** **Update** = solo las **3 entradas gestionadas**
-  (`.opencode/`, `.tepochcalli/`, `opencode.json`; `AGENTS.md` y `.gitignore` salen del alcance,
-  salvo la **excepción de merge de 2 líneas**: añade `.tepochcalli-staging*/` y
-  `.tepochcalli-backup-*/` al `.gitignore` del vault solo si faltan — P5,
-  docs/backlog/wizard-etapas-instalacion.md §7); antes, **U1 · Stage 1 `Backup configs`** copia
-  `tepochcalli.toml` + `opencode.json` a `.tepochcalli-backup-<UTC>/` en la raíz del vault, justo
-  antes de pisarlos; `MODEL_DIR` nunca se toca; **Remove** sigue el orden **R1–R4** (listar modelos →
-  quitar harness (`.opencode/` + `opencode.json`) → quitar `MODEL_DIR` → quitar `.tepochcalli/`)
-  sin restore — la cancelación deja el staging y el menú ofrece «Finish removal» (P6); **Install**
-  es **unión de árboles con el payload ganando en conflicto**, `opencode.json` merge por clave y
-  nada más se toca (P1). Referencias: specs/spec-installer-wizard.md §Enmienda 2026-12-07
+* `obsidian-workspace/opencode.json`: the wizard may only touch `mcp.servers.*` of the
+  managed entries; the rest of the JSON is preserved byte-for-byte (conservative merge).
+  **Exception approved by the owner (2026-11-18, revised 2026-12-04):** in the target flow,
+  **Update (H7)** overwrites `.opencode/`, `.tepochcalli/`, `.gitignore`, `opencode.json` and
+  `AGENTS.md`; **Remove (H8)** removes `.opencode/`, `.tepochcalli/` and `opencode.json` — **not**
+  `AGENTS.md` (BACKLOG.md §2 / US-H8) —; in both cases writing happens via **atomic staging**
+  ([ADR-022](adr/adr-022-instalacion-staging-atomico.md)): the new content is materialized and
+  validated in `.tepochcalli-staging/` and published via `rename`; **no prior journal or backup**.
+  Remove deletes directly (renames into staging and deletes it) and its cancellation leaves the staging for
+  deletion. The first Install and `config` re-entries keep conservative byte-for-byte merge
+  except for the managed `mcp.servers.*`. References:
+  specs/spec-installer-historial.md §Amendment 2026-12-04 and ADR-022 (Accepted 2026-12-04).
+  **Revised 2026-12-07 (Accepted 2026-12-07, [ADR-024](adr/adr-024-update-backup-merge.md) — the text above
+  remains as history with this pointer):** **Update** = only the **3 managed entries**
+  (`.opencode/`, `.tepochcalli/`, `opencode.json`; `AGENTS.md` and `.gitignore` leave the scope,
+  except for the **2-line merge exception**: it adds `.tepochcalli-staging*/` and
+  `.tepochcalli-backup-*/` to the vault's `.gitignore` only if missing — P5,
+  docs/backlog/wizard-etapas-instalacion.md §7); before that, **U1 · Stage 1 `Backup configs`** copies
+  `tepochcalli.toml` + `opencode.json` to `.tepochcalli-backup-<UTC>/` at the vault root, just
+  before overwriting them; `MODEL_DIR` is never touched; **Remove** follows the **R1–R4** order (list models →
+  remove harness (`.opencode/` + `opencode.json`) → remove `MODEL_DIR` → remove `.tepochcalli/`)
+  with no restore — cancellation leaves the staging and the menu offers "Finish removal" (P6); **Install**
+  is a **tree union with the payload winning on conflict**, `opencode.json` merged by key and
+  nothing else is touched (P1). References: specs/spec-installer-wizard.md §Amendment 2026-12-07
   (Accepted 2026-12-07), ADR-023/ADR-024.
-* Nunca commitear artefactos: `.tepochcalli/{venv,db,models,bin,config}` (gitignore del vault,
+* Never commit artifacts: `.tepochcalli/{venv,db,models,bin,config}` (vault gitignore,
   spec-vault-structure).
-* `docs/BACKLOG.md` es la fuente de requisitos y no se edita sin autorización del dueño; el registro de cambios vive en `CHANGELOG.md` y, si es decisión, exige ADR/enmienda; el detalle nuevo vive en `docs/PRD.md`/specs.
+* `docs/BACKLOG.md` is the requirements source and is not edited without the owner's authorization; the change log lives in `CHANGELOG.md` and, if it is a decision, requires an ADR/amendment; the new detail lives in `docs/PRD.md`/specs.

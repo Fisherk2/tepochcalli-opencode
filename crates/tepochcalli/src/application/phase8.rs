@@ -6,22 +6,28 @@
 //!    `environment` keeps every key the user added, imposing only
 //!    `TEPOCHCALLI_ROOT` and the `MODEL_DIR` default), and a stale
 //!    `markitdown` entry is removed (D19). The merged doc keeps key order
-//!    (`preserve_order`) and the payload's 2-space form, and lands atomically
-//!    (temp + rename in the same dir). A byte-identical entry is left
-//!    untouched (`changed: false`). BEFORE any write, values that look like
-//!    plaintext secrets require explicit TUI consent (I11a). The bytes
-//!    captured at entry are restored in memory if the phase fails (ADR-022:
-//!    no backup copy).
-//! 2. **Verify (no process):** vive en `phase8_verify.rs` — los artefactos
-//!    que el harness necesita para arrancar `tepochcalli-rag` se comprueban
-//!    en Rust: la entrada gestionada de `opencode.json`, el intérprete del
-//!    venv, `tepochcalli_mcp` bajo `site-packages`, la config del runtime y
-//!    un `index-meta.json` legible opcional. El viejo sondeo `rag_status`
-//!    lanzaba un Python nuevo que importaba lancedb (antes de comprobar que
-//!    la DB existe) desde fuseblk: 300+ s medidos contra un timeout de 120 s,
-//!    así que un install sano podía fallar I5 tras escribirlo todo. El sync
-//!    de deps ya prueba el import real (`import markitdown, tepochcalli_mcp…`),
-//!    y `rag_status` sigue siendo la tool del harness en runtime.
+//!    (`preserve_order`) and the payload's 2-space form, and lands
+//!    atomically (temp + rename in the same dir). A byte-identical entry
+//!    is left untouched (`changed: false`). BEFORE any write, values
+//!    that look like plaintext secrets require explicit TUI consent
+//!    (I11a). The bytes captured at entry are restored in memory if the
+//!    phase fails (ADR-022: no backup copy).
+//! 2. **Verify (no process):** lives in `phase8_verify.rs` — the artifacts
+//!    that the harness needs to start `tepochcalli-rag` are verified in
+//!    Rust: the managed `opencode.json` entry, the venv interpreter,
+//!    `tepochcalli_mcp` under `site-packages`, the runtime config, and an
+//!    optional readable `index-meta.json`. The old `rag_status` probe
+//!    launched a new Python that imported lancedb (before checking that the
+//!    DB exists) from fuseblk: 300+ s measured against a timeout of 120 s,
+//!    so a healthy install could fail I5 after writing everything. The deps
+//!    sync now tests the actual import (`import markitdown,
+//!    tepochcalli_mcp...`), and `rag_status` is still the harness tool at
+//!    runtime.
+//!
+//! 3. **Update `permissions` (S5b):** [`propagate_payload_permissions`]
+//!    replaces the vault's top-level `permissions` wholesale with the
+//!    payload's (ADR-024 Amendment 2026-12-29). Update-only: the shared
+//!    I1 merge above never touches the key.
 
 use std::path::Path;
 
@@ -37,13 +43,32 @@ pub const MANAGED_RAG: &str = "tepochcalli-rag";
 pub const STALE_MARKITDOWN: &str = "markitdown";
 /// Vault-top config file I1 merges.
 pub const OPENCODE_JSON: &str = "opencode.json";
-/// Contract env var (spec-mcp-server §Carga de configuración).
+/// Top-level `permissions` key Update propagates from the payload (S5b,
+/// ADR-024 Amendment 2026-12-29). Install never touches it (see
+/// [`propagate_payload_permissions`]).
+pub const PERMISSIONS_KEY: &str = "permissions";
+/// Contract env var (spec-mcp-server §Configuration load).
 pub(super) const CONTRACT_ROOT_ENV: &str = "TEPOCHCALLI_ROOT";
 /// Canonical models destination (ADR-023 §4.3): I1 defines it before I2;
 /// the flow and the MCP fall back to the same default.
 pub const MODEL_DIR_ENV: &str = "MODEL_DIR";
 /// Default destination, relative to the vault (plural, S1).
 const MODELS_DEFAULT_DIR: &str = ".tepochcalli/models";
+/// Execution bound of the managed entry (beta.17: `timeout.execution` =
+/// 3600000 ms = 1 h caps a long-running tool call — spec-mcp-server
+/// §Amendment beta.17). Imposed on the managed entry only; other servers'
+/// `timeout` values are never touched.
+pub const EXECUTION_TIMEOUT_MS: u64 = 3_600_000;
+/// Startup/catalog bounds of the managed entry (D-8, plan §S4a): both
+/// 180000 ms = 3 min, imposed like `execution`. The host defaults are 30 s
+/// for `startup` AND for `catalog` (OpenCode `mcp/client.ts`
+/// `DEFAULT_STARTUP_TIMEOUT`/`DEFAULT_CATALOG_TIMEOUT` — verified in plan
+/// D-8), which can kill the first spawn after an update. The hand-written
+/// payload `opencode.json` carries the same literals (pinned in sync by
+/// `int_phase_f8_mcp_merge`).
+pub const STARTUP_TIMEOUT_MS: u64 = 180_000;
+/// See [`STARTUP_TIMEOUT_MS`]: the `catalog` bound carries the same value.
+pub const CATALOG_TIMEOUT_MS: u64 = 180_000;
 /// Temp file for the atomic rename (same dir ⇒ same filesystem).
 const OPENCODE_TMP: &str = "opencode.json.tmp";
 
@@ -72,19 +97,25 @@ pub fn mcp_python_command() -> &'static str {
 }
 
 /// The exact entry I1 manages (spec-installer-wizard §Merge): key order is
-/// the payload's (`type/command/cwd/protocol/environment/disabled`), preserved by
+/// the payload's
+/// (`type/command/cwd/protocol/environment/timeout/disabled`), preserved by
 /// the `preserve_order` serializer on both write and comparison. `protocol`
-/// is pinned to `legacy` (spec-mcp-server §Enmienda 2026-12-10: skip OpenCode's
-/// auto `server/discover` probe; the server stays dual-era).
+/// is pinned to `legacy` (spec-mcp-server §Amendment 2026-12-10: skip OpenCode's
+/// auto `server/discover` probe; the server stays dual-era). `timeout` carries
+/// the imposed `startup`/`catalog`/`execution` triple (D-8/beta.17) plus
+/// whatever other sibling subkeys the existing entry already had (built by
+/// the caller in `merge_servers`).
 pub(super) fn expected_rag_entry(
     environment: serde_json::Map<String, serde_json::Value>,
+    timeout: serde_json::Value,
 ) -> serde_json::Value {
     serde_json::json!({
         "type": "local",
-        "command": [mcp_python_command(), "-m", "tepochcalli_mcp"],
+        "command": [mcp_python_command(), "-P", "-m", "tepochcalli_mcp"],
         "cwd": ".",
         "protocol": "legacy",
         "environment": serde_json::Value::Object(environment),
+        "timeout": timeout,
         "disabled": false
     })
 }
@@ -165,9 +196,27 @@ fn merge_servers(doc: &mut serde_json::Value) -> Result<bool, WizardError> {
     if servers.shift_remove(STALE_MARKITDOWN).is_some() {
         changed = true;
     }
-    let expected = expected_rag_entry(merged_environment(
-        servers.get(MANAGED_RAG).and_then(|e| e.get("environment")),
-    )?);
+    // D-8 + beta.17: the full `timeout` triple is imposed on the managed
+    // entry only — `startup`/`catalog` = 180000 (wrong values corrected,
+    // missing ones added) and `execution` = 1 h; any other sibling subkey
+    // already present survives, and a `timeout` non-object is replaced by
+    // the imposed object.
+    let mut timeout = match servers.get(MANAGED_RAG).and_then(|e| e.get("timeout")) {
+        Some(value @ serde_json::Value::Object(_)) => value.clone(),
+        _ => serde_json::json!({}),
+    };
+    if let Some(map) = timeout.as_object_mut() {
+        map.insert("startup".to_string(), serde_json::json!(STARTUP_TIMEOUT_MS));
+        map.insert("catalog".to_string(), serde_json::json!(CATALOG_TIMEOUT_MS));
+        map.insert(
+            "execution".to_string(),
+            serde_json::json!(EXECUTION_TIMEOUT_MS),
+        );
+    }
+    let expected = expected_rag_entry(
+        merged_environment(servers.get(MANAGED_RAG).and_then(|e| e.get("environment")))?,
+        timeout,
+    );
     match servers.get(MANAGED_RAG) {
         Some(current) if current == &expected => {}
         _ => {
@@ -178,27 +227,122 @@ fn merge_servers(doc: &mut serde_json::Value) -> Result<bool, WizardError> {
     Ok(changed)
 }
 
-/// Temp file + rename in the same dir: a failed write never leaves half an
-/// `opencode.json` (same pattern as the I3 config and I5 metadata writes).
+/// S5b wholesale replacement: the payload's `permissions` value replaces
+/// the vault doc's, as one value (array semantics — no per-rule merge).
+/// Returns whether the doc changed; an identical value is left untouched,
+/// which is what makes a rerun byte-identical. A non-object root is a safe
+/// typed failure (same criterion as `servers_mut`).
+fn merge_payload_permissions(
+    doc: &mut serde_json::Value,
+    payload_permissions: &serde_json::Value,
+) -> Result<bool, WizardError> {
+    let root = doc.as_object_mut().ok_or(WizardError::PhaseFailed)?;
+    if root.get(PERMISSIONS_KEY) == Some(payload_permissions) {
+        return Ok(false);
+    }
+    root.insert(PERMISSIONS_KEY.to_string(), payload_permissions.clone());
+    Ok(true)
+}
+
+/// S5b (ADR-024 Amendment 2026-12-29): Update-only propagation of the
+/// payload's `permissions` into the vault `opencode.json` (payload wins
+/// wholesale; a missing key is added); other keys are preserved by value
+/// and rewritten atomically only when different. NOT part of
+/// [`merge_mcp_config`] (Install I1 leaves user `permissions` untouched).
+/// Failures: unparseable ⇒ `PhaseFailed` (nothing written), symlink ⇒
+/// `PayloadCorrupt`, missing ⇒ `PhaseFailed` (U2 creates it); no secret
+/// consent here (`environment` untouched).
+pub fn propagate_payload_permissions(
+    vault: &Path,
+    payload_permissions: &serde_json::Value,
+) -> Result<Phase8Report, WizardError> {
+    let target = vault.join(OPENCODE_JSON);
+    let kind = config_file_kind(&target)?.ok_or(WizardError::PhaseFailed)?;
+    if kind.is_symlink() {
+        return Err(WizardError::PayloadCorrupt);
+    }
+    let original = read_no_follow(&target).map_err(|_| WizardError::PermissionDenied)?;
+    let mut doc: serde_json::Value =
+        serde_json::from_slice(&original).map_err(|_| WizardError::PhaseFailed)?;
+    let changed = merge_payload_permissions(&mut doc, payload_permissions)?;
+    if changed {
+        write_doc_atomic(&target, &doc)?;
+    }
+    Ok(Phase8Report { changed })
+}
+
+/// Symlink metadata of the vault config: `None` if absent, `PermissionDenied`
+/// on any other fs failure (never follows a symlink).
+fn config_file_kind(target: &Path) -> Result<Option<std::fs::FileType>, WizardError> {
+    match std::fs::symlink_metadata(target) {
+        Ok(meta) => Ok(Some(meta.file_type())),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(_) => Err(WizardError::PermissionDenied),
+    }
+}
+
+/// Read without following a symlink (unix); plain read elsewhere.
+fn read_no_follow(target: &Path) -> std::io::Result<Vec<u8>> {
+    #[cfg(unix)]
+    {
+        use std::io::Read as _;
+        use std::os::unix::fs::OpenOptionsExt as _;
+        let mut bytes = Vec::new();
+        let mut opts = std::fs::OpenOptions::new();
+        opts.read(true).custom_flags(libc::O_NOFOLLOW);
+        opts.open(target)?.read_to_end(&mut bytes)?;
+        Ok(bytes)
+    }
+    #[cfg(not(unix))]
+    std::fs::read(target)
+}
+
+/// Pretty JSON + trailing newline, written atomically (same bytes as I1).
+fn write_doc_atomic(target: &Path, doc: &serde_json::Value) -> Result<(), WizardError> {
+    let mut body = serde_json::to_string_pretty(doc).map_err(|_| WizardError::PhaseFailed)?;
+    body.push('\n');
+    atomic_write(target, body.as_bytes())
+}
+
+/// Temp file + rename: a failed write never leaves half an `opencode.json`.
 fn atomic_write(target: &Path, body: &[u8]) -> Result<(), WizardError> {
     // shortcut: every fs failure maps to `PermissionDenied` (T7 convention).
+    use std::io::Write as _;
     let tmp = target
         .parent()
-        .map(|dir| dir.join(OPENCODE_TMP))
+        .map(|d| d.join(OPENCODE_TMP))
         .ok_or(WizardError::PermissionDenied)?;
-    std::fs::write(&tmp, body).map_err(|_| WizardError::PermissionDenied)?;
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.mode(0o600);
+    }
+    let mut file = match options.open(&tmp) {
+        Ok(file) => file,
+        Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {
+            let _ = std::fs::remove_file(&tmp); // stale file or planted symlink itself
+            match options.open(&tmp) {
+                Ok(file) => file,
+                Err(_) => return Err(WizardError::PermissionDenied),
+            }
+        }
+        Err(_) => return Err(WizardError::PermissionDenied),
+    };
+    file.write_all(body)
+        .map_err(|_| WizardError::PermissionDenied)?;
+    super::installer::set_user_private(&tmp)?;
     std::fs::rename(&tmp, target).map_err(|_| {
         let _ = std::fs::remove_file(&tmp);
         WizardError::PermissionDenied
-    })
+    })?;
+    let _ = super::installer::set_user_private(target);
+    Ok(())
 }
 
-/// I11a consent: warn (never the values, only the key names) and require an
-/// explicit confirmation before persisting. The default row is "No": nothing
-/// is written yet, so a decline (or a missing TUI, `None`) fails clean with
-/// an untouched vault — the rollback-as-other-doors guarantee is trivially
-/// true. Esc/EEOF surfaces through `ui.select` itself (`UserAborted`, the
-/// adapters' documented prompt-failure invariant).
+/// I11a consent: warn with key names only, require explicit confirmation
+/// before persisting (No default; decline/missing TUI fails clean; Esc/EOF via `ui.select`).
 fn confirm_secret_environment(ui: &dyn Ui, keys: &[String]) -> Result<(), WizardError> {
     ui.panel(
         "Possible literal secrets in opencode.json",
@@ -230,16 +374,12 @@ pub fn merge_mcp_config(vault: &Path, ui: Option<&dyn Ui>) -> Result<Phase8Repor
     let target = vault.join(OPENCODE_JSON);
     // A symlinked config would make the merge read (and the restore write)
     // outside the vault; it is rejected like every other write boundary.
-    let kind = match std::fs::symlink_metadata(&target) {
-        Ok(meta) => Some(meta.file_type()),
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => None,
-        Err(_) => return Err(WizardError::PermissionDenied),
-    };
+    let kind = config_file_kind(&target)?;
     if kind.is_some_and(|kind| kind.is_symlink()) {
         return Err(WizardError::PayloadCorrupt);
     }
     let original: Option<Vec<u8>> = if kind.is_some_and(|kind| kind.is_file()) {
-        Some(std::fs::read(&target).map_err(|_| WizardError::PermissionDenied)?)
+        Some(read_no_follow(&target).map_err(|_| WizardError::PermissionDenied)?)
     } else {
         None
     };
@@ -279,9 +419,7 @@ fn merge_only(
         }
     }
     if changed {
-        let mut body = serde_json::to_string_pretty(&doc).map_err(|_| WizardError::PhaseFailed)?;
-        body.push('\n');
-        atomic_write(target, body.as_bytes())?;
+        write_doc_atomic(target, &doc)?;
     }
     Ok(Phase8Report { changed })
 }

@@ -1,90 +1,90 @@
-# ADR-002: Usar LanceDB embebido como almacén vectorial
+# ADR-002: Use embedded LanceDB as the vector store
 
 * **Status:** Accepted
 * **Date:** 2026-10-21
-* **Decision Makers:** Arquitecto (entrevista /spec), Product Owner (usuario)
-* **Consulted:** Soporte oficial de targets de CocoIndex
-* **Informed:** Usuario final (investigador), autor del wizard de instalación
+* **Decision Makers:** Architect (/spec interview), Product Owner (user)
+* **Consulted:** Official support for CocoIndex targets
+* **Informed:** End user (researcher), author of the installation wizard
 * **Traceability:** docs/BACKLOG.md, specs/spec-rag-engine.md, specs/spec-vault-structure.md, ADR-001
 
 ## 1. Context and Problem Statement
 
-El flujo RAG necesita persistir ~100k vectores de 384 dimensiones con búsqueda ANN + FTS dentro de un vault de Obsidian que el usuario abre, mueve y sincroniza (git/Dropbox/OneDrive). Cualquier base con servidor, puerto o demonio choca con la regla de no interferencia (criterio 1 de BACKLOG.md) y con la premisa de que el workspace sea una carpeta autocontenida.
+The RAG flow needs to persist ~100k vectors of 384 dimensions with ANN + FTS search inside an Obsidian vault that the user opens, moves and syncs (git/Dropbox/OneDrive). Any database with a server, a port or a daemon clashes with the non-interference rule (criterion 1 of BACKLOG.md) and with the premise that the workspace is a self-contained folder.
 
 ## 2. Decision Drivers
 
-* **Embebido, file-based:** sin daemon, sin puerto, sin credenciales; el índice es solo un directorio más (`.tepochcalli/db/`).
-* Compatibilidad nativa como target de CocoIndex (ADR-001).
-* Soporte de índice vectorial (ANN) + índice full-text en el mismo almacén.
-* Rendimiento suficiente para 10k notas + 1k PDFs con búsqueda <500ms en CPU.
-* Portabilidad: la carpeta del vault debe poder copiarse/borrarse sin desinstalar nada.
-* Bajo consumo de RAM (piso de 8GB, D4/TECH_DEBT del entorno CPU).
+* **Embedded, file-based:** no daemon, no port, no credentials; the index is just one more directory (`.tepochcalli/db/`).
+* Native compatibility as a CocoIndex target (ADR-001).
+* Support for a vector index (ANN) + a full-text index in the same store.
+* Sufficient performance for 10k notes + 1k PDFs with search <500ms on CPU.
+* Portability: the vault folder must be copyable/deletable without uninstalling anything.
+* Low RAM consumption (8GB floor, D4/TECH_DEBT of the CPU environment).
 
 ## 3. Considered Options
 
-* **LanceDB** — librería embebida (Python/Rust) sobre formato de columnas Lance; file-based; ANN (IVF_PQ/HNSW-ish) + FTS; soportado por CocoIndex.
-* **pgvector** — extensión de PostgreSQL; excelente, pero exige servidor PostgreSQL local con puerto y gestión de servicio.
-* **Qdrant** — servidor de vectores dedicado (proceso/contenedor en puerto).
-* **ChromaDB** — modo embebido disponible; soportado por CocoIndex; menos maduro en FTS híbrida y compactación.
-* **SQLite (sqlite-vec)** — embebido y omnipresente; capacidad ANN/FTS híbrida más limitada para el volumen objetivo.
+* **LanceDB** — embedded library (Python/Rust) over the Lance columnar format; file-based; ANN (IVF_PQ/HNSW-ish) + FTS; supported by CocoIndex.
+* **pgvector** — PostgreSQL extension; excellent, but requires a local PostgreSQL server with a port and service management.
+* **Qdrant** — dedicated vector server (process/container on a port).
+* **ChromaDB** — embedded mode available; supported by CocoIndex; less mature in hybrid FTS and compaction.
+* **SQLite (sqlite-vec)** — embedded and ubiquitous; more limited hybrid ANN/FTS capability for the target volume.
 
 ## 4. Decision Outcome
 
-**Chosen option: LanceDB embebido**, porque es el único que combina cero infraestructura (archivos bajo `.tepochcalli/db/`), soporte oficial como target de CocoIndex, índices vectoriales + FTS híbridos, y manejo holgado del volumen objetivo (10k notas + 1k PDFs ≈ ~150MB de vectores a 384 dims) sin proceso residente que pueda interferir con Obsidian.
+**Chosen option: embedded LanceDB**, because it is the only one that combines zero infrastructure (files under `.tepochcalli/db/`), official support as a CocoIndex target, hybrid vector + FTS indexes, and comfortable handling of the target volume (10k notes + 1k PDFs ≈ ~150MB of vectors at 384 dims) with no resident process that could interfere with Obsidian.
 
 ### 4.1 Confirmation
 
-* Tras `cocoindex setup`, `.tepochcalli/db/` contiene solo archivos Lance (verificable con `ls`); ningún proceso escucha puertos nuevos (`ss -ltn` vacío de cambios).
-* Búsqueda ANN+FTS sobre el corpus sintético 10k/1k en <500ms p95 (bench de Phase 5, docs/WORKFLOW.md).
+* After `cocoindex setup`, `.tepochcalli/db/` contains only Lance files (verifiable with `ls`); no process listens on new ports (`ss -ltn` unchanged).
+* ANN+FTS search over the synthetic 10k/1k corpus in <500ms p95 (Phase 5 bench, docs/WORKFLOW.md).
 
 ## 5. Pros and Cons of the Options
 
-### LanceDB (elegido)
+### LanceDB (chosen)
 
-* ✅ **Pros:** Sin servidor ni puerto; file-based portable; ANN + FTS híbrido; target soportado por CocoIndex; Python-first; good enough para decenas de miles de vectores en laptop.
-* ⚠️ **Cons:** Ecosistema más joven que PostgreSQL; menos apto si mañana se quisiera búsqueda multi-usuario centralizada (fuera de scope); binarios dependientes de plataforma → justifica el venv aislado (ADR-004).
-* ⚖️ **Neutral:** El índice viaja con el vault; se ignora en git (specs/spec-vault-structure.md).
+* ✅ **Pros:** No server or port; portable file-based; hybrid ANN + FTS; target supported by CocoIndex; Python-first; good enough for tens of thousands of vectors on a laptop.
+* ⚠️ **Cons:** Younger ecosystem than PostgreSQL; less suitable if centralized multi-user search were wanted tomorrow (out of scope); platform-dependent binaries → justifies the isolated venv (ADR-004).
+* ⚖️ **Neutral:** The index travels with the vault; it is ignored in git (specs/spec-vault-structure.md).
 
 ### pgvector
 
-* ✅ **Pros:** Estándar, robusto, SQL completo.
-* ⚠️ **Cons:** Requiere servidor PostgreSQL instalado y corriendo → viola "sin daemon/sin puerto" y agrava la fricción de instalación.
-* ⚖️ **Neutral:** Queda documentado como opción de migración (CocoIndex lo soporta).
+* ✅ **Pros:** Standard, robust, full SQL.
+* ⚠️ **Cons:** Requires an installed and running PostgreSQL server → violates "no daemon/no port" and aggravates installation friction.
+* ⚖️ **Neutral:** Stays documented as a migration option (CocoIndex supports it).
 
 ### Qdrant
 
-* ✅ **Pros:** Rendimiento alto, filtros potentes.
-* ⚠️ **Cons:** Proceso servidor dedicado; mismo conflicto de interferencia que pgvector.
-* ⚖️ **Neutral:** Opción de migración soportada por CocoIndex.
+* ✅ **Pros:** High performance, powerful filters.
+* ⚠️ **Cons:** Dedicated server process; the same interference conflict as pgvector.
+* ⚖️ **Neutral:** Migration option supported by CocoIndex.
 
 ### ChromaDB
 
-* ✅ **Pros:** Embebible, API simple.
-* ⚠️ **Cons:** Híbrido ANN+FTS menos capaz; concurrencia/compactación débiles para el volumen objetivo.
-* ⚖️ **Neutral:** Opción de migración soportada por CocoIndex.
+* ✅ **Pros:** Embeddable, simple API.
+* ⚠️ **Cons:** Less capable hybrid ANN+FTS; weak concurrency/compaction for the target volume.
+* ⚖️ **Neutral:** Migration option supported by CocoIndex.
 
 ### SQLite + sqlite-vec
 
-* ✅ **Pros:** Cero dependencias externas, portátil.
-* ⚠️ **Cons:** Sin FTS híbrida con re-ranking comparable al caso vector+texto de LanceDB; rendimiento ANN degradado en >50k filas.
-* ⚖️ **Neutral:** Migración menor si algún día se pide "un solo archivo".
+* ✅ **Pros:** Zero external dependencies, portable.
+* ⚠️ **Cons:** No hybrid FTS with re-ranking comparable to LanceDB's vector+text case; degraded ANN performance at >50k rows.
+* ⚖️ **Neutral:** Minor migration if "a single file" is ever requested.
 
 ## 6. Consequences
 
-* ✅ **Positives:** El vault sigue siendo una carpeta; el wizard solo crea `.tepochcalli/db/`; borrar el índice es `rm -rf` sin efectos secundarios.
-* ⚠️ **Negatives / Risks:** Crecimiento de disco con el corpus (se presupuesta en docs/TRD.md); dos instancias de Obsidian/OpenCode sobre el mismo vault concurrentemente podrían escribir el índice a la vez → mitigación: el delta solo lo dispara `index_refresh()` (única ventana de escritura, ADR-005).
-* ⚖️ **Neutral:** Estrategia de gitignore para `db/` definida en specs/spec-vault-structure.md.
+* ✅ **Positives:** The vault stays a folder; the wizard only creates `.tepochcalli/db/`; deleting the index is `rm -rf` with no side effects.
+* ⚠️ **Negatives / Risks:** Disk growth with the corpus (budgeted in docs/TRD.md); two Obsidian/OpenCode instances over the same vault concurrently could write the index at the same time → mitigation: the delta is triggered only by `index_refresh()` (single write window, ADR-005).
+* ⚖️ **Neutral:** gitignore strategy for `db/` defined in specs/spec-vault-structure.md.
 
 ## 7. Related Decisions
 
-* ADR-001 — CocoIndex escribe en este target.
-* ADR-004 — venv aislado que fija el wheel de lancedb.
-* ADR-005 — `tepochcalli-rag` lee el índice vía la API pública del flow.
+* ADR-001 — CocoIndex writes to this target.
+* ADR-004 — isolated venv that pins the lancedb wheel.
+* ADR-005 — `tepochcalli-rag` reads the index via the flow's public API.
 
 ## 8. Compliance and Review
 
-* **Success metrics:** 0 puertos escuchados atribuibles al vault; índice <2GB en corpus 10k/1k; búsqueda <500ms.
+* **Success metrics:** 0 ports listened on attributable to the vault; index <2GB on a 10k/1k corpus; search <500ms.
 * **Next review date:** 2027-04-21
-* **Revisit triggers:** Necesidad de compartición multi-usuario → reevaluar pgvector/Qdrant; dolores de concurrencia de escritura reales → serializar refresh o migrar target.
+* **Revisit triggers:** Need for multi-user sharing → reevaluate pgvector/Qdrant; real write-concurrency pain → serialize refresh or migrate target.
 
 ---

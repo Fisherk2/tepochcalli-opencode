@@ -1,12 +1,14 @@
-//! Adaptadores `CancelAware*` de I4-I5 y sus sub-hitos (nombre + tiempo real):
-//! corte del tramo 701-1000 que la cabecera de `install_phases` ya anticipaba.
+//! I4-I5 `CancelAware*` adapters and their sub-milestones (name + real time):
+//! cut of the 701-1000 section that the `install_phases` header already
+//! anticipated.
 //!
-//! `CancelAwareProc` convierte el `run_with_timeout` del venv/I5 en
-//! `run_cancellable` y nombra sus sub-hitos en la barra; el gate de I5 añade
-//! una pequeña máquina de estados alimentada por señales REALES del hijo.
+//! `CancelAwareProc` converts venv/I5's `run_with_timeout` to
+//! `run_cancellable` and names its sub-milestones in the bar; the I5 gate
+//! adds a small state machine powered by REAL signals from the child.
 //!
-//! Umbral 501-700 justificado: adaptadores + máquina de estados del gate
-//! en un solo tema, con sus tests; partirlo es la deuda anotada de S4.
+//! 501-700 threshold justified: adapters + gate state machine in a
+//! single topic, with its tests; splitting it is the recorded debt of
+//! S4.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -21,10 +23,11 @@ use tepochcalli::ports::{
     LiveOutput,
 };
 
-/// El sidecar de I5 vive en `application::phase7`, que no recibe token:
-/// este adaptador hace que su `run_with_timeout` honre el token compartido
-/// sin cambiar la firma pública de esa fase (ni la del puerto). Además nombra
-/// los sub-hitos del venv/I5 (nombre + tiempo real) en la barra activa.
+/// The I5 sidecar lives in `application::phase7`, which does not receive a
+/// token: this adapter causes its `run_with_timeout` to honor the shared
+/// token without changing the public signature of that phase (nor that of the
+/// port). It also names the venv/I5 sub-milestones (name + real time) in the
+/// active bar.
 pub(crate) struct CancelAwareProc<'a> {
     pub(crate) inner: &'a dyn CommandRunner,
     pub(crate) cancel: &'a CancelToken,
@@ -58,15 +61,17 @@ impl CommandRunner for CancelAwareProc<'_> {
             Milestone::Plain => spawn(),
             Milestone::Label(label) => staged(label, spawn),
             Milestone::Gate => {
-                // El probe de metadatos y el gate cancelable llegan aquí por el
-                // default del puerto (`run_cancellable` → `run_with_timeout`).
+                // The metadata probe and the cancelable gate arrive here
+                // because of the port default (`run_cancellable` →
+                // `run_with_timeout`).
                 self.run_gate(spawn)
             }
         }
     }
 }
 
-/// Sub-hitos del venv/I5: el MISMO nombre en la barra, en el log y en el cierre.
+/// Venv/I5 sub-milestones: the SAME name in the bar, in the log and in the
+/// closure.
 const CREATING_PYTHON: &str = "Creating Python environment";
 const INSTALLING_PACKAGES: &str = "Installing packages";
 const CHECKING_IMPORTS: &str = "Checking imports";
@@ -76,22 +81,31 @@ const LOADING_MODEL: &str = "Loading model";
 const WRITING_MODEL_FILES: &str = "Writing model files";
 const INDEXING_VAULT: &str = "Indexing vault";
 
-/// Cómo se instrumenta un spawn del venv.
+/// How to implement a venv spawn.
 enum Milestone {
-    /// Un `✔ label` al terminar bien el comando.
+    /// A `✔ label` upon successful completion of
+    /// the command.
     Label(&'static str),
-    /// Gate `embed-check`: import → descarga → carga → escritura.
+    /// Gate `embed-check`: import → download → load → write.
     Gate,
-    /// Sin sub-hito propio (`uv --version`, probe de metadatos, …).
+    /// Without its own sub-milestone (`uv --version`, metadata
+    /// probe, ...).
     Plain,
 }
 
-/// Sub-hito por argv: I4 (`uv python`/`venv`) e I5 (`sync` + import check,
-/// gate y sidecar). Cualquier otro spawn queda en `Plain` (sin etiqueta falsa).
+/// Sub-milestone by argv: I4 (`uv python`/`venv`) and I5 (`sync` + import
+/// check, gate and sidecar). Any other spawn remains in `Plain` (no false tag).
 fn step_for(args: &[&str]) -> Milestone {
+    // `-P` before `-m`/`-c` keeps the vault cwd out of `sys.path`; milestone
+    // on the interpreter flag that follows it.
+    let args = match args.first().copied() {
+        Some("-P") => args.get(1..).unwrap_or_default(),
+        _ => args,
+    };
     match args.first().copied() {
-        // `uv python install` baja el CPython; `uv venv` es su cierre (mismo
-        // hito, sin duplicar el ✔: sólo se etiqueta el primero).
+        // `uv python install` lowers CPython; `uv venv` is its closure (same
+        // milestone, without duplicating the ✔: only the first one is
+        // tagged).
         Some("python") => Milestone::Label(CREATING_PYTHON),
         Some("sync") => Milestone::Label(INSTALLING_PACKAGES),
         Some("-c") => Milestone::Label(CHECKING_IMPORTS),
@@ -101,7 +115,8 @@ fn step_for(args: &[&str]) -> Milestone {
     }
 }
 
-/// Cierra un sub-hito simple con su tiempo real; sin salida viva va como texto.
+/// Closes a simple sub-milestone with its current time; without live output it
+/// goes as text.
 fn staged<F>(label: &'static str, run: F) -> Result<CommandOutput, WizardError>
 where
     F: FnOnce() -> Result<CommandOutput, WizardError>,
@@ -125,14 +140,17 @@ where
     out
 }
 
-/// Silencio de tqdm que cierra la descarga (después solo queda cargar y guardar).
+/// Silence from tqdm that closes the download (then all that remains is to load
+/// and save).
 const GATE_QUIET: Duration = Duration::from_secs(3);
 const GATE_TICK: Duration = Duration::from_millis(250);
-/// Sin señal del hijo durante este plazo, el monitor deja un heartbeat en
-/// el log (S2): un import frío en fuseblk no debe parecer un cuelgue mudo.
+/// With no signal from the child during this period, the monitor leaves a
+/// heartbeat in the log (S2): a cold import in fuseblk should not look
+/// like a silent hang.
 const GATE_HEARTBEAT: Duration = Duration::from_secs(60);
 
-/// Estado del gate: hito en curso y última señal de progreso.
+/// Gate status: milestone in progress and last sign of
+/// progress.
 struct GateState {
     label: Option<&'static str>,
     since: Instant,
@@ -140,8 +158,9 @@ struct GateState {
     heartbeat_at: Instant,
 }
 
-/// ¿Toca heartbeat? Sub-hito activo sin cambio desde `since` y sin
-/// heartbeat desde `heartbeat_at`, ambos hace más de [`GATE_HEARTBEAT`].
+/// Does it play heartbeat? Active sub-milestone without change since
+/// `since` and without heartbeat since `heartbeat_at`, both ago more
+/// than [`GATE_HEARTBEAT`].
 fn heartbeat_due(
     label: Option<&'static str>,
     since: Instant,
@@ -153,10 +172,11 @@ fn heartbeat_due(
         && now.duration_since(heartbeat_at) > GATE_HEARTBEAT
 }
 
-/// Sub-hitos del gate derivados de señales REALES del hijo: la primera línea
-/// tqdm cierra el import, tres segundos sin tqdm cierran la descarga y el
-/// staging no vacío (`.model-staging-*`, `model_store.ensure_local_model`)
-/// marca la escritura del snapshot. Sin señal no se inventa un hito.
+/// Sub-milestones of the gate derived from REAL signals from the child: the
+/// first line tqdm closes the import, three seconds without tqdm closes the
+/// download and the non-empty staging (`.model-staging-*`,
+/// `model_store.ensure_local_model`) marks the writing of the snapshot.
+/// Without a sign, a milestone cannot be invented.
 struct GateStages {
     inner: Arc<dyn LiveOutput>,
     models: PathBuf,
@@ -185,7 +205,8 @@ impl GateStages {
     }
 
     fn start(inner: Arc<dyn LiveOutput>, vault: &Path) -> Arc<Self> {
-        // `models/` es el mismo `HF_HOME` que pasa `flow_cli` al hijo.
+        // `models/` is the same `HF_HOME` that passes `flow_cli` to
+        // the child.
         let this = Arc::new(Self::new(inner, vault.join(RUNTIME_DIR).join("models")));
         let weak = Arc::downgrade(&this);
         let handle = std::thread::spawn(move || loop {
@@ -202,7 +223,7 @@ impl GateStages {
         this
     }
 
-    /// Transiciones por tiempo/estado del staging (corre en el monitor).
+    /// Transitions by time/staging status (runs on the monitor).
     fn tick(&self) {
         let writing = staging_has_files(&self.models);
         let Ok(mut state) = self.state.lock() else {
@@ -232,7 +253,8 @@ impl GateStages {
         }
     }
 
-    /// Cierre del gate con éxito: emite el ✔ del hito en curso y para el monitor.
+    /// Successful gate closing: issues the ✔ of the milestone in progress and
+    /// stops the monitor.
     fn complete(&self) {
         self.stop_monitor();
         if let Ok(mut state) = self.state.lock() {
@@ -240,8 +262,8 @@ impl GateStages {
         }
     }
 
-    /// Camino de error (timeout/cancel/fallo): deja en el log cuánto tiempo
-    /// llevaba el sub-hito activo antes de morir, en vez de callar (S2).
+    /// Error path (timeout/cancel/failure): leaves in the log how long the
+    /// sub-milestone was active before dying, instead of being silent (S2).
     fn log_abandoned(&self) {
         self.stop_monitor();
         if let Ok(state) = self.state.lock() {
@@ -266,7 +288,8 @@ impl GateStages {
 
 impl Drop for GateStages {
     fn drop(&mut self) {
-        // Fallo o cancelación: el hito a medias NO se da por completado.
+        // Failure or Cancellation: The halfway milestone is NOT
+        // considered completed.
         self.stop_monitor();
         self.inner.stage(None);
     }
@@ -277,7 +300,8 @@ impl LiveOutput for GateStages {
         self.inner.log(line);
     }
 
-    /// S2: la línea completa del hijo cruza el gate sin truncar (archivo).
+    /// S2: the entire child line crosses the gate without truncating
+    /// (file).
     fn log_full(&self, full: &str) {
         self.inner.log_full(full);
     }
@@ -309,7 +333,8 @@ impl LiveOutput for GateStages {
     }
 }
 
-/// Cierra el hito en curso y arranca el siguiente.
+/// Closes the current milestone and starts the
+/// next one.
 fn advance(live: &dyn LiveOutput, state: &mut GateState, label: &'static str) {
     finish(live, state);
     state.label = Some(label);
@@ -319,15 +344,16 @@ fn advance(live: &dyn LiveOutput, state: &mut GateState, label: &'static str) {
     live.log(&format!("gate substep started: {label}"));
 }
 
-/// Cierra el hito en curso con su tiempo real; sin hito, no-op.
+/// Closes the current milestone with its real time; no
+/// milestone, no-op.
 fn finish(live: &dyn LiveOutput, state: &mut GateState) {
     if let Some(label) = state.label.take() {
         live.milestone(label, state.since.elapsed());
     }
 }
 
-/// `true` si `model_store` ya está escribiendo el snapshot: un staging
-/// `.model-staging-*` con ficheros (vacío durante la descarga, que va a `.cache`).
+/// `true` if `model_store` is already writing the snapshot: a staging
+/// `.model-staging-*` with files (empty during download, which goes to `.cache`).
 fn staging_has_files(models: &Path) -> bool {
     let Ok(entries) = std::fs::read_dir(models) else {
         return false;
@@ -342,7 +368,8 @@ fn staging_has_files(models: &Path) -> bool {
 }
 
 impl CancelAwareProc<'_> {
-    /// Corre el gate bajo la máquina de sub-hitos y restaura la salida viva.
+    /// Runs the gate under the sub-milestone machine and restores the live
+    /// output.
     fn run_gate(
         &self,
         spawn: impl FnOnce() -> Result<CommandOutput, WizardError>,
@@ -376,9 +403,9 @@ impl CancelAwareProc<'_> {
     }
 }
 
-/// Lo mismo para el puerto HTTP: `run_phase4` pide `&dyn HttpClient` y llama
-/// a `download`; aquí se enruta a `download_cancellable` sin tocar
-/// `application::installer` ni la firma del puerto.
+/// Same for the HTTP port: `run_phase4` asks for `&dyn HttpClient` and calls
+/// `download`; here it is routed to `download_cancellable` without touching
+/// `application::installer` or the port signing.
 pub(crate) struct CancelAwareHttp<'a> {
     pub(crate) inner: &'a dyn HttpClient,
     pub(crate) cancel: &'a CancelToken,
@@ -405,7 +432,7 @@ mod tests {
 
     use tepochcalli::ports::milestone_line;
 
-    /// Runner silencioso: los sub-hitos no dependen de un hijo real.
+    /// Silent runner: sub-milestones do not depend on a real child.
     struct SilentRunner;
 
     impl CommandRunner for SilentRunner {
@@ -424,7 +451,7 @@ mod tests {
         }
     }
 
-    /// Salida viva de test: guarda sub-hitos y líneas en vivo.
+    /// Test live output: stores sub-milestones and live lines.
     #[derive(Default)]
     struct Collector {
         milestones: Mutex<Vec<String>>,
@@ -434,7 +461,7 @@ mod tests {
 
     impl LiveOutput for Collector {
         fn log(&self, line: &str) {
-            self.logs.lock().expect("líneas").push(line.to_string());
+            self.logs.lock().expect("lines").push(line.to_string());
         }
         fn progress(&self, line: &str) {
             self.progress
@@ -456,7 +483,7 @@ mod tests {
     }
 
     fn stage_of(stages: &GateStages) -> Option<&'static str> {
-        stages.state.lock().expect("estado del gate").label
+        stages.state.lock().expect("gate state").label
     }
 
     #[test]
@@ -486,6 +513,30 @@ mod tests {
             step_for(&["-m", "tepochcalli_flow", "probe-custom-code"]),
             Milestone::Plain
         ));
+        // `-P` prefix keeps the same milestones.
+        assert!(matches!(
+            step_for(&["-P", "-c", "import torch"]),
+            Milestone::Label(CHECKING_IMPORTS)
+        ));
+        assert!(matches!(
+            step_for(&[
+                "-P",
+                "-m",
+                "tepochcalli_flow",
+                "embed-check",
+                "--model",
+                "m"
+            ]),
+            Milestone::Gate
+        ));
+        assert!(matches!(
+            step_for(&["-P", "-m", "tepochcalli_flow", "refresh"]),
+            Milestone::Label(INDEXING_VAULT)
+        ));
+        assert!(matches!(
+            step_for(&["-P", "-m", "tepochcalli_flow", "probe-custom-code"]),
+            Milestone::Plain
+        ));
     }
 
     #[test]
@@ -509,16 +560,16 @@ mod tests {
         set_live_output(None);
         assert!(out.is_ok());
         let milestones = sink.milestones.lock().expect("sub-hitos");
-        assert_eq!(milestones.len(), 1, "un ✔ por comando: {milestones:?}");
+        assert_eq!(milestones.len(), 1, "one ✔ per command: {milestones:?}");
         assert!(
             milestones[0].starts_with("✔ Creating Python environment ("),
-            "nombre y tiempo reales: {milestones:?}"
+            "real name and time: {milestones:?}"
         );
     }
 
     #[test]
     fn el_gate_avanza_import_descarga_carga_escritura_con_senales_reales() {
-        let models = tempfile::tempdir().expect("tempdir de modelos");
+        let models = tempfile::tempdir().expect("models tempdir");
         let sink = collector();
         let stages = GateStages::new(
             Arc::clone(&sink) as Arc<dyn LiveOutput>,
@@ -530,12 +581,12 @@ mod tests {
         assert_eq!(
             stage_of(&stages),
             Some(DOWNLOADING_MODEL),
-            "la primera línea tqdm cierra el import"
+            "the first tqdm line closes the import"
         );
 
         stages.state.lock().expect("estado").progress_at = Instant::now() - Duration::from_secs(4);
         stages.tick();
-        assert_eq!(stage_of(&stages), Some(LOADING_MODEL), "sin tqdm ⇒ carga");
+        assert_eq!(stage_of(&stages), Some(LOADING_MODEL), "no tqdm ⇒ loading");
 
         let staging = models.path().join(".model-staging-test");
         std::fs::create_dir_all(&staging).expect("staging");
@@ -544,12 +595,12 @@ mod tests {
         assert_eq!(
             stage_of(&stages),
             Some(WRITING_MODEL_FILES),
-            "el staging con ficheros es la escritura"
+            "the staging with files is the write"
         );
 
         std::fs::remove_dir_all(&staging).expect("rename simulado");
         stages.tick();
-        assert_eq!(stage_of(&stages), None, "publicado: la escritura cierra");
+        assert_eq!(stage_of(&stages), None, "published: the write closes");
 
         let milestones = sink.milestones.lock().expect("sub-hitos");
         let labels: Vec<&str> = milestones
@@ -564,21 +615,21 @@ mod tests {
                 "✔ Loading model",
                 "✔ Writing model files"
             ],
-            "cada sub-hito una vez y en orden"
+            "each sub-milestone once and in order"
         );
     }
 
-    /// S2: cada sub-hito deja su línea de arranque en el log (no solo el ✔).
+    /// S2: each sub-milestone leaves its startup line in the log (not only the ✔).
     #[test]
     fn el_gate_deja_linea_de_arranque_por_sub_hito() {
-        let models = tempfile::tempdir().expect("tempdir de modelos");
+        let models = tempfile::tempdir().expect("models tempdir");
         let sink = collector();
         let stages = GateStages::new(
             Arc::clone(&sink) as Arc<dyn LiveOutput>,
             models.path().to_path_buf(),
         );
         stages.progress("model.safetensors:  10%|█ | 1/10 [00:01<00:09]");
-        let logs = sink.logs.lock().expect("líneas");
+        let logs = sink.logs.lock().expect("lines");
         assert!(
             logs.contains(&format!("gate substep started: {IMPORTING_STACK}")),
             "{logs:?}"
@@ -589,7 +640,7 @@ mod tests {
         );
     }
 
-    /// S2: el heartbeat solo vence tras >60 s en el mismo sub-hito.
+    /// S2: the heartbeat only expires after >60 s on the same sub-milestone.
     #[test]
     fn el_heartbeat_vence_tras_60s_sin_cambio_de_sub_hito() {
         let now = Instant::now();
@@ -615,10 +666,10 @@ mod tests {
         assert!(!heartbeat_due(None, minute_ago, minute_ago, now));
     }
 
-    /// S2: al morir el gate, el log dice en qué sub-hito y desde cuándo.
+    /// S2: upon the gate dying, the log says on which sub-milestone and since when.
     #[test]
     fn el_gate_abandonado_deja_el_tiempo_en_el_sub_hito() {
-        let models = tempfile::tempdir().expect("tempdir de modelos");
+        let models = tempfile::tempdir().expect("models tempdir");
         let sink = collector();
         let stages = GateStages::new(
             Arc::clone(&sink) as Arc<dyn LiveOutput>,
@@ -626,8 +677,8 @@ mod tests {
         );
         stages.state.lock().expect("estado").since = Instant::now() - Duration::from_secs(125);
         stages.log_abandoned();
-        let logs = sink.logs.lock().expect("líneas");
-        let last = logs.last().expect("línea de abandono");
+        let logs = sink.logs.lock().expect("lines");
+        let last = logs.last().expect("abandonment line");
         assert!(last.contains(IMPORTING_STACK), "{last}");
         assert!(last.contains("125s elapsed"), "{last}");
     }

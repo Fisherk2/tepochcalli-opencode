@@ -1,8 +1,8 @@
-"""Tepochcalli MCP server: `tepochcalli-rag`, la capa de comunicación (Phase 2).
+"""Tepochcalli MCP server: `tepochcalli-rag`, the communication layer (Phase 2).
 
-Proceso stdio local que expone las 4 tools con contrato congelado
-(specs/spec-mcp-server.md): `search`, `index_refresh`, `add_source` y
-`rag_status` (ADR-005: la frontera ports/adapters entre harness y motor).
+Local stdio process exposing the 4 tools with a frozen contract
+(specs/spec-mcp-server.md): `search`, `index_refresh`, `add_source` and
+`rag_status` (ADR-005: the ports/adapters boundary between harness and engine).
 """
 
 from tepochcalli_flow.version import payload_version

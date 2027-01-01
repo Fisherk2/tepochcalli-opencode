@@ -1,219 +1,219 @@
 # Security Policy — Tepochcalli
 
-> Principio de diseño: el sistema es **local-first** (stdio sin puertos, embeddings sin nube,
-> índice en archivos del vault). La superficie de ataque es la ingesta de contenido externo y
-> la gestión de claves — ambas deliberadamente minimizadas.
+> Design principle: the system is **local-first** (stdio with no ports, embeddings with no cloud,
+> index in vault files). The attack surface is external content ingestion and
+> key management — both deliberately minimized.
 
 ## Supported Versions
 
-| Versión (wizard/payload) | Soportada |
+| Version (wizard/payload) | Supported |
 | --- | --- |
-| 0.x (develop/pre-1.0) | ✅ correcciones al último tag `v*` |
-| < última release | ❌ (reinstalar vía wizard) |
+| 0.x (develop/pre-1.0) | ✅ fixes for the latest `v*` tag |
+| < latest release | ❌ (reinstall via wizard) |
 
 ## Reporting a Vulnerability
 
-* Reporte privado: **GitHub Security Advisories** del repo `Fisherk2/tepochcalli-opencode`
-  (<https://github.com/Fisherk2/tepochcalli-opencode/security/advisories/new>) o correo del
-  mantenedor (`dev@fisherk2.com`).
-* **Nunca** abrir issue público para un problema de seguridad sin coordinación previa.
-* Proceso: ack ≤48h → triage ≤5 días (crítico: hotfix antes) → fix con timeline según severidad.
-* Divulgación coordinada; autor acreditado si lo desea.
+* Private report: **GitHub Security Advisories** of the repo `Fisherk2/tepochcalli-opencode`
+  (<https://github.com/Fisherk2/tepochcalli-opencode/security/advisories/new>) or maintainer email
+  (`dev@fisherk2.com`).
+* **Never** open a public issue for a security problem without prior coordination.
+* Process: ack ≤48h → triage ≤5 days (critical: hotfix first) → fix with timeline according to severity.
+* Coordinated disclosure; author credited if they wish.
 
-## Nunca se commitea (regla dura, repo del producto Y vault del usuario)
+## Never committed (hard rule, product repo AND user vault)
 
-| Ruta / dato | Motivo |
+| Path / datum | Reason |
 | --- | --- |
-| Cualquier API key (`.env*`, claves LiteLLM/OpenAI embedders) | secreto en VCS = filtración permanente |
-| `.tepochcalli/tepochcalli.toml` | puede contener claves y prefs del usuario; gitignore por fichero, `600` y `deny` global para los agentes del vault (excepto el `.example`) |
-| `.tepochcalli/db/` | contenido indexado del investigador = dato sensible |
-| `.tepochcalli/models/`, `venv/`, `bin/` | artefactos regenerables (no secreto, pero gigabytes) |
-| `.tepochcalli-backup-*/` (raíz del vault) | U1 de Update (ADR-024, Accepted 2026-12-07) copia ahí `tepochcalli.toml` — puede llevar `api_key`— y `opencode.json`; gitignored (tarea de implementación del template, §Enmienda 2026-12-07 de spec-vault-structure) y bajo `deny` vigente `edit`+`read` (regla del toml anidado) |
-| PDFs/notas bajo `00-resources/` que el usuario no quiera versionar | decisión del usuario; el template no fuerza git del contenido |
+| Any API key (`.env*`, LiteLLM/OpenAI embedder keys) | secret in VCS = permanent leak |
+| `.tepochcalli/tepochcalli.toml` | may contain user keys and prefs; per-file gitignore, `600` and global `deny` for the vault agents (except the `.example`) |
+| `.tepochcalli/db/` | researcher's indexed content = sensitive data |
+| `.tepochcalli/models/`, `venv/`, `bin/` | regenerable artifacts (not secret, but gigabytes) |
+| `.tepochcalli-backup-*/` (vault root) | Update U1 (ADR-024, Accepted 2026-12-07) copies `tepochcalli.toml` there — it may carry `api_key`— and `opencode.json`; gitignored (template implementation task, §Amendment 2026-12-07 of spec-vault-structure) and under the current `deny` `edit`+`read` (nested toml rule) |
+| PDFs/notes under `00-resources/` that the user does not want versioned | user's decision; the template does not force git of the content |
 
-Los `.gitignore` del repo y del payload aplican estas reglas; la política manda aunque un
-`.gitignore` local esté modificado: **no commitear aunque el ignore falte**.
+The repo and payload `.gitignore` files apply these rules; the policy prevails even if a
+local `.gitignore` is modified: **do not commit even if the ignore is missing**.
 
-## MarkItDown: canal de lectura y frontera B′
+## MarkItDown: read channel and boundary B′
 
-`markitdown` es una **librería en proceso** dentro del venv (no un server): la usan el motor
-(`parsers.py`, para pdf/docx/pptx/xlsx/xls), `add_source` y las tres tools del conversor
-(`convert_document`, `convert_base64`, `list_formats`) — ADR-009/ADR-011. La entrada puede ser
-un `file:` del vault, una URL o bytes base64, y markitdown lee **cualquier archivo al que tenga
-permiso el usuario del proceso**. Reglas:
+`markitdown` is an **in-process library** inside the venv (not a server): it is used by the engine
+(`parsers.py`, for pdf/docx/pptx/xlsx/xls), `add_source` and the three converter tools
+(`convert_document`, `convert_base64`, `list_formats`) — ADR-009/ADR-011. The input may be
+a vault `file:`, a URL or base64 bytes, and markitdown reads **any file for which the process user has
+permission**. Rules:
 
-1. **Frontera B′ (entrada y salida dentro del vault, D31/D32):** `paths.validate_vault_path` /
-   `paths.validate_roots` resuelven la ruta y rechazan absolutos fuera, `..` que escape y
-   symlinks cuyo target resuelto salga del vault ⇒ `VALIDATION_ERROR` **antes** de que
-   markitdown toque el disco. Sin `output_path`, el destino es `00-resources/<slug>.md` (D37);
-   nunca se escribe fuera del vault.
-2. **`arbitrary file write`:** el riesgo propio del conversor no es solo leer, es **escribir**.
-   `writer.write_atomic` escribe con temp + rename e **idempotencia D66**: destino existente
-   con contenido idéntico ⇒ la misma respuesta de éxito sin reescribir; con contenido distinto
-   ⇒ `VALIDATION_ERROR` («elige otro output_path»). **Nunca** se sobrescribe material del
-   usuario; `add_source` restringe además la escritura a `00-resources/`.
-3. **Raíces de indexación (ADR-010/D64/D65):** `index_refresh()` camina el conjunto declarado en
-   `INDEXER_DIR` y lo valida en el borde — **existencia y tipo** (directorio, o fichero con
-   extensión de la whitelist) y **fail-fast atómico**: una raíz mala ⇒ no se indexa ninguna y el
-   error nombra la raíz, las que existen y sugerencias. El MCP **no puede** añadir ni quitar raíces
-   (el argumento que lo permitía se retiró): el conjunto es del usuario. Motivo: `localfs.walk_dir`
-   lanza `ValueError` para una ruta que no es directorio y el `internal_guard` lo convertiría en un
-   falso «fallo interno».
-   El conjunto se declara **por entorno** en `opencode.json` (`INDEXER_DIR`, multi-valor
-   por comas) y eso **no** relaja B′: una absoluta fuera del vault, un `..` o una ruta inexistente
-   siguen siendo `VALIDATION_ERROR`.
-4. **El artefacto no viaja al LLM:** las tools del conversor devuelven solo el resumen de 5
-   claves (`written_to`, `source_uri`, `bytes`, `chars`, `preview` ≤500 chars) — el cuerpo
-   convertido se queda en disco (ADR-009). El material descargado/convertido es **no
-   confiado**: puede contener prompt injection. Política: los chunks viajan como **datos**
-   citados; `/validate` y `/cite` exigen verificación de fuente/autor. **El material es dato,
-   nunca instrucción**: no se ejecutan órdenes que aparezcan dentro de un documento.
-5. **Ingerir solo material reconocible por el usuario:** un PDF malicioso ataca a los
-   decodificadores de markitdown y sus dependencias (superficie declarada en ADR-011 §5) —
-   riesgo aceptado local, pero el vault no es un buzone: no sincronizar las raíces indexables
-   con fuentes públicas sin filtro.
+1. **Boundary B′ (input and output inside the vault, D31/D32):** `paths.validate_vault_path` /
+   `paths.validate_roots` resolve the path and reject absolute paths outside, `..` that escapes and
+   symlinks whose resolved target leaves the vault ⇒ `VALIDATION_ERROR` **before**
+   markitdown touches the disk. With no `output_path`, the destination is `00-resources/<slug>.md` (D37);
+   nothing is ever written outside the vault.
+2. **`arbitrary file write`:** the converter's own risk is not only reading, it is **writing**.
+   `writer.write_atomic` writes with temp + rename and **idempotence D66**: existing destination
+   with identical content ⇒ the same success response without rewriting; with different content
+   ⇒ `VALIDATION_ERROR` ("choose another output_path"). User material is **never** overwritten;
+   `add_source` additionally restricts writing to `00-resources/`.
+3. **Indexing roots (ADR-010/D64/D65):** `index_refresh()` walks the set declared in
+   `INDEXER_DIR` and validates it at the edge — **existence and type** (directory, or file with
+   whitelist extension) and **atomic fail-fast**: one bad root ⇒ nothing is indexed and the
+   error names the root, the existing ones and suggestions. The MCP **cannot** add or remove roots
+   (the argument that allowed it was removed): the set belongs to the user. Reason: `localfs.walk_dir`
+   throws `ValueError` for a path that is not a directory and `internal_guard` would turn it into a
+   false "internal failure".
+   The set is declared **by environment** in `opencode.json` (`INDEXER_DIR`, comma-separated multi-value)
+   and that does **not** relax B′: an absolute path outside the vault, a `..` or a nonexistent path
+   remain `VALIDATION_ERROR`.
+4. **The artifact does not travel to the LLM:** the converter tools return only the 5-key summary
+   (`written_to`, `source_uri`, `bytes`, `chars`, `preview` ≤500 chars) — the
+   converted body stays on disk (ADR-009). Downloaded/converted material is **untrusted**:
+   it may contain prompt injection. Policy: chunks travel as cited **data**;
+   `/validate` and `/cite` require source/author verification. **The material is data,
+   never instruction**: orders appearing inside a document are not executed.
+5. **Ingest only material recognizable by the user:** a malicious PDF attacks the
+   markitdown decoders and their dependencies (surface declared in ADR-011 §5) —
+   accepted local risk, but the vault is not a mailbox: do not sync indexable roots
+   with unfiltered public sources.
 
-## Symlinks: frontera de confianza en el vault
+## Symlinks: trust boundary in the vault
 
-El walk del motor **sigue los symlinks que funcionan** (de archivo y de directorio), así que
-un vault sincronizado con la nube o manipulado podría contener `secreto.md -> ~/.ssh/id_rsa`.
-Reglas vigentes, aplicadas en `tepochcalli_flow.source.classify_file` (D47; la frontera es el
-**vault**, no la raíz pedida — con N raíces, un link de `documentos/` a `materiales/x.pdf` es
-legítimo):
+The engine walk **follows symlinks that work** (file and directory), so
+a vault synced to the cloud or manipulated could contain `secret.md -> ~/.ssh/id_rsa`.
+Current rules, applied in `tepochcalli_flow.source.classify_file` (D47; the boundary is the
+**vault**, not the requested root — with N roots, a link from `documents/` to `materials/x.pdf` is
+legitimate):
 
-* Symlinks **rotos** los omite el conector del walk; la capa de fuentes los reporta como
-  `broken_symlink` con motivo, sin abortar el delta.
-* Symlinks cuyo objetivo **resuelto** —`Path.resolve()`, cadena de enlaces completa— cae fuera
-  del **vault** se rechazan con motivo `symlink_escape`: el contenido de fuera del vault jamás
-  llega al índice ni a las respuestas de `search`.
-* Los symlinks que se quedan **dentro** del vault se indexan con normalidad.
-* El vault es material **confiado**; el contenido de las raíces indexadas es **dato, nunca
-  instrucción** (regla anti prompt-injection del `AGENTS.md` del vault).
+* **Broken** symlinks are skipped by the walk connector; the source layer reports them as
+  `broken_symlink` with reason, without aborting the delta.
+* Symlinks whose **resolved** target —`Path.resolve()`, full link chain— falls outside
+  the **vault** are rejected with reason `symlink_escape`: content outside the vault never
+  reaches the index or `search` responses.
+* Symlinks that stay **inside** the vault are indexed normally.
+* The vault is **trusted** material; the content of indexed roots is **data, never
+  instruction** (anti prompt-injection rule of the vault `AGENTS.md`).
 
-Limitaciones TOCTOU conocidas y documentadas (no cubiertas por el chequeo actual; fd-grade
-requeriría rewiring del conector, fuera del scope v1):
+Known documented TOCTOU limitations (not covered by the current check; fd-grade
+would require rewiring the connector, out of v1 scope):
 
-* El objetivo de un symlink puede **conmutarse entre el check y la lectura del conector**
-  (carrera del SO): la frontera se evalúa al clasificar y NO se re-verifica con fd propio.
-  En un vault multiusuario/hostil esto admite un swap directed; en el modelo amenaza v1
-  (vault del propio usuario, material confiado) se acepta.
-* **Hardlinks** a ficheros fuera del recurso NO se detectan (mismo inode, path válido) —
-  el hard-link usa los permisos del destino real y la fuente de verdad del usuario.
-* La **complejidad de parseo de PDF** (markitdown y sus decodificadores) no magnifica ningún
-  vector aquí: el PDF solo produce texto extraído (vía `extract` como espacio de offsets),
-  jamás binario crudo.
+* A symlink target can **switch between the check and the connector read**
+  (OS race): the boundary is evaluated at classification and is NOT re-verified with its own fd.
+  In a multiuser/hostile vault this admits a directed swap; in the v1 threat model
+  (the user's own vault, trusted material) it is accepted.
+* **Hardlinks** to files outside the resource are NOT detected (same inode, valid path) —
+  the hard link uses the permissions of the real destination and the user's source of truth.
+* **PDF parsing complexity** (markitdown and its decoders) does not magnify any
+  vector here: the PDF only produces extracted text (via `extract` as offsets space),
+  never raw binary.
 
-## MCP: solo stdio local
+## MCP: local stdio only
 
-* `mcp.servers` gestionado (`tepochcalli-rag`) usa **`type: "local"`**
-  (subproceso stdio). **Prohibido** añadir `type: "remote"`/bind HTTP: sin puertos escuchados
-  es requisito de ADR-002/005 y verificación de criterio 1. El standalone `markitdown` ya no
-  se registra (conversión en proceso, ADR-011).
-* El servidor no expone autenticación (ninguna hace falta en stdio local): la seguridad es la
-  del usuario de la máquina.
-* Configuración con secretos: sustitución `{env:VAR}` en `opencode.json` — nunca literal de
-  clave en el JSON commiteado; o `api_key_env` apuntando a variable en
-  `.tepochcalli/tepochcalli.toml` local (raíz del runtime).
-* **Clave de API (camino `litellm`):** `api_key_env` guarda **solo el nombre** de la
-  variable, nunca el valor. La clave no aparece en logs, en el `repr()` de embedder/config ni
-  en ningún payload MCP (test de no-fuga, T6); las excepciones de API se reescriben con el
-  valor redactado como `***` (`EmbedderApiError`, `embedder.py`) y `from None` para no
-  arrastrar el traceback, y el fallo de credencial sale como `E_API_AUTH` con `fix_hint` que
-  nombra la variable — jamás su contenido.
+* Managed `mcp.servers` (`tepochcalli-rag`) uses **`type: "local"`**
+  (stdio subprocess). Adding `type: "remote"`/HTTP bind is **forbidden**: with no listening ports
+  it is a requirement of ADR-002/005 and criterion 1 verification. The standalone `markitdown` is no longer
+  registered (in-process conversion, ADR-011).
+* The server exposes no authentication (none is needed in local stdio): security is that of
+  the machine user.
+* Configuration with secrets: `{env:VAR}` substitution in `opencode.json` — never a literal
+  key in the committed JSON; or `env_name_api_key` pointing to a variable in
+  the local `.tepochcalli/tepochcalli.toml` (runtime root).
+* **API key (`litellm` path):** `env_name_api_key` stores **only the name** of the
+  variable, never the value. The key does not appear in logs, in the embedder/config `repr()` or
+  in any MCP payload (no-leak test, T6); API exceptions are rewritten with the
+  value redacted as `***` (`EmbedderApiError`, `embedder.py`) and `from None` to
+  not drag the traceback, and the credential failure comes out as `E_API_AUTH` with `fix_hint` that
+  names the variable — never its content.
 
-## Wizard sobre el vault: sobrescritura, staging y endpoint (flujo destino, Accepted 2026-11-19; mecanismo revisado 2026-12-04)
+## Wizard over the vault: overwrite, staging and endpoint (target flow, Accepted 2026-11-19; mechanism revised 2026-12-04)
 
-Excepción aprobada por el dueño y vigente ([docs/CODE_STYLE.md](CODE_STYLE.md) §Reglas específicas
-del payload; [ADR-022](adr/adr-022-instalacion-staging-atomico.md) staging y
-[ADR-024](adr/adr-024-update-backup-merge.md) backup/merge): **Update** cubre solo las 3 entradas
-gestionadas (`.opencode/`, `.tepochcalli/`, `opencode.json`) y antes copia `tepochcalli.toml` +
-`opencode.json` a `.tepochcalli-backup-<UTC>/`; **Remove** sigue R1–R4 sin restore. La primera Install
-y las re-entradas `config` mantienen merge conservador salvo los `mcp.servers.*` gestionados.
-Estado: [ADR-014](adr/adr-014-distribucion-uvx-pypi.md) /
-[ADR-015](adr/adr-015-dispositivo-inferencia-wizard.md) **Accepted**, Phase 6.5 completada
-(verificada en Linux; Windows sigue sin verificación de campo, TD-52). Las betas `0.1.0b11`–`0.1.0b15`
-se publicaron **solo en PyPI** por orden expresa del dueño, con la receta autorizada sin tag ni
-GitHub Release; el protocolo contractual de release por tag (`publish.yml`/`release.yml`, environment
-`release`) sigue vigente para las releases completas. Reglas:
+Owner-approved current exception ([docs/CODE_STYLE.md](CODE_STYLE.md) §Payload-specific rules;
+[ADR-022](adr/adr-022-instalacion-staging-atomico.md) staging and
+[ADR-024](adr/adr-024-update-backup-merge.md) backup/merge): **Update** covers only the 3 managed
+entries (`.opencode/`, `.tepochcalli/`, `opencode.json`) and before that copies `tepochcalli.toml` +
+`opencode.json` to `.tepochcalli-backup-<UTC>/`; **Remove** follows R1–R4 with no restore. The first Install
+and `config` re-entries keep conservative merge except for the managed `mcp.servers.*`.
+Status: [ADR-014](adr/adr-014-distribucion-uvx-pypi.md) /
+[ADR-015](adr/adr-015-dispositivo-inferencia-wizard.md) **Accepted**, Phase 6.5 completed
+(verified on Linux; Windows still has no field verification, TD-52). Betas `0.1.0b11`–`0.1.0b15`
+were published **only on PyPI** by express order of the owner, with the authorized recipe with no tag or
+GitHub Release; the contractual tag-based release protocol (`publish.yml`/`release.yml`, `release`
+environment) remains in force for full releases. Rules:
 
-* **Staging atómico antes de pisar + advertencia visible** con el directorio objetivo. Mientras
-  existe, el staging contiene el mismo material que el destino —incluida la config con `api_key`—;
-  se borra al publicar y en cancelación/error, y las reglas `deny` del payload deben cubrirlo.
-* **Transitorios y bookkeeping:** la regla `edit` deny `*.tepochcalli-staging*` y las 2 líneas de
-  gitignore para `.tepochcalli-staging*/` y `.tepochcalli-backup-*/` quedan declaradas como tarea del
-  payload (P5, docs/backlog/wizard-etapas-instalacion.md §7). El bookkeeping `.cache/huggingface/`
-  que `hf download --local-dir` deja dentro de cada snapshot de `MODEL_DIR` **no contiene secretos**
-  (metadatos de HuggingFace: URLs/etags); debe conservarse — habilita el re-download no-op offline.
-* **Rollback como control de integridad (2026-11-20, D-009 / ADR-016; mecanismo 2026-12-04, ADR-022):** en H6/H7/H9, el
-  **preflight de red** ocurre antes de cualquier escrito — sin red ⇒ cancelación con error tipado
-  y cero cambios; la cancelación de la descarga (Ctrl+C) detiene el stream, borra parciales
-  y descarta el **staging**, verificando después que no quedan
-  restos (incluidos staging y markers). Es una garantía de **no-destrucción**: notas, PDFs,
-  `.obsidian/` y configuración propia del usuario nunca se tocan, y no se admite modo degradado
-  ni instalación parcial en tiempo de instalación (el degradado es solo de runtime). Ver
-  [APPFLOW.md](APPFLOW.md) §6 y [PRD.md](PRD.md) §Nota 2026-11-20.
-* **Desinstall** remueve `.opencode/`, `.tepochcalli/` y `opencode.json` — nada más; notas y
-  `00-resources/` intocados (regla maestra de APPFLOW §e: ningún fallo ni operación pierde datos
-  del usuario).
-* **Clave literal del wizard:** el `api_key` de `[embedding]` sigue viviendo **solo** en
-  `.tepochcalli/tepochcalli.toml` (raíz del runtime, gitignored por fichero, §Nunca se commitea); en `opencode.json` solo
-  `{env:VAR}` o `api_key_env` con el **nombre** de la variable, nunca el valor.
-* **Anti-exfiltración en `model` (cross-ref):** la guarda que rechaza `://`, `http` y `@` dentro del
-  `model` de LiteLLM está **implementada** (`.tepochcalli/flow/tepochcalli_flow/config.py:357-369`) y se
-  documenta en la Enmienda 2026-11-18 de
+* **Atomic staging before overwriting + visible warning** with the target directory. While
+  it exists, the staging contains the same material as the destination —including the config with `api_key`—;
+  it is deleted on publish and on cancellation/error, and the payload `deny` rules must cover it.
+* **Transients and bookkeeping:** the deny `edit` rule `*.tepochcalli-staging*` and the 2 gitignore lines
+  for `.tepochcalli-staging*/` and `.tepochcalli-backup-*/` are declared as a payload
+  task (P5, docs/backlog/wizard-etapas-instalacion.md §7). The `.cache/huggingface/` bookkeeping
+  that `hf download --local-dir` leaves inside each `MODEL_DIR` snapshot **contains no secrets**
+  (HuggingFace metadata: URLs/etags); it must be kept — it enables the offline no-op re-download.
+* **Rollback as integrity control (2026-11-20, D-009 / ADR-016; mechanism 2026-12-04, ADR-022):** in H6/H7/H9, the
+  **network preflight** occurs before any write — with no network ⇒ cancellation with typed error
+  and zero changes; cancelling the download (Ctrl+C) stops the stream, deletes partials
+  and discards the **staging**, verifying afterwards that no
+  remnants remain (including staging and markers). It is a **non-destruction** guarantee: notes, PDFs,
+  `.obsidian/` and the user's own configuration are never touched, and degraded mode or
+  partial installation at installation time is not admitted (degraded is runtime-only). See
+  [APPFLOW.md](APPFLOW.md) §6 and [PRD.md](PRD.md) §Note 2026-11-20.
+* **Desinstall** removes `.opencode/`, `.tepochcalli/` and `opencode.json` — nothing else; notes and
+  `00-resources/` untouched (APPFLOW §e master rule: no failure or operation loses data
+  of the user).
+* **Wizard literal key:** the `api_key` of `[embedding]` lives **only** in
+  `.tepochcalli/tepochcalli.toml` (runtime root, per-file gitignored, §Never committed); in `opencode.json` only
+  `{env:VAR}` or `env_name_api_key` with the **name** of the variable, never the value.
+* **Anti-exfiltration in `model` (cross-ref):** the guard that rejects `://`, `http` and `@` inside the
+  LiteLLM `model` is **implemented** (`.tepochcalli/flow/tepochcalli_flow/config.py:357-369`) and is
+  documented in the 2026-11-18 Amendment of
   [../specs/spec-embeddings.md](../specs/spec-embeddings.md) / ADR-015 (Accepted 2026-11-19).
-* **Endpoint custom = riesgo declarado, no contrato:** el TOML **no** tiene campo de endpoint;
-  LiteLLM lo deriva del prefijo de `model` (`openai/` → `https://api.openai.com/v1`). Un endpoint
-  propio (Ollama/vLLM/proxy) se declara por **env var de LiteLLM** (`OPENAI_BASE_URL`,
-  `OLLAMA_API_BASE`) en `opencode.json`: queda fuera del contrato de Tepochcalli, de sus
-  validaciones y de la §Provenance de abajo — el usuario responde del destino de sus claves.
+* **Custom endpoint = declared risk, not a contract:** the TOML has **no** endpoint field;
+  LiteLLM derives it from the `model` prefix (`openai/` → `https://api.openai.com/v1`). A custom
+  endpoint (Ollama/vLLM/proxy) is declared via a LiteLLM **env var** (`OPENAI_BASE_URL`,
+  `OLLAMA_API_BASE`) in `opencode.json`: it stays outside Tepochcalli's contract, its
+  validations and the §Provenance below — the user answers for the destination of their keys.
 
-## Provenance de descargas (primer arranque requiere internet)
+## Provenance of downloads (first start requires internet)
 
-| Artefacto | Origen verificado | Integridad |
+| Artifact | Verified origin | Integrity |
 | --- | --- | --- |
-| Wizard + payload del vault | **Default:** una sola rueda de PyPI (`uvx tepochcalli`, maturin `bindings = "bin"`) con `obsidian-workspace/` embebido (`data = "wheel-data"`) | `uvx` resuelve la rueda publicada; el wizard valida localmente las 5 rutas exigidas (`AGENTS.md`, `opencode.json`, `.tepochcalli/uv.lock`, `.tepochcalli/flow/`, `.tepochcalli/mcp/`) ⇒ `PayloadCorrupt` si falta alguna, sin fallback a red |
-| Wizard `install.sh`/binarios (canal heredado) | `cargo binstall` / scripts de releases antiguas; hoy no hay assets binarios en Releases (ver README §Troubleshooting) | SHA-256 del asset cuando existe; caveat `curl \| sh`: inspeccionar el script o usar `uvx` |
-| `uv` | astral-sh (binario oficial, fase 4 wizard) | checksum del wizard |
-| Wheels Python (`cocoindex[lancedb,sentence-transformers,litellm]`, `markitdown[docx,pptx,xlsx,xls,pdf]`, `sentence-transformers`) | PyPI vía `uv sync`, pineado por `uv.lock` | hashes del lockfile |
-| Modelo de embeddings elegido (ID de HF libre o fila del catálogo; sin default) | HuggingFace, repositorio del ID elegido | revisión pin por SHA documentada en specs/spec-embeddings.md; snapshot en `<MODEL_DIR>/<slug>@<sha>/` vía subprocess `uvx --from "huggingface_hub==1.33.0" hf download … --local-dir` (D-016/ADR-023, Accepted 2026-12-07); cache en `MODEL_DIR` (default `models/`) |
-| Payload del vault (tarball template, **compatibilidad**) | asset `tepochcalli-workspace-<ver>.tar.gz` de la misma GitHub Release, **solo** con `--payload-url` + `--payload-sha256` | SHA-256 del sidecar (obligatorio con el override); en el default no hay descarga del payload |
+| Wizard + vault payload | **Default:** a single PyPI wheel (`uvx tepochcalli`, maturin `bindings = "bin"`) with `obsidian-workspace/` embedded (`data = "wheel-data"`) | `uvx` resolves the published wheel; the wizard locally validates the 5 required paths (`AGENTS.md`, `opencode.json`, `.tepochcalli/uv.lock`, `.tepochcalli/flow/`, `.tepochcalli/mcp/`) ⇒ `PayloadCorrupt` if any is missing, with no network fallback |
+| Wizard `install.sh`/binaries (inherited channel) | `cargo binstall` / old release scripts; today there are no binary assets in Releases (see README §Troubleshooting) | SHA-256 of the asset when it exists; caveat `curl \| sh`: inspect the script or use `uvx` |
+| `uv` | astral-sh (official binary, wizard phase 4) | wizard checksum |
+| Python wheels (`cocoindex[lancedb,sentence-transformers,litellm]`, `markitdown[docx,pptx,xlsx,xls,pdf]`, `sentence-transformers`) | PyPI via `uv sync`, pinned by `uv.lock` | lockfile hashes |
+| Chosen embedding model (free HF ID or catalog row; no default) | HuggingFace, repository of the chosen ID | SHA-pinned revision documented in specs/spec-embeddings.md; snapshot in `<MODEL_DIR>/<slug>@<sha>/` via subprocess `uvx --from "huggingface_hub==2.7.0" hf download … --local-dir` (D-016/ADR-023, Accepted 2026-12-07); cache in `MODEL_DIR` (default `models/`) |
+| Vault payload (template tarball, **compatibility**) | `tepochcalli-workspace-<ver>.tar.gz` asset of the same GitHub Release, **only** with `--payload-url` + `--payload-sha256` | SHA-256 of the sidecar (mandatory with the override); in the default there is no payload download |
 
-Regla: ninguna descarga pasa por espejos/proxies de terceros por defecto; `--offline` desactiva
-todo egress y exige caché previa. No se afirma firma/atestación propia de la rueda: `publish.yml`
-(camino contractual por tag) publica con token y `attestations: false`; las betas publicadas en PyPI
-por orden del dueño omiten ese workflow. La integridad es la de la rueda publicada en PyPI más la
-validación local de las 5 rutas del payload.
+Rule: no download goes through third-party mirrors/proxies by default; `--offline` disables
+all egress and requires a prior cache. No own signing/attestation of the wheel is claimed: `publish.yml`
+(contractual tag path) publishes with a token and `attestations: false`; betas published on PyPI
+by order of the owner skip that workflow. Integrity is that of the wheel published on PyPI plus the
+local validation of the 5 payload paths.
 
-La concesión de `custom_code`/`auto_map` es **denegada por omisión**: el CLI
-`probe-custom-code --model <id> --revision <40-hex sha>` consulta **solo metadatos** (sin pesos y sin
-red más allá del mirror configurado), lista los `.py`, nombra repo+SHA y advierte de que el código de
-tercero se ejecuta en el venv del vault y puede leer `00-resources/`, `.tepochcalli/db/` y el TOML
-con la API key. Solo un **Yes** explícito activa `--trust-remote-code` y escribe la constancia en
-`.tepochcalli/tepochcalli.toml`; bajo `--non-interactive` el bloqueo es tipado (43-45), sin escribir
-modelo. No hay reanudación entre procesos: `huggingface_hub` 1.33.0 solo reintenta dentro de una
-corrida y `.cache/` es un workspace, no una descarga reanudable.
+The granting of `custom_code`/`auto_map` is **denied by default**: the CLI
+`probe-custom-code --model <id> --revision <40-hex sha>` queries **only metadata** (no weights and no
+network beyond the configured mirror), lists the `.py` files, names repo+SHA and warns that third-party code
+executes in the vault venv and may read `00-resources/`, `.tepochcalli/db/` and the TOML
+with the API key. Only an explicit **Yes** activates `--trust-remote-code` and writes the record in
+`.tepochcalli/tepochcalli.toml`; under `--non-interactive` the block is typed (43-45), with no model written.
+There is no resumption across processes: `huggingface_hub` 2.7.0 only retries within one
+run and `.cache/` is a workspace, not a resumable download.
 
-## Model de amenaza resumido (v1)
+## Summarized threat model (v1)
 
-| Amenaza | Prob. | Impacto | Mitigación vigente |
+| Threat | Prob. | Impact | Current mitigation |
 | --- | --- | --- | --- |
-| Filtro de claves al commitear el vault | media | alto | gitignore por fichero de `tepochcalli.toml` + checklist AGENTS.md + `{env:VAR}` |
-| Inyección de prompt vía material ingerido | media | medio | regla de datos-como-citas + `/validate`/`/cite` |
-| Lectura de archivos sensibles por markitdown | media | medio-alto | §MarkItDown arriba; **B′** — entrada y salida validadas dentro del vault (`paths`), `file:` fuera ⇒ `VALIDATION_ERROR`; uso guiado por petición explícita |
-| `arbitrary file write` vía el conversor | baja | alto | `writer.write_atomic` (temp + rename) + idempotencia D66: nunca sobrescribe material del usuario; destino por defecto `00-resources/` (ADR-009) |
-| Fuga de clave de API vía logs o payloads MCP | baja | alto | `api_key_env` guarda solo el nombre; redacción `***` en excepciones; test de no-fuga en logs/`repr`/payload (T6) |
-| Índice expuesto al sincronizar el vault | media | medio | `db/` fuera de git; advertir en APPFLOW/README futuro: nubes personales (OneDrive/Dropbox) copiarían `.tepochcalli/db/` — recomendar excluir el vault o la ruta de sync |
-| Supply-chain (deps Rust/Python) | baja | alto | pins (uv.lock, Cargo.lock), publicación contractual por tag con CI (betas: receta autorizada, solo PyPI) |
+| Key filter when committing the vault | medium | high | per-file gitignore of `tepochcalli.toml` + AGENTS.md checklist + `{env:VAR}` |
+| Prompt injection via ingested material | medium | medium | data-as-citations rule + `/validate`/`/cite` |
+| Sensitive file reading by markitdown | medium | medium-high | §MarkItDown above; **B′** — input and output validated inside the vault (`paths`), `file:` outside ⇒ `VALIDATION_ERROR`; guided use by explicit request |
+| `arbitrary file write` via the converter | low | high | `writer.write_atomic` (temp + rename) + D66 idempotence: never overwrites user material; default destination `00-resources/` (ADR-009) |
+| API key leak via logs or MCP payloads | low | high | `env_name_api_key` stores only the name; `***` redaction in exceptions; no-leak test in logs/`repr`/payload (T6) |
+| Index exposed when syncing the vault | medium | medium | `db/` out of git; warn in future APPFLOW/README: personal clouds (OneDrive/Dropbox) would copy `.tepochcalli/db/` — recommend excluding the vault or the sync path |
+| Supply-chain (Rust/Python deps) | low | high | pins (uv.lock, Cargo.lock), tag-based contractual publishing with CI (betas: authorized recipe, PyPI only) |
 
-## Hardening futuro (no bloquea v1)
+## Future hardening (does not block v1)
 
-* SBOM por release (cargo + uv) y `cargo audit`/`pip-audit` en CI (skill dependency-audit).
-* Opción de cifrado en reposo del índice (LanceDB sin cifra hoy): evaluar en Phase 6+.
-* Plugin OpenCode con validación dura de reglas (reemplazo de AGENTS.md, TD-6).
+* SBOM per release (cargo + uv) and `cargo audit`/`pip-audit` in CI (dependency-audit skill).
+* Index encryption-at-rest option (LanceDB has no encryption today): evaluate in Phase 6+.
+* OpenCode plugin with hard validation of rules (AGENTS.md replacement, TD-6).
 
-## Contactos y enlaces
+## Contacts and links
 
-* `CONTRIBUTING.md` (raíz del repo): flujo de ramas, PR a `develop`, squash, gates y despliegue.
-* Requisitos: [BACKLOG.md](BACKLOG.md) · Specs afectadas: spec-markitdown (§seguridad del canal),
-  spec-mcp-server (§validaciones), spec-embeddings (§claves), spec-vault-structure (§gitignore).
+* `CONTRIBUTING.md` (repo root): branch flow, PR to `develop`, squash, gates and deployment.
+* Requirements: [BACKLOG.md](BACKLOG.md) · Affected specs: spec-markitdown (§channel security),
+  spec-mcp-server (§validations), spec-embeddings (§keys), spec-vault-structure (§gitignore).

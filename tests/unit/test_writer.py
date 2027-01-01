@@ -1,18 +1,18 @@
-"""T7 (D31/D66): el escritor atómico e idempotente — la MISMA función que usa `add_source`.
+"""T7 (D31/D66): the atomic, idempotent writer — the SAME function `add_source` uses.
 
-Fuentes de verdad:
+Sources of truth:
 
-* tasks/todo.md T7 AC (f), (k) — `writer.write_atomic` sube de
-  `tools/add_source.py` (no se duplica); destino con bytes idénticos ⇒ no se
-  escribe y se devuelve el mismo path; con bytes distintos ⇒ error tipado
-  («elige otro `output_path`») y NUNCA se sobrescribe.
-* ADR-009 D66 — la idempotencia es la única semántica que hace seguro
-  reintentar sin parámetro `overwrite`.
-* ADR-011 D63 — `write_atomic` es nuestro (el `declare_file` de cocoindex es
-  *target state* del índice, no una escritura en disco).
+* tasks/todo.md T7 AC (f), (k) — `writer.write_atomic` rises from
+`tools/add_source.py` (not duplicated); destination with identical bytes ⇒ not
+written and the same path is returned; with different bytes ⇒ typed error
+(«elige otro `output_path`») and NEVER overwritten.
+* ADR-009 D66 — idempotency is the only semantics that makes retrying safe
+with no `overwrite` parameter.
+* ADR-011 D63 — `write_atomic` is ours (cocoindex's `declare_file` is the index's
+*target state*, not a disk write).
 
-Los dos tests de fallo del rename viven aquí desde T7: probaban
-`handler._write_atomic`, que ya no existe — la función es una sola.
+The two rename-failure tests live here since T7: they tested
+`handler._write_atomic`, which no longer exists — the function is a single one.
 """
 
 from __future__ import annotations
@@ -27,21 +27,18 @@ from tepochcalli_mcp.tools import add_source
 CONTENT = "# Nota\n\ncuerpo único\n"
 
 REPORT = {"scanned": 1, "indexed": 1, "skipped": 0, "elapsed_ms": 5, "locked": False}
-"""Reporte Δ con la forma `asdict(RefreshReport)` (la que el handler espera)."""
+"""Δ report with the `asdict(RefreshReport)` shape (the one the handler expects)."""
 
 
 def _target(tmp_path: Path) -> Path:
-    """Destino dentro de un `00-resources/` real (el temporal va al MISMO directorio)."""
+    """Destination inside a real `00-resources/` (the temporary one goes to the SAME directory)."""
     directory = tmp_path / "00-resources"
     directory.mkdir(parents=True, exist_ok=True)
     return directory / "informe.md"
 
 
-# --- escritura atómica -----------------------------------------------------------
-
-
 def test_writes_the_file_and_returns_its_path(tmp_path: Path) -> None:
-    """Camino feliz: contenido UTF-8 en el destino, sin temporales huérfanos."""
+    """Happy path: UTF-8 content at the destination, no orphan temporaries."""
     target = _target(tmp_path)
 
     written = writer.write_atomic(target, CONTENT)
@@ -52,7 +49,7 @@ def test_writes_the_file_and_returns_its_path(tmp_path: Path) -> None:
 
 
 def test_temporary_is_cleaned_up_and_the_error_reraised(tmp_path: Path) -> None:
-    """Fallo ANTES del rename ⇒ el `.tmp` se limpia (si no, el walk lo indexaría)."""
+    """Failure BEFORE the rename ⇒ the `.tmp` is cleaned (otherwise the walk would index it)."""
     target = _target(tmp_path)
 
     def _broken_replace(_src: object, _dst: object) -> None:
@@ -63,12 +60,12 @@ def test_temporary_is_cleaned_up_and_the_error_reraised(tmp_path: Path) -> None:
         with pytest.raises(OSError, match="cross-device"):
             writer.write_atomic(target, CONTENT)
 
-    assert not target.exists(), "el destino no existe: el rename no llegó a correr"
-    assert list(target.parent.iterdir()) == [], "el temporal se limpia en la rama de fallo"
+    assert not target.exists(), "the destination does not exist: the rename never ran"
+    assert list(target.parent.iterdir()) == [], "the temporary is cleaned on the failure branch"
 
 
 def test_refuses_to_overwrite_a_target_with_different_bytes(tmp_path: Path) -> None:
-    """D66: contenido distinto ⇒ error con nombre alternativo; el original intacto."""
+    """D66: different content ⇒ error with an alternative name; the original intact."""
     target = _target(tmp_path)
     target.write_text("previa editada a mano\n", encoding="utf-8")
 
@@ -84,7 +81,10 @@ def test_refuses_to_overwrite_a_target_with_different_bytes(tmp_path: Path) -> N
 
 
 def test_a_directory_at_the_destination_is_a_validation_error(tmp_path: Path) -> None:
-    """Un directorio donde un fichero ⇒ error corregible, no `IsADirectoryError` ⇒ INTERNAL."""
+    """A directory where a file is expected ⇒ correctable error, not `IsADirectoryError` ⇒.
+
+    INTERNAL.
+    """
     target = _target(tmp_path)
     target.mkdir()
 
@@ -96,11 +96,11 @@ def test_a_directory_at_the_destination_is_a_validation_error(tmp_path: Path) ->
     assert excinfo.value.details["found"] == "directory"
 
 
-# --- idempotencia (D66) ----------------------------------------------------------
+# --- idempotency (D66) ----------------------------------------------------------
 
 
 def test_identical_bytes_are_not_rewritten(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Mismos bytes ⇒ devuelve el mismo path SIN tocar el disco (ni el mtime)."""
+    """Same bytes ⇒ returns the same path WITHOUT touching the disk (nor the mtime)."""
     target = _target(tmp_path)
     first = writer.write_atomic(target, CONTENT)
     stamp = target.stat().st_mtime_ns
@@ -116,11 +116,11 @@ def test_identical_bytes_are_not_rewritten(tmp_path: Path, monkeypatch: pytest.M
     assert target.read_text(encoding="utf-8") == CONTENT
 
 
-# --- una sola implementación (el escritor es compartido con `add_source`) --------
+# --- a single implementation (the writer is shared with `add_source`) --------
 
 
 def test_add_source_uses_the_shared_writer(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """`add_source` NO tiene copia: llama a `writer.write_atomic` (AC (f))."""
+    """`add_source` has NO copy: it calls `writer.write_atomic` (AC (f))."""
     calls: list[Path] = []
     real = writer.write_atomic
 
@@ -134,12 +134,15 @@ def test_add_source_uses_the_shared_writer(tmp_path: Path, monkeypatch: pytest.M
     source.parent.mkdir(parents=True)
     source.write_text("# Nota\n\nfuente real dentro del vault\n", encoding="utf-8")
 
+    async def _convert(_uri: str) -> str:
+        return CONTENT
+
     payload = asyncio.run(
         add_source.add_source(
             source.as_uri(),
             None,
             vault_root=lambda: tmp_path,
-            convert=lambda _uri: CONTENT,
+            convert=_convert,
             refresh=lambda: dict(REPORT),
             embedder_available=lambda: True,
             allowed_roots=lambda: ("00-resources",),
@@ -148,18 +151,18 @@ def test_add_source_uses_the_shared_writer(tmp_path: Path, monkeypatch: pytest.M
 
     assert payload["ok"] is True
     assert calls == [(tmp_path / "00-resources" / "_inbox" / "notas.md").resolve()]
-    assert not hasattr(add_source, "_write_atomic"), "la implementación se movió, no se copió"
+    assert not hasattr(add_source, "_write_atomic"), "the implementation moved, it was not copied"
 
 
-# --- W-11 (review 5-ejes): el alternativo propuesto debe ser USABLE ---------------------
+# --- W-11 (5-axis review): the proposed alternative must be USABLE ---------------------
 
 
 def test_alternative_with_a_non_md_suffix_suggests_a_free_name(tmp_path: Path) -> None:
-    """W-11: destino `x.pdf` existente ⇒ `suggested` ≠ `x.pdf` y realmente libre.
+    """W-11: existing `x.pdf` destination ⇒ `suggested` ≠ `x.pdf` and truly free.
 
-    Antes, `paths.available_name` comprobaba colisiones con el sufijo `.md`
-    y el `.with_suffix(target.suffix)` posterior NO revalidaba: un `x.pdf`
-    existente devolvía el propio `x.pdf` como "alternativo".
+    Before, `paths.available_name` checked collisions with the `.md` suffix
+    and the later `.with_suffix(target.suffix)` did NOT revalidate: an existing `x.pdf`
+    returned `x.pdf` itself as the “alternative”.
     """
     target = tmp_path / "x.pdf"
     target.write_bytes(b"previo")
@@ -167,10 +170,10 @@ def test_alternative_with_a_non_md_suffix_suggests_a_free_name(tmp_path: Path) -
     another_pdf.write_bytes(b"otro")
 
     first = writer._alternative(target)
-    assert first == "x-3.pdf", "el -2 también está tomado: salta al siguiente libre"
-    assert not (tmp_path / first).exists(), f"el sugerido {first!r} es realmente libre"
+    assert first == "x-3.pdf", "the -2 is taken too: skip to the next free one"
+    assert not (tmp_path / first).exists(), f"the suggested {first!r} is truly free"
 
     target2 = tmp_path / "y.pdf"
     target2.write_bytes(b"x")
     second = writer._alternative(target2)
-    assert second == "y-2.pdf", "sin colisión: el primer libre con el SUFIJO FINAL"
+    assert second == "y-2.pdf", "with no collision: the first free one with the FINAL SUFFIX"

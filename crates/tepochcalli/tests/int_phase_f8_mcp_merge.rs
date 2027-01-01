@@ -8,9 +8,6 @@
 //! runtime `tepochcalli.toml`.
 
 mod common;
-
-use std::cell::RefCell;
-use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 
 use tepochcalli::application::phase8::{
@@ -37,71 +34,6 @@ fn write_config(vault: &Path, body: &str) -> PathBuf {
     let target = vault.join(OPENCODE_JSON);
     std::fs::write(&target, body).expect("fixture opencode.json");
     target
-}
-
-/// FakeUi for the I11a consent gate: scripted `select` answers (1 = confirm,
-/// 0 = decline) plus a count of the warning panels shown.
-struct ConsentUi {
-    select_answers: RefCell<VecDeque<usize>>,
-    panels: RefCell<Vec<(String, String)>>,
-}
-
-/// Errors that should never happen in these scripts surface as UserAborted
-/// (the adapters' prompt-failure invariant).
-impl ConsentUi {
-    fn confirming() -> Self {
-        Self::new([1])
-    }
-
-    fn declining() -> Self {
-        Self::new([0])
-    }
-
-    fn new(answers: impl IntoIterator<Item = usize>) -> Self {
-        Self {
-            select_answers: RefCell::new(answers.into_iter().collect()),
-            panels: RefCell::new(Vec::new()),
-        }
-    }
-
-    fn panels(&self) -> Vec<(String, String)> {
-        self.panels.borrow().clone()
-    }
-}
-
-impl tepochcalli::ports::Ui for ConsentUi {
-    fn select(
-        &self,
-        _prompt: &str,
-        _options: &[&str],
-        _default_index: usize,
-    ) -> Result<usize, WizardError> {
-        self.select_answers
-            .borrow_mut()
-            .pop_front()
-            .ok_or(WizardError::UserAborted)
-    }
-
-    fn input(&self, _prompt: &str, _default: Option<&str>) -> Result<String, WizardError> {
-        Err(WizardError::UserAborted)
-    }
-
-    fn input_secret(&self, _prompt: &str) -> Result<String, WizardError> {
-        Err(WizardError::UserAborted)
-    }
-
-    fn panel(&self, title: &str, body: &str) {
-        self.panels
-            .borrow_mut()
-            .push((title.to_string(), body.to_string()));
-    }
-
-    fn menu(
-        &self,
-        _view: &tepochcalli::ports::MenuView<'_>,
-    ) -> Result<tepochcalli::domain::MenuAction, WizardError> {
-        Err(WizardError::UserAborted)
-    }
 }
 
 /// Vault venv interpreter fixture (I4 artifact).
@@ -156,10 +88,11 @@ fn occurrences(haystack: &str, needle: &str) -> usize {
 fn managed_entry(environment: serde_json::Value) -> String {
     serde_json::json!({"mcp": {"servers": {MANAGED_RAG: {
         "type": "local",
-        "command": [mcp_python_command(), "-m", "tepochcalli_mcp"],
+        "command": [mcp_python_command(), "-P", "-m", "tepochcalli_mcp"],
         "cwd": ".",
         "protocol": "legacy",
         "environment": environment,
+        "timeout": {"startup": 180000, "catalog": 180000, "execution": 3600000},
         "disabled": false
     }}}})
     .to_string()
@@ -214,8 +147,9 @@ fn i1_preserves_unrelated_servers_and_manages_only_rag() {
     // The managed entry has the exact payload shape (D17: `python -m`, never a console script).
     let entry = &doc["mcp"]["servers"][MANAGED_RAG];
     assert_eq!(entry["type"], "local");
-    assert_eq!(entry["command"][1], "-m");
-    assert_eq!(entry["command"][2], "tepochcalli_mcp");
+    assert_eq!(entry["command"][1], "-P");
+    assert_eq!(entry["command"][2], "-m");
+    assert_eq!(entry["command"][3], "tepochcalli_mcp");
     assert_eq!(entry["cwd"], ".");
     assert_eq!(
         entry["protocol"], "legacy",
@@ -338,7 +272,7 @@ fn i1_entry_without_environment_gains_roots_and_model_dir() {
     let vault = installed_vault();
     let original = serde_json::json!({"mcp": {"servers": {MANAGED_RAG: {
         "type": "local",
-        "command": [mcp_python_command(), "-m", "tepochcalli_mcp"],
+        "command": [mcp_python_command(), "-P", "-m", "tepochcalli_mcp"],
         "cwd": ".",
         "disabled": false
     }}}})
@@ -354,6 +288,134 @@ fn i1_entry_without_environment_gains_roots_and_model_dir() {
         doc["mcp"]["servers"][MANAGED_RAG]["environment"],
         serde_json::json!({ "TEPOCHCALLI_ROOT": ".", "MODEL_DIR": ".tepochcalli/models" }),
         "only the imposed keys"
+    );
+}
+
+/// beta.17 + D-8: the managed entry imposes the full `timeout` triple —
+/// `startup`/`catalog` = 180000 (both 30 s host defaults raised so the first
+/// spawn survives) and `execution` = 3600000 — when created and when merging
+/// over a different previous one (wrong values are corrected, not preserved);
+/// other servers' `timeout` is not touched.
+#[test]
+fn i1_imposes_execution_timeout_on_the_managed_entry_only() {
+    // New vault (no opencode.json): the entry is born with the timeout.
+    let fresh = installed_vault();
+    let created = merge_mcp_config(fresh.path(), None).expect("I1 creates the entry");
+    assert!(created.changed, "entrada nueva ⇒ changed");
+    let doc: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(fresh.path().join(OPENCODE_JSON)).expect("merge"),
+    )
+    .expect("merged parses");
+    assert_eq!(
+        doc["mcp"]["servers"][MANAGED_RAG]["timeout"]["execution"], 3600000,
+        "1 h execution timeout when creating"
+    );
+    assert_eq!(
+        doc["mcp"]["servers"][MANAGED_RAG]["timeout"]["startup"], 180000,
+        "D-8: startup imposed when creating (host default is 30 s)"
+    );
+    assert_eq!(
+        doc["mcp"]["servers"][MANAGED_RAG]["timeout"]["catalog"], 180000,
+        "D-8: catalog imposed when creating (host default is 30 s)"
+    );
+
+    // Vault with a different previous timeout in the managed one and another server with
+    // its own: 3600000 is imposed only in the managed one.
+    let vault = installed_vault();
+    write_config(
+        vault.path(),
+        &serde_json::json!({"mcp": {"servers": {
+            MANAGED_RAG: {
+                "type": "local",
+                "command": [mcp_python_command(), "-P", "-m", "tepochcalli_mcp"],
+                "cwd": ".",
+                "protocol": "legacy",
+                "environment": {"TEPOCHCALLI_ROOT": ".", "MODEL_DIR": ".tepochcalli/models"},
+                "timeout": {"execution": 5000, "startup": 12345},
+                "disabled": false
+            },
+            "excel": {
+                "type": "local",
+                "command": ["uvx", "excel-mcp-server"],
+                "timeout": {"execution": 777},
+                "disabled": true
+            }
+        }}})
+        .to_string(),
+    );
+    let report = merge_mcp_config(vault.path(), None).expect("I1 fusiona");
+    assert!(
+        report.changed,
+        "different timeout ⇒ the managed entry is rewritten"
+    );
+    let merged = std::fs::read_to_string(vault.path().join(OPENCODE_JSON)).expect("merged");
+    let doc: serde_json::Value = serde_json::from_str(&merged).expect("merged parses");
+    let timeout = &doc["mcp"]["servers"][MANAGED_RAG]["timeout"];
+    assert_eq!(timeout["execution"], 3600000, "execution impuesto");
+    assert_eq!(
+        timeout["startup"], 180000,
+        "D-8: a wrong startup is corrected (imposed), not preserved"
+    );
+    assert_eq!(timeout["catalog"], 180000, "D-8: catalog imposed alongside");
+    assert_eq!(
+        doc["mcp"]["servers"]["excel"]["timeout"]["execution"], 777,
+        "the foreign server's timeout is not touched"
+    );
+    let second = merge_mcp_config(vault.path(), None).expect("segunda pasada");
+    assert!(!second.changed, "already imposed ⇒ idempotent no-op");
+}
+
+/// D-8: a pre-existing entry carrying only `timeout.execution` (the beta.17
+/// shape every installed vault has) gains `startup`/`catalog` on merge,
+/// without touching any other key of the entry.
+#[test]
+fn i1_adds_startup_and_catalog_to_an_execution_only_entry() {
+    let vault = installed_vault();
+    write_config(
+        vault.path(),
+        &serde_json::json!({"mcp": {"servers": {MANAGED_RAG: {
+            "type": "local",
+            "command": [mcp_python_command(), "-P", "-m", "tepochcalli_mcp"],
+            "cwd": ".",
+            "protocol": "legacy",
+            "environment": {"TEPOCHCALLI_ROOT": ".", "MODEL_DIR": ".tepochcalli/models"},
+            "timeout": {"execution": 3600000},
+            "disabled": false
+        }}}})
+        .to_string(),
+    );
+
+    let report = merge_mcp_config(vault.path(), None).expect("I1 must succeed");
+    assert!(report.changed, "adding startup/catalog is a change");
+
+    let merged = std::fs::read_to_string(vault.path().join(OPENCODE_JSON)).expect("merged");
+    let doc: serde_json::Value = serde_json::from_str(&merged).expect("merged parses");
+    let entry = &doc["mcp"]["servers"][MANAGED_RAG];
+    assert_eq!(entry["timeout"]["startup"], 180000, "startup added");
+    assert_eq!(entry["timeout"]["catalog"], 180000, "catalog added");
+    assert_eq!(entry["timeout"]["execution"], 3600000, "execution intact");
+    assert_eq!(entry["protocol"], "legacy", "no other key is touched");
+    assert_eq!(entry["disabled"], false);
+    let second = merge_mcp_config(vault.path(), None).expect("second pass");
+    assert!(!second.changed, "already imposed ⇒ idempotent no-op");
+}
+
+/// Plan S4a sync pin: the hand-written payload entry (the wheel source) and
+/// the wizard's imposed triple cannot drift apart (same pattern as
+/// `int_version_consistency` reading the payload pyproject).
+#[test]
+fn payload_managed_entry_carries_the_imposed_timeout_triple() {
+    let path =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../obsidian-workspace/opencode.json");
+    let body = std::fs::read_to_string(&path)
+        .unwrap_or_else(|err| panic!("payload opencode.json readable: {err}"));
+    let doc: serde_json::Value = serde_json::from_str(&body).expect("payload parses");
+    let timeout = &doc["mcp"]["servers"][MANAGED_RAG]["timeout"];
+    assert_eq!(timeout["startup"], 180000, "D-8 startup in the payload");
+    assert_eq!(timeout["catalog"], 180000, "D-8 catalog in the payload");
+    assert_eq!(
+        timeout["execution"], 3600000,
+        "execution intact in the payload"
     );
 }
 
@@ -432,7 +494,7 @@ fn i1_merges_and_i5_verifies_in_milliseconds_without_python() {
     eprintln!("I5 verification (no process): {elapsed:?}");
     assert!(
         elapsed < std::time::Duration::from_secs(1),
-        "la verificación es en Rust, sin importar el venv: {elapsed:?}"
+        "verification is in Rust, without importing the venv: {elapsed:?}"
     );
     // The venv interpreter is only *checked*, never executed: a fixture that
     // fails if run would have broken the phase.
@@ -484,7 +546,7 @@ fn i5_missing_artifacts_fail_typed_with_a_legible_reason() {
 
         let err = verify_installation(vault.path()).expect_err(case.name);
         assert_eq!(err, WizardError::PhaseFailed, "case: {}", case.name);
-        let detail = take_phase_detail().expect("el motivo llega al panel");
+        let detail = take_phase_detail().expect("the reason reaches the panel");
         assert!(
             detail.tail.contains(case.expected),
             "case {}: got {:?}",
@@ -527,105 +589,5 @@ fn i1_missing_opencode_json_is_created_and_i5_verifies_afterwards() {
     assert!(
         fresh.path().join(OPENCODE_JSON).exists(),
         "the check never deletes user files"
-    );
-}
-
-/// I11a consent fixtures: a user key whose value looks like a plaintext
-/// secret inside the managed entry.
-fn secret_config() -> String {
-    managed_entry(serde_json::json!({
-        "TEPOCHCALLI_EMBED_API_KEY": "sk-proj-this-would-be-a-real-literal-secret"
-    }))
-}
-
-#[test]
-fn i1_secret_environment_decline_fails_clean_and_writes_nothing() {
-    let vault = installed_vault();
-    let original = secret_config();
-    write_config(vault.path(), &original);
-    let ui = ConsentUi::declining();
-
-    assert_eq!(
-        merge_mcp_config(vault.path(), Some(&ui))
-            .expect_err("a declined consent is a typed failure"),
-        WizardError::PhaseFailed
-    );
-    assert_eq!(
-        std::fs::read(vault.path().join(OPENCODE_JSON)).expect("config exists"),
-        original.as_bytes(),
-        "decline ⇒ nothing persisted, byte-identical"
-    );
-    assert!(
-        !vault.path().join("opencode.json.bak").exists(),
-        "a failed run leaves no .bak"
-    );
-    let panels = ui.panels();
-    assert!(
-        !panels.is_empty(),
-        "the risk is explained before the question"
-    );
-    for (_, body) in panels {
-        assert!(
-            !body.contains("sk-proj"),
-            "values never travel to the panel, only key names: {body}"
-        );
-        assert!(
-            body.contains("TEPOCHCALLI_EMBED_API_KEY"),
-            "the panel names the affected keys"
-        );
-    }
-}
-
-#[test]
-fn i1_secret_environment_confirm_persists_and_rerun_is_noop() {
-    let vault = installed_vault();
-    write_config(vault.path(), &secret_config());
-    // Two passes: both confirm (every pass that would WRITE asks again).
-    let ui = ConsentUi::confirming();
-
-    let first = merge_mcp_config(vault.path(), Some(&ui)).expect("consent ⇒ I1 succeeds");
-    assert!(first.changed, "the confirmed merge is written");
-    let after_first =
-        std::fs::read(vault.path().join(OPENCODE_JSON)).expect("merged config exists");
-    let doc: serde_json::Value =
-        serde_json::from_str(&String::from_utf8_lossy(&after_first)).expect("merged parses");
-    // The secret stays (D32: user keys are data) and gains the imposed keys.
-    assert_eq!(
-        doc["mcp"]["servers"][MANAGED_RAG]["environment"]["TEPOCHCALLI_EMBED_API_KEY"],
-        "sk-proj-this-would-be-a-real-literal-secret"
-    );
-    assert_eq!(
-        doc["mcp"]["servers"][MANAGED_RAG]["environment"]["TEPOCHCALLI_ROOT"],
-        "."
-    );
-    assert_eq!(
-        doc["mcp"]["servers"][MANAGED_RAG]["environment"][MODEL_DIR_ENV],
-        ".tepochcalli/models"
-    );
-
-    // Identical rerun: nothing to persist ⇒ no gate, byte-identical file.
-    let second = merge_mcp_config(vault.path(), Some(&ui)).expect("second I1");
-    assert!(!second.changed, "idempotent rerun never re-asks");
-    let after_second =
-        std::fs::read(vault.path().join(OPENCODE_JSON)).expect("config still exists");
-    assert_eq!(after_first, after_second, "no-op rerun ⇒ byte-identical");
-}
-
-#[test]
-fn i1_secret_environment_without_tui_fails_instead_of_persisting() {
-    // Headless has no confirmation surface: fail typed, never persist the
-    // secret silently (same rule as the mirror-http door in main).
-    let vault = installed_vault();
-    let original = secret_config();
-    write_config(vault.path(), &original);
-
-    assert_eq!(
-        merge_mcp_config(vault.path(), None).expect_err("no TUI ⇒ no persistence of secrets"),
-        WizardError::PhaseFailed
-    );
-    assert_eq!(
-        std::fs::read(vault.path().join(OPENCODE_JSON)).expect("config exists"),
-        original.as_bytes(),
-        "headless never writes the secret entry"
     );
 }

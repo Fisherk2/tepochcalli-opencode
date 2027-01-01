@@ -1,5 +1,5 @@
-//! ADR-024 staging del Update: U1 backup, U3 publica por `rename` las 2
-//! entradas, sin journal, sin `.bak`, y con backups que nunca se purgan.
+//! ADR-024 Update staging: U1 backup, U3 publishes the 2 entries by `rename`,
+//! no journal, no `.bak`, and backups that are never purged.
 
 mod common;
 
@@ -50,8 +50,8 @@ fn snapshot(root: &Path) -> Vec<(String, Vec<u8>)> {
     out
 }
 
-/// Sin staging pendiente ni `.bak`: los directorios de backup U1 sí pueden
-/// estar (dos Updates ⇒ dos backups; nunca se purgan).
+/// No pending staging nor `.bak`: U1 backup directories may well
+/// exist (two Updates ⇒ two backups; never purged).
 fn no_staging_or_bak(vault: &Path) {
     let names: Vec<String> = std::fs::read_dir(vault)
         .expect("vault readable")
@@ -68,8 +68,8 @@ fn no_staging_or_bak(vault: &Path) {
     );
 }
 
-/// Deps inertes: U4/U5 se saltan por artefacto en estos fixtures, así que los
-/// runners nunca se usan (un script agotado sería un bug del test).
+/// Inert deps: U4/U5 skip by artifact in these fixtures, so the
+/// runners are never used (an exhausted script would be a test bug).
 fn inert_deps<'a>(proc: &'a FakeProc, http: &'a FakeHttp) -> UpdateDeps<'a> {
     UpdateDeps {
         proc,
@@ -91,10 +91,13 @@ fn update_deps_ui<'a>(proc: &'a FakeProc, http: &'a FakeHttp) -> (UpdateDeps<'a>
     )
 }
 
+/// Minimal real lock, identical in vault and payload (beta.22: empty delta).
+const LOCK: &str = "version = 1\n\n[[package]]\nname = \"tepochcalli-flow\"\nversion = \"0.1.0\"\nsource = { editable = \".\" }\n\n[[package]]\nname = \"huggingface-hub\"\nversion = \"2.6.9\"\n\n[[package]]\nname = \"torch\"\nversion = \"2.15.0+cpu\"\n";
+
 fn update_payload() -> tempfile::TempDir {
     let dir = tmp();
     write_rel(dir.path(), "AGENTS.md", "# AGENTS new\n");
-    write_rel(dir.path(), ".opencode/agents/itzamna.md", "new agent\n");
+    write_rel(dir.path(), ".opencode/agents/kukulkan.md", "new agent\n");
     write_rel(dir.path(), ".gitignore", "*.bak\n");
     write_rel(dir.path(), "opencode.json", "{\"payload\": true}\n");
     write_rel(
@@ -102,13 +105,13 @@ fn update_payload() -> tempfile::TempDir {
         ".tepochcalli/pyproject.toml",
         "version = \"0.1.0\"\n",
     );
-    write_rel(dir.path(), ".tepochcalli/uv.lock", "lock v1\n");
+    write_rel(dir.path(), ".tepochcalli/uv.lock", LOCK);
     write_rel(
         dir.path(),
         ".tepochcalli/tepochcalli.toml.example",
         "new example\n",
     );
-    // Excluidos de U3 (UPDATE_EXCLUDES): nunca deben pisar el runtime vivo.
+    // Excluded from U3 (UPDATE_EXCLUDES): they must never overwrite the live runtime.
     write_rel(
         dir.path(),
         ".tepochcalli/tepochcalli.toml",
@@ -128,7 +131,7 @@ fn update_payload() -> tempfile::TempDir {
 fn update_vault() -> tempfile::TempDir {
     let dir = tmp();
     write_rel(dir.path(), "AGENTS.md", "# AGENTS old\n");
-    write_rel(dir.path(), ".opencode/agents/itzamna.md", "old agent\n");
+    write_rel(dir.path(), ".opencode/agents/kukulkan.md", "old agent\n");
     write_rel(dir.path(), ".opencode/skills/vieja/SKILL.md", "mine\n");
     write_rel(dir.path(), ".gitignore", "/venv\n");
     write_rel(
@@ -141,7 +144,8 @@ fn update_vault() -> tempfile::TempDir {
         ".tepochcalli/pyproject.toml",
         "version = \"0.0.9\"\n",
     );
-    write_rel(dir.path(), ".tepochcalli/uv.lock", "lock v1\n");
+    write_rel(dir.path(), ".tepochcalli/uv.lock", LOCK);
+    write_rel(dir.path(), ".tepochcalli/.installed-extra", "cpu\n");
     write_rel(
         dir.path(),
         ".tepochcalli/tepochcalli.toml",
@@ -171,6 +175,11 @@ fn update_vault() -> tempfile::TempDir {
         dir.path(),
         ".tepochcalli/venv/lib/python3.13/site-packages/tepochcalli_mcp/__init__.py",
         "",
+    );
+    write_rel(
+        dir.path(),
+        ".tepochcalli/venv/lib/python3.13/site-packages/torch-2.15.0+cpu.dist-info/METADATA",
+        "Name: torch\n",
     );
     write_rel(dir.path(), ".tepochcalli/db/chunks.lance", "index\n");
     write_rel(
@@ -219,9 +228,9 @@ fn install_failure_leaves_no_staging_and_no_payload() {
     no_staging_or_bak(vault.path());
 }
 
-/// U1–U5 feliz: U3 publica las 2 entradas (el `opencode.json` lo fusiona U2,
-/// nunca el payload en crudo), el runtime y el usuario sobreviven, y el
-/// backup U1 guarda exactamente los 2 configs.
+/// Happy U1–U5: U3 publishes the 2 entries (U2 merges `opencode.json`,
+/// never the raw payload), runtime and user survive, and the
+/// U1 backup stores exactly the 2 configs.
 #[test]
 fn update_publishes_two_managed_trees_and_keeps_runtime_and_user_files() {
     let vault = update_vault();
@@ -234,9 +243,9 @@ fn update_publishes_two_managed_trees_and_keeps_runtime_and_user_files() {
         .expect("update must succeed");
 
     assert!(report.written > 0);
-    // U3 publicó las 2 entradas; el `.example` del payload ganó.
+    // U3 published the 2 entries; the payload's `.example` won.
     assert_eq!(
-        read(vault.path(), ".opencode/agents/itzamna.md"),
+        read(vault.path(), ".opencode/agents/kukulkan.md"),
         "new agent\n"
     );
     assert_eq!(
@@ -247,12 +256,23 @@ fn update_publishes_two_managed_trees_and_keeps_runtime_and_user_files() {
         read(vault.path(), ".tepochcalli/tepochcalli.toml.example"),
         "new example\n"
     );
-    // El TOML real se conserva byte-a-byte (excluido de U3, P2 de ADR-024).
-    assert_eq!(
-        read(vault.path(), ".tepochcalli/tepochcalli.toml"),
-        "[embedding]\nprovider = \"none\"\n"
+    // The real TOML is no longer preserved byte-by-byte: U2 migrates it (ADR-031) —
+    // here the fixture only gains the commented `[extraction]` block; the
+    // original bytes stay in the U1 backup (below).
+    let live_toml = read(vault.path(), ".tepochcalli/tepochcalli.toml");
+    assert!(
+        live_toml.starts_with("[embedding]\nprovider = \"none\"\n"),
+        "the live body survives the migration:\n{live_toml}"
     );
-    // Excluidos del runtime: los bytes vivos sobreviven.
+    assert!(
+        live_toml.contains("# [extraction]\n"),
+        "U2 appended the commented block:\n{live_toml}"
+    );
+    assert!(
+        live_toml.contains("# Per-file limits (spec-embeddings.md §Structure)."),
+        "the appended block is in English (ADR-033):\n{live_toml}"
+    );
+    // Excluded from the runtime: the live bytes survive.
     assert_eq!(
         read(vault.path(), ".tepochcalli/venv/bin/python"),
         "runtime-python\n"
@@ -262,19 +282,22 @@ fn update_publishes_two_managed_trees_and_keeps_runtime_and_user_files() {
         "index\n"
     );
     assert!(!vault.path().join(".tepochcalli/models/evil").exists());
-    // `opencode.json`: merge U2 (servidor del usuario + entrada gestionada),
-    // nunca los bytes crudos del payload.
+    // `opencode.json`: U2 merge (user server + managed entry),
+    // never the payload's raw bytes.
     let merged = read(vault.path(), "opencode.json");
     assert!(
         merged.contains("otro-server"),
-        "el usuario sobrevive: {merged}"
+        "the user survives: {merged}"
     );
     assert!(
         merged.contains("tepochcalli-rag"),
-        "la entrada gestionada aparece: {merged}"
+        "the managed entry appears: {merged}"
     );
-    assert!(!merged.contains("payload"), "el payload no pisa: {merged}");
-    // Fuera de alcance: AGENTS.md, MODEL_DIR, bandejas y `.obsidian`.
+    assert!(
+        !merged.contains("payload"),
+        "the payload does not overwrite: {merged}"
+    );
+    // Out of scope: AGENTS.md, MODEL_DIR, trays and `.obsidian`.
     assert_eq!(read(vault.path(), "AGENTS.md"), "# AGENTS old\n");
     assert_eq!(
         read(vault.path(), ".tepochcalli/models/mine@sha/config.json"),
@@ -291,7 +314,7 @@ fn update_publishes_two_managed_trees_and_keeps_runtime_and_user_files() {
         "mine\n"
     );
     assert!(!vault.path().join("00-resources/no-viaja.md").exists());
-    // P5: las 2 líneas llegan al `.gitignore` (solo si faltaban).
+    // P5: the 2 lines reach `.gitignore` (only if missing).
     let gitignore = read(vault.path(), ".gitignore");
     for line in [".tepochcalli-staging*/", ".tepochcalli-backup-*/"] {
         assert_eq!(
@@ -300,12 +323,12 @@ fn update_publishes_two_managed_trees_and_keeps_runtime_and_user_files() {
                 .filter(|owned| owned.trim() == line)
                 .count(),
             1,
-            "P5 una sola vez: {gitignore}"
+            "P5 only once: {gitignore}"
         );
     }
-    // U1: un backup con exactamente los 2 configs.
+    // U1: a backup with exactly the 2 configs.
     let found = backup_dirs(vault.path());
-    assert_eq!(found.len(), 1, "un backup por Update: {found:?}");
+    assert_eq!(found.len(), 1, "one backup per Update: {found:?}");
     let mut names: Vec<String> = std::fs::read_dir(&found[0])
         .expect("backup readable")
         .map(|entry| {
@@ -318,24 +341,134 @@ fn update_publishes_two_managed_trees_and_keeps_runtime_and_user_files() {
         .collect();
     names.sort();
     assert_eq!(names, ["opencode.json", "tepochcalli.toml"]);
+    // The U1 backup stores the ORIGINAL bytes, not the migrated live ones (ADR-031).
     assert_eq!(
         std::fs::read(found[0].join("tepochcalli.toml")).expect("backup toml"),
-        std::fs::read(vault.path().join(".tepochcalli/tepochcalli.toml")).expect("live toml"),
+        b"[embedding]\nprovider = \"none\"\n".to_vec(),
+        "backup == pre-migration original"
     );
     no_staging_or_bak(vault.path());
-    // F8: sin panel «Update complete» interno; el backup queda en disco
-    // (arriba) y su ruta la anuncia la línea stdout del subcomando.
+    // F8: no internal "Update complete" panel; the backup is on disk
+    // (above) and its path is announced by the subcommand's stdout line.
     assert!(
         !ui.captured()
             .iter()
             .any(|event| event.contains("Update complete")),
-        "sin panel de cierre interno (F8): {:?}",
+        "no internal closing panel (F8): {:?}",
         ui.captured()
     );
 }
 
-/// Dos Updates seguidos: el segundo no escribe nada pero deja un segundo
-/// backup (los viejos nunca se purgan, ADR-024 §4.3).
+/// ADR-031: U2 migrates the live beta.20 TOML (renames the dead key
+/// preserving value and `api_key`, appends the commented `[extraction]`) and the
+/// U1 backup preserves the original bytes; the migrated one stays 600 and no
+/// value leaves via the captured UI.
+#[test]
+fn update_migrates_the_live_toml_and_the_backup_keeps_the_original() {
+    let vault = update_vault();
+    let payload = update_payload();
+    let original = "[embedding]\nprovider = \"litellm\"\nmodel = \"qwen3-embedding-8b\"\n\
+                    api_key = \"sk-test-no-real\"\napi_key_env = \"MI_CLAVE_1\"\n\
+                    # Límites por fichero (spec-embeddings.md §Estructura). Claves comentadas:\n\
+                    # comentario del usuario en español: no tocar\n";
+    write_rel(vault.path(), ".tepochcalli/tepochcalli.toml", original);
+    // Already-indexed vault (I5 done): U5 also skips with an external provider.
+    write_rel(
+        vault.path(),
+        ".tepochcalli/db/index-meta.json",
+        "{\"model\": \"qwen3-embedding-8b\", \"dims\": 1}\n",
+    );
+    let proc = FakeProc::scripted([]);
+    let http = FakeHttp::new(HashMap::new());
+    let (deps, ui) = update_deps_ui(&proc, &http);
+
+    run_update(&FakePayload::new(payload.path()), &ui, vault.path(), &deps)
+        .expect("update must succeed");
+
+    let live = read(vault.path(), ".tepochcalli/tepochcalli.toml");
+    assert!(
+        live.contains("env_name_api_key = \"MI_CLAVE_1\"\n"),
+        "rename with the preserved value:\n{live}"
+    );
+    assert!(
+        live.contains("api_key = \"sk-test-no-real\"\n"),
+        "api_key intact:\n{live}"
+    );
+    assert!(
+        live.contains("# [extraction]\n# max_file_bytes = 104857600"),
+        "commented block appended:\n{live}"
+    );
+    // ADR-033: the exact ES wizard line is translated; the user's own
+    // Spanish comment is preserved byte-for-byte.
+    assert!(
+        live.contains(
+            "# Per-file limits (spec-embeddings.md §Structure). Keys shown commented out:\n"
+        ),
+        "wizard comment translated to English:\n{live}"
+    );
+    assert!(
+        live.contains("# comentario del usuario en español: no tocar\n"),
+        "user comment preserved verbatim:\n{live}"
+    );
+    assert!(
+        !live.contains("# Límites por fichero"),
+        "no ES wizard line remains:\n{live}"
+    );
+    let found = backup_dirs(vault.path());
+    assert_eq!(found.len(), 1, "one backup per Update: {found:?}");
+    assert_eq!(
+        std::fs::read(found[0].join("tepochcalli.toml")).expect("backup toml"),
+        original.as_bytes().to_vec(),
+        "the U1 backup is the pre-migration original"
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let mode = std::fs::metadata(vault.path().join(".tepochcalli/tepochcalli.toml"))
+            .expect("live toml")
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(mode, 0o600, "the migrated TOML (with api_key) stays 600");
+    }
+    assert!(
+        !ui.captured()
+            .iter()
+            .any(|event| event.contains("sk-test-no-real") || event.contains("MI_CLAVE_1")),
+        "no value leaves via the UI: {:?}",
+        ui.captured()
+    );
+}
+
+/// ADR-031: a live TOML the migration does not understand does not abort the Update
+/// — it is left intact (log notice) and the rest of the stages proceed.
+/// The `provider` line is preserved so U5's pre-existing `verify_installation`
+/// (not this migration's) stays green.
+#[test]
+fn update_with_an_unreadable_toml_leaves_it_intact_and_succeeds() {
+    let vault = update_vault();
+    let payload = update_payload();
+    write_rel(
+        vault.path(),
+        ".tepochcalli/tepochcalli.toml",
+        "[embedding]\nprovider = \"none\"\nesto no es toml\n",
+    );
+    let proc = FakeProc::scripted([]);
+    let http = FakeHttp::new(HashMap::new());
+    let (deps, ui) = update_deps_ui(&proc, &http);
+
+    run_update(&FakePayload::new(payload.path()), &ui, vault.path(), &deps)
+        .expect("update must succeed despite the garbage TOML");
+
+    assert_eq!(
+        read(vault.path(), ".tepochcalli/tepochcalli.toml"),
+        "[embedding]\nprovider = \"none\"\nesto no es toml\n",
+        "the unrecognized TOML stays byte by byte"
+    );
+}
+
+/// Two Updates in a row: the second writes nothing but leaves a second
+/// backup (old ones are never purged, ADR-024 §4.3).
 #[test]
 fn second_update_is_a_noop_but_leaves_a_second_backup() {
     let vault = update_vault();
@@ -352,7 +485,7 @@ fn second_update_is_a_noop_but_leaves_a_second_backup() {
     assert_eq!(report.written, 0, "identical bytes are not rewritten");
     let found = backup_dirs(vault.path());
     assert_eq!(found.len(), 2, "dos Updates ⇒ dos backups: {found:?}");
-    // El árbol solo gana el segundo backup: nada más cambia.
+    // The tree only gains the second backup: nothing else changes.
     let mut after = snapshot(vault.path());
     after.retain(|(rel, _)| !rel.starts_with(".tepochcalli-backup-"));
     let mut expected = before;
@@ -360,8 +493,8 @@ fn second_update_is_a_noop_but_leaves_a_second_backup() {
     assert_eq!(after, expected);
 }
 
-/// U5 con el `uv.lock` cambiado: sincroniza y verifica; el lock nuevo ya lo
-/// publicó U3 antes de sincronizar.
+/// U5 with a changed `uv.lock`: it syncs and verifies; the new lock was already
+/// published by U3 before syncing.
 #[test]
 fn u5_syncs_when_the_payload_lock_changes() {
     use tepochcalli::ports::CommandOutput;
@@ -386,8 +519,8 @@ fn u5_syncs_when_the_payload_lock_changes() {
     assert_eq!(read(vault.path(), ".tepochcalli/uv.lock"), "lock v2\n");
 }
 
-/// U4 con el venv borrado y reparación que falla: error tipado, los 2
-/// configs vuelven byte-a-byte y el staging se purga (el backup queda).
+/// U4 with the venv deleted and a failing repair: typed error, the 2 configs
+/// return byte-by-byte and the staging is purged (the backup stays).
 #[test]
 fn u4_repair_failure_restores_both_configs() {
     let vault = update_vault();
@@ -400,7 +533,7 @@ fn u4_repair_failure_restores_both_configs() {
     let (deps, ui) = update_deps_ui(&proc, &http);
 
     let err = run_update(&FakePayload::new(payload.path()), &ui, vault.path(), &deps)
-        .expect_err("la reparación rota del venv es un fallo tipado");
+        .expect_err("the broken venv repair is a typed failure");
 
     assert!(matches!(err, WizardError::PhaseFailed), "got: {err:?}");
     assert_eq!(
@@ -408,7 +541,7 @@ fn u4_repair_failure_restores_both_configs() {
         before_toml
     );
     assert_eq!(read(vault.path(), "opencode.json"), before_json);
-    assert_eq!(backup_dirs(vault.path()).len(), 1, "el backup sobrevive");
+    assert_eq!(backup_dirs(vault.path()).len(), 1, "the backup survives");
     no_staging_or_bak(vault.path());
 }
 
@@ -427,9 +560,9 @@ fn update_cancelled_before_publish_leaves_the_vault_intact() {
     .expect_err("a cancelled update aborts typed");
 
     assert!(matches!(err, WizardError::UserAborted), "got: {err:?}");
-    // U1 ya respaldó antes de que U3 viera el token: el vault queda intacto
-    // salvo el backup (ADR-024 §4.3) y las 2 líneas P5 que U1 asegura en el
-    // `.gitignore` ANTES de copiar la `api_key`.
+    // U1 already backed up before U3 saw the token: the vault stays intact
+    // except for the backup (ADR-024 §4.3) and the 2 P5 lines U1 ensures in the
+    // `.gitignore` BEFORE copying the `api_key`.
     let mut after = snapshot(vault.path());
     after.retain(|(rel, _)| !rel.starts_with(".tepochcalli-backup-"));
     let ignore = after
@@ -444,10 +577,14 @@ fn update_cancelled_before_publish_leaves_the_vault_intact() {
     for line in [".tepochcalli-staging*/", ".tepochcalli-backup-*/"] {
         assert!(
             ignore.lines().any(|owned| owned.trim() == line),
-            "`{line}` queda antes del backup, got:\n{ignore}"
+            "`{line}` stays before the backup, got:\n{ignore}"
         );
     }
-    assert_eq!(backup_dirs(vault.path()).len(), 1, "U1 ya había respaldado");
+    assert_eq!(
+        backup_dirs(vault.path()).len(),
+        1,
+        "U1 had already backed up"
+    );
     no_staging_or_bak(vault.path());
 }
 
@@ -528,16 +665,16 @@ fn publish_failure_is_typed_and_never_falls_back_to_a_copy() {
     no_staging_or_bak(vault.path());
 }
 
-/// Trampa U3 a mitad de publicación: el rename falla tipado, el rollback
-/// restaura los 2 configs y el staging se purga (el backup U1 queda).
+/// Mid-publishing U3 trap: the rename fails in a typed way, rollback
+/// restores the 2 configs and the staging is purged (the U1 backup stays).
 #[test]
 fn u3_publish_failure_restores_both_configs() {
     let vault = update_vault();
     let payload = update_payload();
     let before_toml = read(vault.path(), ".tepochcalli/tepochcalli.toml");
     let before_json = read(vault.path(), "opencode.json");
-    // Trampa determinista: el payload trae `.tepochcalli/pyproject.toml`
-    // como fichero y el vault lo tiene como DIRECTORIO (el rename falla).
+    // Deterministic trap: the payload brings `.tepochcalli/pyproject.toml`
+    // as a file and the vault has it as a DIRECTORY (the rename fails).
     std::fs::remove_file(vault.path().join(".tepochcalli/pyproject.toml"))
         .expect("remove fixture file");
     std::fs::create_dir_all(vault.path().join(".tepochcalli/pyproject.toml")).expect("trap dir");
@@ -551,18 +688,18 @@ fn u3_publish_failure_restores_both_configs() {
     let (deps, ui) = update_deps_ui(&proc, &http);
 
     let err = run_update(&FakePayload::new(payload.path()), &ui, vault.path(), &deps)
-        .expect_err("el Update fallido no puede salir 0");
+        .expect_err("the failed Update cannot exit 0");
 
     assert!(
         matches!(err, WizardError::DiskFull | WizardError::PermissionDenied),
-        "fallo tipado de publicación, got: {err:?}"
+        "typed publication failure, got: {err:?}"
     );
     assert_eq!(
         read(vault.path(), ".tepochcalli/tepochcalli.toml"),
         before_toml
     );
     assert_eq!(read(vault.path(), "opencode.json"), before_json);
-    assert_eq!(backup_dirs(vault.path()).len(), 1, "el backup U1 sobrevive");
+    assert_eq!(backup_dirs(vault.path()).len(), 1, "the U1 backup survives");
     no_staging_or_bak(vault.path());
 }
 
@@ -581,7 +718,7 @@ fn update_scopes_pin_the_three_managed_paths() {
     ] {
         assert!(
             UPDATE_EXCLUDES.contains(&excluded),
-            "MODEL_DIR y el runtime vivo quedan fuera de U3: {excluded}"
+            "MODEL_DIR and the live runtime stay out of U3: {excluded}"
         );
     }
     assert_eq!(UPDATE_BACKUP_PREFIX, ".tepochcalli-backup-");
@@ -593,7 +730,7 @@ fn backup_configs_copies_exactly_two_files_with_private_mode() {
 
     let saved = backup_configs(vault.path())
         .expect("backup U1")
-        .expect("hay configs que guardar");
+        .expect("there are configs to save");
 
     assert!(saved.dir.starts_with(vault.path()));
     assert!(saved
@@ -624,10 +761,10 @@ fn backup_configs_copies_exactly_two_files_with_private_mode() {
                 .permissions()
                 .mode()
                 & 0o777;
-            assert_eq!(mode, 0o600, "el backup lleva la api_key: 600");
+            assert_eq!(mode, 0o600, "the backup carries the api_key: 600");
         }
     }
-    // Rollback directo: pisa los vivos y los deja byte-idénticos.
+    // Direct rollback: overwrites the live ones and leaves them byte-identical.
     std::fs::write(vault.path().join("opencode.json"), "{}\n").expect("pisar json");
     rollback_update(vault.path(), Some(&saved));
     assert_eq!(
@@ -652,7 +789,10 @@ fn stage_tree_ignores_out_of_scope_and_excluded_entries() {
 
     assert!(!staging.path().join("AGENTS.md").exists());
     assert!(staging.path().join("opencode.json").is_file());
-    assert!(staging.path().join(".opencode/agents/itzamna.md").is_file());
+    assert!(staging
+        .path()
+        .join(".opencode/agents/kukulkan.md")
+        .is_file());
     assert!(staging.path().join(".tepochcalli/pyproject.toml").is_file());
     assert!(!staging.path().join("00-resources/no-viaja.md").exists());
     assert!(!staging.path().join(".tepochcalli/venv").exists());
@@ -663,9 +803,9 @@ fn stage_tree_ignores_out_of_scope_and_excluded_entries() {
     assert!(!staging.path().join(".tepochcalli/models/evil").exists());
 }
 
-/// L2-8 (ancestro): un directorio del vault ya enlazado fuera hace que
-/// `create_dir_all`/`rename` escriban fuera; el publish lo rechaza ANTES de
-/// tocar el destino.
+/// L2-8 (ancestor): a vault directory already linked outside makes
+/// `create_dir_all`/`rename` write outside; publishing rejects it BEFORE
+/// touching the destination.
 #[cfg(unix)]
 #[test]
 fn publish_rejects_a_symlinked_parent_and_writes_nothing_outside() {
@@ -678,17 +818,17 @@ fn publish_rejects_a_symlinked_parent_and_writes_nothing_outside() {
     write_rel(&staging, ".tepochcalli/uv.lock", "lock\n");
 
     let err = staging::publish(&staging, vault.path(), PublishMode::Merge, None)
-        .expect_err("un padre enlazado escribiría fuera del vault");
+        .expect_err("a linked parent would write outside the vault");
 
     assert!(matches!(err, WizardError::PayloadCorrupt), "got: {err:?}");
     assert!(
         !outside.path().join("uv.lock").exists(),
-        "nada se escribe fuera del vault"
+        "nothing is written outside the vault"
     );
 }
 
-/// L2-8 (destino): un enlace COLGANTE en la ruta destino no se sigue —
-/// `fs::rename` sobre él lo sustituiría, pero el publish lo rechaza igual.
+/// L2-8 (destination): a DANGLING link at the destination path is not followed —
+/// `fs::rename` over it would replace it, but publishing rejects it all the same.
 #[cfg(unix)]
 #[test]
 fn publish_rejects_a_dangling_symlink_at_the_target_path() {
@@ -702,8 +842,11 @@ fn publish_rejects_a_dangling_symlink_at_the_target_path() {
     write_rel(&staging, "nota.md", "mio\n");
 
     let err = staging::publish(&staging, vault.path(), PublishMode::Merge, None)
-        .expect_err("un destino enlazado no se sigue");
+        .expect_err("a linked destination is not followed");
 
     assert!(matches!(err, WizardError::PayloadCorrupt), "got: {err:?}");
-    assert!(!trap.exists(), "el enlace colgante no se materializa fuera");
+    assert!(
+        !trap.exists(),
+        "the dangling link is not materialized outside"
+    );
 }

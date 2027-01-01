@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# Converter suite: in-process markitdown — the 3 converter tools + its
+# contract e2e. Runs ONLY these tests and REPORTS their time (600 s
+# development limit, no failing gate).
+# Usage: `just test-converter`.
+set -uo pipefail
+export UV_PROJECT_ENVIRONMENT="${UV_PROJECT_ENVIRONMENT:-venv}"
+repo_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+just --quiet logs-prune
+trap 'just --quiet logs-prune' EXIT
+start="$(date +%s)"
+status=0
+cd "${repo_root}/obsidian-workspace/.tepochcalli" && uv run --extra cpu python -m pytest -c pyproject.toml \
+    ../../tests/integration/test_mcp_convert_base64.py \
+    ../../tests/integration/test_mcp_convert_document.py \
+    ../../tests/integration/test_mcp_list_formats.py \
+    ../../tests/e2e/test_mcp_conversor_contract.py || status=$?
+echo "test-converter: $(( $(date +%s) - start ))s (600s development limit)"
+exit "${status}"

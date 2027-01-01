@@ -1,46 +1,48 @@
-"""Parseo y chunking con cita completa: texto plano directo y documentos con markitdown.
+"""Parsing and chunking with full citation: direct plain text and documents with markitdown.
 
-Sirve specs/spec-rag-engine.md §Chunking, §Fuentes y §Ruta de documentos (T3):
+Serves specs/spec-rag-engine.md §Chunking, §Sources and §Document route (T3):
 
-* `extract_text` — despacho por extensión: `.md`/`.markdown`/`.txt` se leen
-  directamente en UTF-8 estricto (BOM incluido, el MISMO decodificador que la
-  ruta de escritura de `app.index_file`); `pdf/docx/pptx/xlsx/xls` se extraen
-  con **markitdown en proceso** (D48/D53). En todos los casos el string
-  devuelto es el texto de referencia sobre el que se miden los offsets F1:
-  **para un binario, `char_start`/`char_end` se refieren al texto extraído,
-  nunca al binario** (`offsets_ref="extract"`, D50).
-* `chunk_document` — `RecursiveSplitter` con el presupuesto canónico
-  **`chunk_size=1536`, `chunk_overlap=192` en BYTES** (F4/D11: el splitter
-  mide bytes, no chars) y devuelve registros de chunk que arrastran la cita
-  DERIVADA con `citation.py` — `normalize_source_path`, `doc_kind_for`,
-  `validate_offsets`, `verify_slice_identity`, `heading_before` y `model_id`
-  se REUTILIZAN, no se reimplementan. **D54:** todo documento binario produce
-  `heading=None` aunque markitdown emita `#` para un `.docx`; un heading
-  inventado sería una cita falsa.
+* `extract_text` — dispatch by extension: `.md`/`.markdown`/`.txt` are read
+  directly in strict UTF-8 (BOM included, the SAME decoder as the
+  write path of `app.index_file`); `pdf/docx/pptx/xlsx/xls` are extracted
+  with **markitdown in-process** (D48/D53). In all cases the returned string
+  is the reference text over which the F1 offsets are measured:
+  **for a binary, `char_start`/`char_end` refer to the extracted text,
+  never to the binary** (`offsets_ref="extract"`, D50).
+* `chunk_document` — `RecursiveSplitter` with the canonical budget
+  **`chunk_size=1536`, `chunk_overlap=192` in BYTES** (F4/D11: the splitter
+  measures bytes, not chars) and returns chunk records carrying the DERIVED
+  citation with `citation.py` — `normalize_source_path`, `doc_kind_for`,
+  `validate_offsets`, `verify_slice_identity`, `heading_before` and `model_id`
+  are REUSED, not reimplemented. **Bounded D54 (F3.1 beta.17):** the
+  heading is derived with the real `HeadingScanner` over the extract in ALL
+  kinds — there is a heading only where the extract carries ATX (Office emits `#`;
+  the extracted PDF carries none ⇒ honest `None`). Inventing headings by line
+  heuristics is forbidden: an invented heading would be a false citation.
 
-**Anclaje a la fuente instalada (R3):** `markitdown==0.1.9`.
-`markitdown/_markitdown.py:322` declara
+**Anchoring to the installed source (R3):** `markitdown==0.1.10`.
+`markitdown/_markitdown.py:322` declares
 `MarkItDown.convert(source: str | requests.Response | Path | BinaryIO, *,
-stream_info=None, **kwargs) -> DocumentConverterResult`; el texto vive en
-`DocumentConverterResult.markdown` (`markitdown/_base_converter.py`). Los
-fallos del extractor son subclases de `MarkItDownException`
+stream_info=None, **kwargs) -> DocumentConverterResult`; the text lives in
+`DocumentConverterResult.markdown` (`markitdown/_base_converter.py`). Extractor
+failures are subclasses of `MarkItDownException`
 (`markitdown/_exceptions.py`: `FileConversionException`,
 `UnsupportedFormatException`, `MissingDependencyException`).
 
-**Change detection (D58, T5):** `extract_text`, `chunk_document` y
-`_to_document_chunk` (el helper que deriva la cita del chunk, en esta capa de
-infraestructura) se decoran con **`@coco.fn` sin `memo=True`**. En el pin
+**Change detection (D58, T5):** `extract_text`, `chunk_document` and
+`_to_document_chunk` (the helper that derives the chunk citation, in this
+infrastructure layer) are decorated with **`@coco.fn` without `memo=True`**. In the pin
 `cocoindex==1.0.25`, `_compute_logic_fingerprint`
-(`cocoindex/_internal/function.py:660-710`) hashea el AST canónico de la
-función y cada llamada añade ese fingerprint al contexto del llamador
-(`function.py:845`), que el memo de `index_file` agrega (`function.py:950`).
-Sin el decorador, editar el parser **no invalida** el memo y el índice queda
-obsoleto en silencio. `citation.py` se mantiene como dominio puro (sin
-`cocoindex`, test de arquitectura): por eso el helper trackeado es
-`_to_document_chunk`, no las funciones de `citation`.
+(`cocoindex/_internal/function.py:660-710`) hashes the canonical AST of the
+function and each call adds that fingerprint to the caller's context
+(`function.py:845`), which the `index_file` memo aggregates (`function.py:950`).
+Without the decorator, editing the parser does **not invalidate** the memo and the index stays
+silently stale. `citation.py` stays as pure domain (no
+`cocoindex`, architecture test): that is why the tracked helper is
+`_to_document_chunk`, not the `citation` functions.
 
-Como `citation`/`config`, este módulo solo trae primitivas del dominio de cita
-más el splitter de cocoindex: la infraestructura del walk vive en `source.py`.
+Like `citation`/`config`, this module only brings citation-domain primitives
+plus the cocoindex splitter: the walk infrastructure lives in `source.py`.
 """
 
 from __future__ import annotations
@@ -52,7 +54,7 @@ from typing import Final
 import cocoindex as coco
 from cocoindex.ops.text import RecursiveSplitter
 from cocoindex.resources.chunk import Chunk
-from markitdown import MarkItDown, MarkItDownException
+from markitdown import MarkItDown, MarkItDownException, PdfLimits, ResourceLimitExceeded
 
 from .citation import (
     SOURCE_OFFSETS_DOC_KINDS,
@@ -65,10 +67,32 @@ from .citation import (
     validate_offsets,
     verify_slice_identity,
 )
-from .config import ChunkingConfig, Config
+from .config import ChunkingConfig, Config, ExtractionConfig
 
 SPLITTER: Final = RecursiveSplitter()
-"""Instancia única del splitter: estadoless, seguro entre documentos (§Chunking)."""
+"""Single splitter instance: stateless, safe between documents (§Chunking)."""
+
+PDF_MAX_CHARS_PER_PAGE: Final = 100_000
+"""Internal per-page quota of markitdown 0.1.10 — NOT configurable (`[extraction]`)."""
+
+
+def _pdf_limits(extraction: ExtractionConfig) -> PdfLimits:
+    """Effective `PdfLimits`: `max_input_bytes` FOLLOWS the configured `max_file_bytes`.
+
+    So the pin's input guard (128 MiB factory) never binds below
+    a cap raised by the user in `[extraction]`. The remaining quotas come
+    from the same section; `max_chars_per_page` stays at its internal constant.
+    """
+    return PdfLimits(
+        max_input_bytes=extraction.max_file_bytes,
+        max_chars_per_page=PDF_MAX_CHARS_PER_PAGE,
+        max_total_chars=extraction.max_total_chars,
+        max_output_chars=extraction.max_output_chars,
+    )
+
+
+_PDF_LIMITS: Final = _pdf_limits(ExtractionConfig())
+"""Default engine quotas (no `[extraction]` in the TOML)."""
 
 _SPLITTER_LANGUAGE: Final[dict[DocKind, str]] = {
     "md": "markdown",
@@ -80,102 +104,138 @@ _SPLITTER_LANGUAGE: Final[dict[DocKind, str]] = {
     "xlsx": "markdown",
     "xls": "markdown",
 }
-"""Separadores por `doc_kind` — heading ATX/párrafo/oración/palabra (§Chunking, F4).
+"""Separators by `doc_kind` — ATX heading/paragraph/sentence/word (§Chunking, F4).
 
-Para los binarios, los del markdown: markitdown devuelve texto/markdown (un
-`.xlsx` sale como tabla markdown), así que su estructura se parte igual.
+For binaries, those of markdown: markitdown returns text/markdown (an
+`.xlsx` comes out as a markdown table), so its structure splits the same way.
 """
 
 
 class ExtractionError(Exception):
-    """markitdown no pudo extraer texto de un documento (T3, D48/OM-11).
+    """markitdown could not extract text from a document (T3, D48/OM-11).
 
-    `detail` es la explicación humana que `source.classify_file` copia al
-    `SkippedSource` y que el log del refresh muestra; el motivo tipado es
-    `source.SkipReason.EXTRACTION_FAILED`. Un documento sin texto JAMÁS se
-    indexa como fila vacía: se lanza antes de trocear.
+    `detail` is the human explanation `source.classify_file` copies to the
+    `SkippedSource` and the refresh log shows; the typed reason is
+    `source.SkipReason.EXTRACTION_FAILED`. A document with no text is NEVER
+    indexed as an empty row: it raises before chunking.
     """
 
-    def __init__(self, detail: str) -> None:
-        """`detail` distingue «corrupto/cifrado» de «sin capa de texto»."""
+    def __init__(
+        self,
+        detail: str,
+        *,
+        limit_kind: str | None = None,
+        limit_chars: int | None = None,
+    ) -> None:
+        """`detail` distinguishes “corrupt/encrypted” from “no text layer”.
+
+        `limit_kind`/`limit_chars` only when a `PdfLimits` quota bound: closed
+        quota token and its effective value (feedback of `files[]`/convert).
+        """
         super().__init__(f"extraction_failed: {detail}")
         self.detail = detail
+        self.limit_kind = limit_kind
+        self.limit_chars = limit_chars
 
 
 @dataclass(frozen=True)
 class DocumentChunk:
-    """Chunk en memoria con su cita completa — el esquema de fila de T6 sin `vector`/`id`."""
+    """In-memory chunk with its full citation — the T6 row schema without `vector`/`id`."""
 
     source_path: str
-    """Ruta POSIX relativa al vault (no nula, anidamiento intacto; D41)."""
+    """Vault-relative POSIX path (non-null, nesting intact; D41)."""
 
     doc_kind: DocKind
-    """`md|markdown|txt|pdf|docx|pptx|xlsx|xls` (no nulo; D43)."""
+    """`md|markdown|txt|pdf|docx|pptx|xlsx|xls` (non-null; D43)."""
 
     heading: str | None
-    """Último heading ATX previo en texto plano; `None` sin padre o en binarios (D13/D54)."""
+    """Last previous ATX heading in plain text; `None` with no parent or in binaries (D13/D54)."""
 
     char_start: int
-    """Offset de carácter inicio dentro del texto extraído (no nulo; identidad F1)."""
+    """Start character offset within the extracted text (non-null; F1 identity)."""
 
     char_end: int
-    """Offset de carácter fin, exclusivo (no nulo): el slice del documento reproduce `text` (F1)."""
+    """End character offset, exclusive (non-null): the document slice reproduces `text` (F1)."""
 
     text: str
-    """Contenido exacto del chunk — idéntico al slice que declaran los offsets (F1)."""
+    """Exact chunk content — identical to the slice the offsets declare (F1)."""
 
     model: str
-    """Embedder que va a vectorizar el chunk — detección de índice mixto (ADR-006)."""
+    """Embedder that will vectorize the chunk — mixed-index detection (ADR-006)."""
+
+
+def _limit_for_message(message: str, extraction: ExtractionConfig) -> tuple[str | None, int | None]:
+    """Map the REAL literal of the pin (`_pdf_limits.py` 0.1.10) to `(kind, effective value)`.
+
+    Closed literals from the installed package, with no invented substring: each
+    `ResourceLimitExceeded` message names exactly one quota.
+    """
+    if "PDF total character limit exceeded" in message:
+        return "pdf_total_chars", extraction.max_total_chars
+    if "PDF output character limit exceeded" in message:
+        return "pdf_output_chars", extraction.max_output_chars
+    if "PDF per-page character limit exceeded" in message:
+        return "pdf_per_page_chars", PDF_MAX_CHARS_PER_PAGE
+    if "PDF input byte limit exceeded" in message:
+        return "pdf_input_bytes", extraction.max_file_bytes
+    return None, None
 
 
 @coco.fn
-def extract_text(file_path: Path) -> str:
-    """Extrae el texto de un archivo según su extensión (§Fuentes, §Ruta de documentos).
+def extract_text(file_path: Path, *, extraction: ExtractionConfig | None = None) -> str:
+    """Extract the text of a file according to its extension (§Sources, §Document route).
 
-    **Tracked (`@coco.fn`, D58):** su lógica entra en el fingerprint del
-    `index_file` memoizado; editar el parser invalida el índice. Llamarlo en
-    async desde un componente con `extract_text.as_async(...)` lo ejecuta en un
-    hilo (`SyncFunction.as_async`, `cocoindex/_internal/function.py:952-954`),
-    sin bloquear el event loop del engine.
+    **Tracked (`@coco.fn`, D58):** its logic enters the fingerprint of the
+    memoized `index_file`; editing the parser invalidates the index. Calling it
+    async from a component with `extract_text.as_async(...)` runs it in a
+    thread (`SyncFunction.as_async`, `cocoindex/_internal/function.py:952-954`),
+    without blocking the engine event loop.
 
-    `.md`, `.markdown` y `.txt` se leen como UTF-8 sin transformación
-    (decodificador estricto, BOM incluido: el MISMO que la ruta de escritura de
-    `app.index_file`). El resto (`pdf/docx/pptx/xlsx/xls`) pasa por markitdown
-    en proceso. En TODOS los casos el string devuelto es el texto de referencia
-    sobre el que `chunk_document` mide los offsets F1 — para un binario esos
-    offsets se refieren al **texto extraído**, nunca al binario (D50).
+    `.md`, `.markdown` and `.txt` are read as UTF-8 without transformation
+    (strict decoder, BOM included: the SAME one as the write path of
+    `app.index_file`). The rest (`pdf/docx/pptx/xlsx/xls`) goes through markitdown
+    in-process. In ALL cases the returned string is the reference text
+    over which `chunk_document` measures the F1 offsets — for a binary those
+    offsets refer to the **extracted text**, never to the binary (D50).
 
-    Un fallo del extractor (corrupto, cifrado, no soportado) o un documento
-    **sin capa de texto** (extracción vacía o solo espacios) lanza
-    `ExtractionError`; nunca se devuelve el binario crudo y nunca se indexa un
-    documento vacío (OM-11). Extensiones fuera de la whitelist las rechaza
+    An extractor failure (corrupt, encrypted, unsupported) or a document
+    **with no text layer** (empty extraction or whitespace only) raises
+    `ExtractionError`; the raw binary is never returned and an empty document is never
+    indexed (OM-11). Extensions outside the whitelist are rejected by
     `citation.doc_kind_for`.
     """
     kind = doc_kind_for(file_path)
     if kind in SOURCE_OFFSETS_DOC_KINDS:
         return file_path.read_text(encoding="utf-8")
-    return _extract_markdown(file_path)
+    return _extract_markdown(file_path, ExtractionConfig() if extraction is None else extraction)
 
 
-def _extract_markdown(file_path: Path) -> str:
-    """Extrae un documento binario con markitdown y valida que tenga texto.
+def _extract_markdown(file_path: Path, extraction: ExtractionConfig) -> str:
+    """Extract a binary document with markitdown and validates it has text.
 
-    Fuente instalada `markitdown==0.1.9`: `MarkItDown().convert(path).markdown`
-    (ver docstring del módulo). Los fallos del extractor se traducen a
-    `ExtractionError`; un extracto vacío o solo espacios también — es el caso
-    típico de un PDF escaneado sin OCR (fuera de alcance v1) y jamás debe
-    producir una fila vacía.
+    Installed source `markitdown==0.1.10`: `MarkItDown(pdf_limits=...).convert(path).markdown`
+    (see module docstring). Extractor failures translate to
+    `ExtractionError`; an empty or whitespace-only extract does too — it is the
+    typical case of a scanned PDF without OCR (out of v1 scope) and must never
+    produce an empty row.
     """
     try:
-        markdown = MarkItDown().convert(file_path).markdown
+        markdown = MarkItDown(pdf_limits=_pdf_limits(extraction)).convert(file_path).markdown
+    except ResourceLimitExceeded as exc:
+        limit_kind, limit_chars = _limit_for_message(str(exc), extraction)
+        raise ExtractionError(
+            f"PDF extraction limit exceeded: {exc}",
+            limit_kind=limit_kind,
+            limit_chars=limit_chars,
+        ) from exc
     except MarkItDownException as exc:
-        raise ExtractionError(f"documento corrupto, cifrado o no soportado: {exc}") from exc
+        raise ExtractionError(f"corrupt, encrypted or unsupported document: {exc}") from exc
     except OSError as exc:
-        raise ExtractionError(f"no se pudo leer el documento: {exc}") from exc
+        raise ExtractionError(f"could not read the document: {exc}") from exc
     if not markdown.strip():
         raise ExtractionError(
-            "sin capa de texto (posible documento escaneado; OCR no soportado) — "
-            "no se indexa un documento vacío"
+            "no text layer (possible scanned document; OCR not supported) — "
+            "an empty document is not indexed"
         )
     return markdown
 
@@ -187,28 +247,30 @@ def chunk_document(
     *,
     config: Config | None = None,
 ) -> list[DocumentChunk]:
-    r"""Particiona `text` y devuelve chunks con la cita derivada (§Chunking).
+    r"""Partitions `text` and returns chunks with the derived citation (§Chunking).
 
-    **Tracked (`@coco.fn`, D58):** cambiar la lógica del troceo o de la cita
-    invalida el memo de `index_file`; sin el decorador el índice quedaría
-    stale en silencio.
+    **Tracked (`@coco.fn`, D58):** changing the chunking or citation logic
+    invalidates the `index_file` memo; without the decorator the index would stay
+    silently stale.
 
-    El presupuesto sale de `config.ChunkingConfig` —default 1536/192 en
-    **BYTES** (D11)—, `source_path` se normaliza con el dominio de cita y cada
-    chunk valida sus offsets (`validate_offsets`) y su identidad F1
-    (`verify_slice_identity`), lanzando `CitationError` si el splitter
-    devolviera un rango que no reproduce su propio texto. Texto vacío → `[]`.
+    The budget comes from `config.ChunkingConfig` —default 1536/192 in
+    **BYTES** (D11)—, `source_path` is normalized with the citation domain and each
+    chunk validates its offsets (`validate_offsets`) and its F1 identity
+    (`verify_slice_identity`), raising `CitationError` if the splitter
+    returned a range that does not reproduce its own text. Empty text → `[]`.
 
-    Para un documento binario, `text` es el extracto de markitdown y
-    `char_start`/`char_end` se miden sobre ESTE string (nunca sobre el
-    binario); su `heading` es siempre `None` (D54), aunque el extracto contenga
-    líneas `#`: no se citan headings que markitdown no garantiza.
+    For a binary document, `text` is the markitdown extract and
+    `char_start`/`char_end` are measured over THIS string (never over the
+    binary); its `heading` is derived by the scanner over the extract (F3.1): there is
+    a heading only where the extract carries real ATX — in an extracted PDF there is
+    none (measured 0) and it stays `None`.
 
-    Ejemplo:
-        >>> texto = "# Título\n\nprosa."
-        >>> chunks = chunk_document(texto, "sub/nota.md")
+    Example:
+        >>> text = "# Title\n\nprose."
+        >>> chunks = chunk_document(text, "sub/note.md")
         >>> chunks[0].source_path, chunks[0].doc_kind
-        ('sub/nota.md', 'md')
+        ('sub/note.md', 'md')
+
     """
     if not text:
         return []
@@ -221,8 +283,8 @@ def chunk_document(
         chunk_overlap=chunking.overlap,
         language=_SPLITTER_LANGUAGE[kind],
     )
-    scanner = HeadingScanner(text)  # cursor compartido: los chunks llegan en orden
-    model = "" if config is None else model_id(config)  # sin config no hay id que inventar
+    scanner = HeadingScanner(text)  # shared cursor: chunks arrive in order
+    model = "" if config is None else model_id(config)  # no config: no id to invent
     return [
         _to_document_chunk(text, chunk, canonical_path, kind, model, scanner) for chunk in chunks
     ]
@@ -237,22 +299,23 @@ def _to_document_chunk(
     model: str,
     scanner: HeadingScanner,
 ) -> DocumentChunk:
-    """Deriva la cita de un `Chunk` del splitter reutilizando el dominio de cita (F1).
+    """Derive the citation of a splitter `Chunk` reusing the citation domain (F1).
 
-    Es el helper de cita de la capa de infraestructura: decorarlo con `@coco.fn`
-    (sin `memo`) mete en el fingerprint la derivación de `heading`, offsets y
-    validación F1. Las funciones puras de `citation` no se decoran porque el
-    test de arquitectura prohíbe `cocoindex` en el dominio (ADR-005).
+    It is the citation helper of the infrastructure layer: decorating it with `@coco.fn`
+    (without `memo`) puts the derivation of `heading`, offsets and
+    F1 validation into the fingerprint. The pure `citation` functions are not decorated because the
+    architecture test forbids `cocoindex` in the domain (ADR-005).
     """
     char_start, char_end = validate_offsets(text, chunk.start.char_offset, chunk.end.char_offset)
     if not verify_slice_identity(text, char_start, char_end, chunk.text):
         raise CitationError(
-            f"Offsets [{char_start}, {char_end}) no reproducen el chunk de {canonical_path} "
-            "— identidad F1 rota (ver spec-rag-engine §Chunking)"
+            f"Offsets [{char_start}, {char_end}) do not reproduce the chunk of {canonical_path} "
+            "— F1 identity broken (see spec-rag-engine §Chunking)"
         )
-    derived_heading = (
-        scanner.heading_before(char_start) if kind in SOURCE_OFFSETS_DOC_KINDS else None
-    )
+    # F3.1 (bounded D54): the scanner rules in all kinds — last previous ATX,
+    # or the ATX that opens the chunk if `char_start` falls on its line
+    # (cocoindex 1.4.0); with no ATX in the extract there is no heading.
+    derived_heading = scanner.heading_for_chunk(char_start)
     return DocumentChunk(
         source_path=canonical_path,
         doc_kind=kind,

@@ -1,42 +1,43 @@
-"""Handler de `search`: de la pregunta a los chunks citados dentro del presupuesto (T2).
+"""`search` handler: from the question to the cited chunks within budget (T2).
 
-El camino caliente del producto (tasks/plan.md §6 T2). Depende del PUERTO, no
-del motor (ADR-005; §8 del plan): recibe un `SearchBackend` inyectado por el
-composition root (`server.py`, el ÚNICO módulo del server que conoce SDK, flow
-con motor y config — test de arquitectura extendido en T2).
+The product's hot path (tasks/plan.md §6 T2). Depends on the PORT, not on
+the engine (ADR-005; plan §8): receives a `SearchBackend` injected by the
+composition root (`server.py`, the ONLY module of the server that knows SDK, flow
+with engine and config — architecture test extended in T2).
 
-Flujo del handler, en orden de precedencia (la cadena D7.3 de T6):
+Handler flow, in precedence order (the D7.3 chain of T6):
 
-1. valida args en el borde — `top_k` ∈ [1,20] (`budget`) y glob relativo
-   (`paths`) → `VALIDATION_ERROR` SIN tocar el índice;
-2. **R1: costura `embedder_available`** → `E_NO_EMBEDDER` ANTES de construir
-   nada ni mirar el índice (`E_NO_EMBEDDER > INDEX_EMPTY >
+1. validates args at the edge — `top_k` ∈ [1,20] (`budget`) and relative glob
+   (`paths`) → `VALIDATION_ERROR` WITHOUT touching the index;
+2. **R1: `embedder_available` seam** → `E_NO_EMBEDDER` BEFORE building
+   anything or looking at the index (`E_NO_EMBEDDER > INDEX_EMPTY >
    E_MODEL_MISMATCH > E_API_AUTH`);
-3. **arranque del backend** — la FACTORY inyectada (`_backend()` del composition
-   root: resolver vault + config) se invoca AQUÍ, bajo la guarda (G1);
-4. estado del índice — vacío → `INDEX_EMPTY`; modelo de las filas ≠ config →
-   `E_MODEL_MISMATCH` (alias legado, SIN cruzar dims: el embed de la query ni
-   se intenta) — ambos ANTES de buscar. Revisión 2026-10-27: una tabla
-   EXISTENTE pero ILEGIBLE ya no se finge vacía — el `ValueError` del backend
-   escala ⇒ `INTERNAL`; solo la ausencia (DB o tabla) produce `INDEX_EMPTY`;
-5. búsqueda por el puerto `ChunkReader` (el ADAPTADOR valida query y VECTORIZA
-   la query: `took_ms` incluye el embed por construcción); los fallos del
-   corte se traducen AQUÍ: `EmbedderAuthError` → `E_API_AUTH`,
+3. **backend startup** — the injected FACTORY (`_backend()` of the composition
+   root: resolve vault + config) is invoked HERE, under the guard (G1);
+4. index state — empty → `INDEX_EMPTY`; row model ≠ config →
+   `E_MODEL_MISMATCH` (legacy alias, WITHOUT crossing dims: the query embed is not even
+   attempted) — both BEFORE searching. 2026-10-27 review: an EXISTING but
+   UNREADABLE table is no longer feigned empty — the backend `ValueError`
+   escalates ⇒ `INTERNAL`; only absence (DB or table) yields `INDEX_EMPTY`;
+5. search through the `ChunkReader` port (the ADAPTER validates the query and VECTORIZES
+   it: `took_ms` includes the embed by construction); failures of the
+   layer are translated HERE: `EmbedderAuthError` → `E_API_AUTH`,
    `EmbedderOfflineError` → `E_OFFLINE_NO_CACHE`, `EmbedderModelError` →
    `E_MODEL_INVALID`, `EmbedderUnavailableError` → `E_NO_EMBEDDER`;
-6. presupuesto — corte determinista al techo 1600 (`truncated`), y `took_ms`
-   se cierra al terminar de ensamblar el payload, justo antes de serializar.
+6. budget — deterministic cut at the 1600 ceiling (`truncated`), and `took_ms`
+   closes when payload assembly finishes, just before serializing.
 
-`ValueError` del ADAPTADOR (query/path_filter) → `VALIDATION_ERROR`; el
-resto —arranque, estado del índice o búsqueda— lo captura
-`@errors.internal_guard` (G1): `INTERNAL` canónico con el traceback en el log
-stderr, nunca texto libre al cliente (los fallos de API no cubiertos llegan
-como `EmbedderApiError` YA SCRUBEADA: la clave no alcanza el log).
+Adapter `ValueError` (query/path_filter) → `VALIDATION_ERROR`; the
+rest —startup, index state or search— is caught by
+`@errors.internal_guard` (G1): canonical `INTERNAL` with the traceback in the
+stderr log, never free text to the client (uncovered API failures arrive
+as ALREADY-SCRUBBED `EmbedderApiError`: the key never reaches the log).
 """
 
 from __future__ import annotations
 
 import asyncio
+import logging
 import time
 from collections.abc import Callable
 from dataclasses import asdict
@@ -46,31 +47,33 @@ from tepochcalli_flow.ports import CitedChunk
 
 from tepochcalli_mcp import budget, embedder, errors, paths
 
+logger = logging.getLogger(__name__)
+
 
 class SearchBackend(Protocol):
-    """Puerto fino que el composition root inyecta al handler (decisión T2).
+    """Thin port the composition root injects into the handler (T2 decision).
 
-    * `expected_model`: modelo configurado — comparado con `index_models` SIN
-      cruzar dims (spec-mcp-server §E_MODEL_MISMATCH).
-    * `index_models`: conjunto de `model` de las filas del índice; vacío ⇒ el
-      índice no existe aún (`INDEX_EMPTY`).
-    * `cited_chunks`: búsqueda por el puerto `ChunkReader` de Phase 1 —
-      incluye el embed de la query (spec-mcp-server §Presupuestos de latencia).
+    * `expected_model`: configured model — compared with `index_models` WITHOUT
+      crossing dims (spec-mcp-server §E_MODEL_MISMATCH).
+    * `index_models`: set of `model` of the index rows; empty ⇒ the
+      index does not exist yet (`INDEX_EMPTY`).
+    * `cited_chunks`: search through the Phase 1 `ChunkReader` port —
+      includes the query embed (spec-mcp-server §Latency budgets).
     """
 
     @property
     def expected_model(self) -> str:
-        """Modelo de embeddings de la config del vault."""
+        """Embedding model of the vault config."""
         ...
 
     async def index_models(self) -> set[str]:
-        """Conjunto de `model` de las filas del índice (solo lectura)."""
+        """Set of `model` of the index rows (read-only)."""
         ...
 
     async def cited_chunks(
         self, query: str, top_k: int, path_filter: str | None
     ) -> list[CitedChunk]:
-        """Los `top_k` chunks más relevantes, score descendente (puerto Phase 1)."""
+        """Return the `top_k` most relevant chunks, in descending score order (Phase 1 port)."""
         ...
 
 
@@ -83,21 +86,21 @@ async def search(
     backend_factory: Callable[[], SearchBackend],
     embedder_available: Callable[[], bool],
 ) -> dict[str, object]:
-    """`{query, took_ms, truncated, results}` — la forma congelada de §search (plan §5).
+    """`{query, took_ms, truncated, results}` — the frozen shape of §search (plan §5).
 
-    Cada resultado trae los 7 campos en su orden congelado; los errores usan la
-    taxonomía de `errors` (payloads con clave `error` → el empaquetador marca
-    `is_error` en el `CallToolResult`).
+    Each result carries the 7 fields in their frozen order; errors use the
+    `errors` taxonomy (payloads with an `error` key → the packager marks
+    `is_error` in the `CallToolResult`).
 
-    `backend_factory` en vez de la instancia (decisión G1): el arranque del
-    backend —`resolve_vault_root()` + `load_config()` en `server._backend()`—
-    ocurre DENTRO del handler, bajo `@errors.internal_guard`. Si el composition
-    root construye el backend antes de llamar, un fallo ahí escapa al SDK con
-    texto libre; con la factory no hay ese punto ciego.
+    `backend_factory` instead of the instance (G1 decision): backend startup
+    —`resolve_vault_root()` + `load_config()` in `server._backend()`—
+    happens INSIDE the handler, under `@errors.internal_guard`. If the composition
+    root built the backend before calling, a failure there escapes to the SDK with
+    free text; with the factory there is no such blind spot.
 
-    `embedder_available` (costura R1/T6, REQUIRED para que la precedencia sea
-    visible en la firma): `False` ⇒ `E_NO_EMBEDDER` sin construir el backend
-    ni mirar el índice — la cadena D7.3 empieza aquí.
+    `embedder_available` (R1/T6 seam, REQUIRED so precedence is
+    visible in the signature): `False` ⇒ `E_NO_EMBEDDER` without building the backend
+    nor looking at the index — the D7.3 chain starts here.
     """
     started = time.perf_counter()
     try:
@@ -106,16 +109,16 @@ async def search(
     except ValueError as exc:
         return errors.validation_error(str(exc))
     if not embedder_available():
-        return errors.no_embedder()  # R1: precede a INDEX_EMPTY y a todo lo demás
-    # W-12: el arranque de la factory (resolve vault + config: toml en disco)
-    # hace I/O — va FUERA del event loop, igual que el refresh de T3.
+        return errors.no_embedder()  # R1: precedes INDEX_EMPTY and everything else
+    # W-12: factory startup (resolve vault + config: toml on disk)
+    # does I/O — goes OUTSIDE the event loop, just like T3's refresh.
     backend = await asyncio.to_thread(backend_factory)
     index_models = await backend.index_models()
-    # Revisión Phase 2: una tabla EXISTENTE pero ilegible ya NO se finge vacía —
-    # el `ValueError` del backend ESCALA y el guard lo convierte en `INTERNAL`
-    # (roto ≠ inexistente; `INDEX_EMPTY` solo con `model`s == ∅). Los
-    # `ValueError` que SÍ siguen aquí abajo son del borde del ADAPTADOR
-    # (`cited_chunks`: path_filter/query), donde son validación de usuario.
+    # Phase 2 review: an EXISTING but unreadable table is NO LONGER feigned empty —
+    # the backend `ValueError` ESCALATES and the guard turns it into `INTERNAL`
+    # (broken ≠ nonexistent; `INDEX_EMPTY` only with `model`s == ∅). The
+    # `ValueError`s that DO stay down here are from the ADAPTER edge
+    # (`cited_chunks`: path_filter/query), where they are user validation.
     if not index_models:
         return errors.index_empty()
     if index_models != {backend.expected_model}:
@@ -125,22 +128,30 @@ async def search(
     except ValueError as exc:
         return errors.validation_error(str(exc))
     except embedder.EmbedderAuthError as exc:
-        return errors.api_auth(str(exc))  # str = SOLO el nombre de la env var
+        # str = ONLY the env var name; `cause` only on a real 401/403 (F1.5).
+        return errors.api_auth(str(exc), cause=exc.cause)
     except embedder.EmbedderOfflineError:
         return errors.offline_no_cache()
-    except embedder.EmbedderModelError:
-        return errors.model_invalid()
+    except embedder.EmbedderInsufficientVramError as exc:
+        return errors.insufficient_vram(exc.cause, exc.free_mib, exc.required_mib)
+    except embedder.EmbedderModelError as exc:
+        return errors.model_invalid(cause=exc.cause)
+    except embedder.EmbedderApiError as exc:
+        # F1.5: provider down ⇒ INTERNAL with `details.cause`; the already-scrubbed
+        # detail stays in the log (stderr), never the raw body nor the key.
+        logger.error("provider embed failed (cause=%s): %s", exc.cause, exc)
+        return errors.internal(cause=exc.cause)
     except embedder.EmbedderUnavailableError:
         return errors.no_embedder()
-    # El resto (EmbedderApiError ya scrubeado, errores del puerto, cualquier
-    # cosa) lo captura el decorador: INTERNAL canónico + traceback al log (G1).
+    # The rest (port errors, anything else) is caught by the
+    # decorator: canonical INTERNAL + traceback to the log (G1).
     kept, truncated = budget.apply_budget(chunks)
-    # `asdict` copia los 7 campos EN SU ORDEN congelado (mismo patrón que
-    # `_refresh_once` en `server.py`): el dataclass del puerto ES la forma del
-    # payload, sin recalcularlos a mano — donde el orden puede empezar a mentir.
+    # `asdict` copies the 7 fields IN their frozen ORDER (same pattern as
+    # `_refresh_once` in `server.py`): the port dataclass IS the payload
+    # shape, without recomputing them by hand — where the order could start lying.
     results: list[dict[str, object]] = [asdict(chunk) for chunk in kept]
-    # took_ms se cierra al terminar de ensamblar el payload: desde la ENTRADA
-    # del handler (t0) hasta serializar, embed incluido (spec §Presupuestos).
+    # took_ms closes when payload assembly finishes: from handler ENTRY
+    # (t0) until serializing, embed included (spec §Budgets).
     elapsed_ms = round((time.perf_counter() - started) * 1000)
     return {
         "query": query,

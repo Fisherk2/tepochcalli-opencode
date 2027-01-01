@@ -1,5 +1,5 @@
-//! `--model`/`--revision` en el borde del CLI: forma validada antes de la
-//! red (exit 2, sin TTY ni gate) y documentada en `--help` de ambos comandos.
+//! `--model`/`--revision` at the CLI edge: shape validated before the
+//! network (exit 2, no TTY nor gate) and documented in `--help` of both commands.
 
 mod common;
 
@@ -23,7 +23,7 @@ fn model_con_skip_model_es_error_de_uso() {
     let err = stderr_text(&out);
     assert!(
         err.contains("--model") && err.contains("--skip-model"),
-        "el mensaje nombra los dos flags, got:\n{err}"
+        "the message names both flags, got:\n{err}"
     );
 }
 
@@ -66,7 +66,7 @@ fn model_invalido_es_error_de_uso_que_nombra_el_flag() {
         let err = stderr_text(&out);
         assert!(
             err.contains("--model"),
-            "args {command:?} debe nombrar `--model`, got:\n{err}"
+            "args {command:?} must name `--model`, got:\n{err}"
         );
     }
 }
@@ -88,7 +88,7 @@ fn revision_invalida_es_error_de_uso_que_nombra_el_flag() {
     let err = stderr_text(&out);
     assert!(
         err.contains("--revision"),
-        "el mensaje nombra `--revision`, got:\n{err}"
+        "the message names `--revision`, got:\n{err}"
     );
 }
 
@@ -104,7 +104,7 @@ fn help_de_install_y_config_embedder_lista_los_dos_flags() {
         for flag in ["--model <id>", "--revision <sha40>"] {
             assert!(
                 text.contains(flag),
-                "args {command:?} debe documentar `{flag}`:\n{text}"
+                "args {command:?} must document `{flag}`:\n{text}"
             );
         }
     }

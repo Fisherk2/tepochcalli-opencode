@@ -1,33 +1,33 @@
-"""T3+T8: handler `index_refresh` — reporte tal cual, raíces configuradas y precedencias.
+"""T3+T8: `index_refresh` handler — report as-is, configured roots and precedences.
 
-Fuentes de verdad:
+Sources of truth:
 
-* tasks/plan.md §6 T3 — `asdict(RefreshReport)` SIN recalcular; `locked:true`
-  ⇒ tres ceros y sin update; `E_NO_EMBEDDER` precede a `INDEX_EMPTY`;
-  idempotencia; handler no bloqueante.
-* tasks/todo.md T8 AC (a)-(j) — las raíces configuradas (`INDEXER_DIR`) se
-  validan en el borde ANTES de la costura (`paths.validate_roots`, puro) ⇒
-  `VALIDATION_ERROR`, nunca `INTERNAL` (OM-15); fail-fast atómico (D65);
-  `VALIDATION_ERROR` precede a `E_NO_EMBEDDER`; la respuesta conserva las 5
-  claves y añade `roots`.
+* tasks/plan.md §6 T3 — `asdict(RefreshReport)` WITHOUT recomputing; `locked:true`
+⇒ three zeros and no update; `E_NO_EMBEDDER` precedes `INDEX_EMPTY`;
+idempotency; non-blocking handler.
+* tasks/todo.md T8 AC (a)-(j) — the configured roots (`INDEXER_DIR`) are
+validated at the edge BEFORE the seam (`paths.validate_roots`, pure) ⇒
+`VALIDATION_ERROR`, never `INTERNAL` (OM-15); atomic fail-fast (D65);
+`VALIDATION_ERROR` precedes `E_NO_EMBEDDER`; the answer keeps the 5
+keys and adds `roots`.
 * specs/spec-mcp-server.md §Tool `index_refresh`.
 
-Decisiones de capa, documentadas:
+Layer decisions, documented:
 
-* El handler NO importa `tepochcalli_flow.models` ni `app` (importan
-  `cocoindex`: test de arquitectura lo prohíbe en `tepochcalli_mcp.tools.*`).
-  El composition root (`server.py`, exento) entrega el DTO ya serializado con
-  `dataclasses.asdict` — el handler lo devuelve TAL CUAL, sin tocar cuentas.
-* `refresh` es síncrono y bloqueante ⇒ el handler lo corre con
-  `asyncio.to_thread` (AC: no satura el event loop) y recibe las raíces ya
-  normalizadas (tupla relativa al vault), no el argumento crudo.
-* **Costura `E_NO_EMBEDDER`:** `embedder_available` es un seam inyectado. La
-  PRECEDENCIA se demuestra con el fake, sin tocar `flow/`. El borde de raíces
-  corre ANTES (AC g): un argumento mal escrito se responde como
-  `VALIDATION_ERROR` aunque el embedder esté apagado.
-* Los tests usan un vault REAL de `tmp_path` (con `00-resources/` y dos
-  carpetas) porque `validate_roots` exige existencia y tipo: validar con un
-  fake de `paths` probaría el fake, no el borde.
+* The handler does NOT import `tepochcalli_flow.models` nor `app` (they import
+`cocoindex`: the architecture test forbids it in `tepochcalli_mcp.tools.*`).
+The composition root (`server.py`, exempt) delivers the already-serialized DTO with
+`dataclasses.asdict` — the handler returns it AS-IS, untouched counts.
+* `refresh` is synchronous and blocking ⇒ the handler runs it with
+`asyncio.to_thread` (AC: does not saturate the event loop) and receives the roots already
+normalized (vault-relative tuple), not the raw argument.
+* **`E_NO_EMBEDDER` seam:** `embedder_available` is an injected seam. The
+PRECEDENCE is proven with the fake, without touching `flow/`. The roots edge
+runs BEFORE (AC g): a mistyped argument is answered as
+`VALIDATION_ERROR` even with the embedder off.
+* Tests use a REAL `tmp_path` vault (with `00-resources/` and two
+folders) because `validate_roots` demands existence and type: validating with a
+fake of `paths` would test the fake, not the edge.
 """
 
 from __future__ import annotations
@@ -65,7 +65,7 @@ LOCKED_REPORT: dict[str, object] = {
 
 @pytest.fixture
 def vault(tmp_path: Path) -> Path:
-    """Vault real mínimo: el default `00-resources/` existe (el borde lo exige)."""
+    """Minimal real vault: the default `00-resources/` exists (the edge demands it)."""
     (tmp_path / "00-resources").mkdir()
     return tmp_path
 
@@ -78,7 +78,7 @@ def _call(
     index_exists: Callable[[], bool],
     default_roots: Callable[[], tuple[str, ...]] = lambda: ("00-resources",),
 ) -> dict[str, object]:
-    """Invoca el handler sin argumentos (el conjunto lo fija la costura)."""
+    """Invoke the handler with no arguments (the seam fixes the set)."""
     return asyncio.run(
         refresh_tool.index_refresh(
             vault_root=lambda: vault_root,
@@ -91,15 +91,15 @@ def _call(
 
 
 def _const[T](value: T) -> Callable[[], T]:
-    """Seam constante para lecturas que no interesan en el test."""
+    """Constant seam for reads the test does not care about."""
     return lambda: value
 
 
-# --- reporte tal cual (asdict en el composition root) -------------------------------
+# --- report as-is (asdict in the composition root) -------------------------------
 
 
 def test_report_is_returned_tal_cual_with_the_exact_key_order(vault: Path) -> None:
-    """El DTO pasa intacto: orden `{scanned,indexed,skipped,elapsed_ms,locked,roots}`."""
+    """The DTO passes intact: order `{scanned,indexed,skipped,elapsed_ms,locked,roots}`."""
     payload = _call(
         vault_root=vault,
         refresh=lambda _roots: WELL_FORMED_REPORT,
@@ -107,16 +107,16 @@ def test_report_is_returned_tal_cual_with_the_exact_key_order(vault: Path) -> No
         index_exists=_const(True),
     )
 
-    assert payload is WELL_FORMED_REPORT, "ni recalcular ni copiar: devolver tal cual"
+    assert payload is WELL_FORMED_REPORT, "neither recompute nor copy: return as-is"
     assert list(payload) == ["scanned", "indexed", "skipped", "elapsed_ms", "locked", "roots"]
 
 
 def test_report_counts_are_never_recomputed_even_if_inconsistent(vault: Path) -> None:
-    """El handler NO hace aritmética sobre las cuentas del reporte.
+    """The handler does NO arithmetic over the report counts.
 
-    La identidad `scanned == indexed + skipped` es garantía de Phase 1 (por
-    construcción), no del server: un reporte con cuentas «imposibles» sale SIN
-    corregir — si el handler restara, esto fallaría.
+    The identity `scanned == indexed + skipped` is a Phase 1 guarantee (by
+    construction), not the server's: a report with “impossible” counts leaves UNCORRECTED — if
+    the handler subtracted, this would fail.
     """
     inconsistent = {
         "scanned": 10,
@@ -138,11 +138,11 @@ def test_report_counts_are_never_recomputed_even_if_inconsistent(vault: Path) ->
 
 
 def test_locked_report_short_circuits_without_consulting_the_index(vault: Path) -> None:
-    """`locked: true` ⇒ tres ceros tal cual y NO se consulta el estado del índice.
+    """`locked: true` ⇒ three zeros as-is and the index state is NOT consulted.
 
-    La adquisición del candado vive DENTRO de `refresh_blocking` (Phase 1):
-    el seam `refresh` sí se invoca —él decide no ejecutar update—, pero el
-    handler no debe mirar el índice de un refresh que no corrió.
+    Lock acquisition lives INSIDE `refresh_blocking` (Phase 1):
+    the `refresh` seam IS invoked —it decides not to run an update—, but the
+    handler must not look at the index of a refresh that did not run.
     """
     consulted: list[str] = []
 
@@ -160,14 +160,14 @@ def test_locked_report_short_circuits_without_consulting_the_index(vault: Path) 
     assert payload == LOCKED_REPORT
     assert payload["locked"] is True
     assert (payload["scanned"], payload["indexed"], payload["skipped"]) == (0, 0, 0)
-    assert consulted == [], "el estado del índice no se consulta con el candado puesto"
+    assert consulted == [], "the index state is not consulted with the lock held"
 
 
-# --- raíces del índice: SOLO las declaradas por el usuario (INDEXER_DIR) --------------
+# --- index roots: ONLY those declared by the user (INDEXER_DIR) --------------
 
 
 def test_default_roots_are_00_resources(vault: Path) -> None:
-    """AC (a): costura por omisión ⇒ `("00-resources",)` — el default del producto."""
+    """AC (a): default seam ⇒ `("00-resources",)` — the product default."""
     seen: list[tuple[str, ...]] = []
 
     def _refresh(roots: tuple[str, ...]) -> dict[str, object]:
@@ -188,10 +188,10 @@ def test_default_roots_are_00_resources(vault: Path) -> None:
 def test_default_roots_come_from_the_seam_not_from_the_literal(
     vault: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """El borde valida las raíces de la costura (`config.indexer_roots`), no un literal.
+    """The edge validates the seam's roots (`config.indexer_roots`), not a literal.
 
-    `INDEXER_DIR` se declara en `opencode.json`; el handler no repite el literal
-    `("00-resources",)` — lo recibe por costura, igual que `last_refresh_roots`.
+    `INDEXER_DIR` is declared in `opencode.json`; the handler does not repeat the literal
+    `("00-resources",)` — it receives it via seam, just like `last_refresh_roots`.
     """
     (vault / "materiales").mkdir()
     validated: list[Sequence[str] | None] = []
@@ -216,13 +216,13 @@ def test_default_roots_come_from_the_seam_not_from_the_literal(
         default_roots=_const(("materiales",)),
     )
 
-    assert validated == [("materiales",)], "el borde valida la raíz de la costura tal cual"
+    assert validated == [("materiales",)], "the edge validates the seam's root as-is"
     assert seen == [("materiales",)]
     assert payload["roots"] == ["materiales"]
 
 
 def test_no_arguments_index_the_configured_two_roots(vault: Path) -> None:
-    """Sin argumentos en el wire, se indexa EXACTAMENTE el conjunto configurado."""
+    """With no arguments on the wire, EXACTLY the configured set is indexed."""
     (vault / "materiales").mkdir()
     (vault / "documentos").mkdir()
     seen: list[tuple[str, ...]] = []
@@ -246,14 +246,14 @@ def test_no_arguments_index_the_configured_two_roots(vault: Path) -> None:
 def test_removed_directories_argument_is_ignored_by_the_sdk(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """El argumento retirado NO tiene efecto: el SDK descarta claves desconocidas.
+    """The removed argument has NO effect: the SDK discards unknown keys.
 
-    `FuncMetadata.validate_arguments` hace `model_validate` sobre una firma vacía
-    y `model_dump_one_level`; `{"directories": [...]}` se descarta y la tool se
-    llama sin argumentos ⇒ indexa el conjunto declarado en `INDEXER_DIR`, no lo
-    pedido. Si una versión futura del SDK lo rechazara, este test lo delata
-    (fallaría la validación). No se añade un guard que devuelva error: el fallo
-    seguro —indexar el conjunto declarado— ya es el comportamiento correcto.
+    `FuncMetadata.validate_arguments` does `model_validate` over an empty signature
+    and `model_dump_one_level`; `{"directories": [...]}` is discarded and the tool is
+    called with no arguments ⇒ it indexes the set declared in `INDEXER_DIR`, not what was
+    requested. If a future SDK version rejected it, this test would expose it
+    (validation would fail). No error-returning guard is added: the safe failure
+    —indexing the declared set— is already the correct behaviour.
     """
     (tmp_path / "00-resources").mkdir()
     (tmp_path / "documentos").mkdir()
@@ -271,16 +271,16 @@ def test_removed_directories_argument_is_ignored_by_the_sdk(
 
     meta = func_metadata(server.index_refresh)
     kwargs = meta.validate_arguments({"directories": ["documentos"]})
-    assert kwargs == {}, "el SDK descarta la clave desconocida (firma vacía)"
+    assert kwargs == {}, "the SDK discards the unknown key (empty signature)"
     result = asyncio.run(meta.call_fn(server.index_refresh, True, kwargs))
     payload = json.loads(result.content[0].text)
 
-    assert seen == [("00-resources",)], "indexa el conjunto configurado, no lo pedido"
+    assert seen == [("00-resources",)], "it indexes the configured set, not the requested one"
     assert payload["roots"] == ["00-resources"]
 
 
 def test_configured_roots_are_normalized_and_forwarded_to_the_seam(vault: Path) -> None:
-    """AC (d): las raíces validadas (relativas al vault) llegan al motor tal cual."""
+    """AC (d): the validated roots (vault-relative) reach the engine as-is."""
     (vault / "materiales").mkdir()
     (vault / "documentos").mkdir()
     seen: list[tuple[str, ...]] = []
@@ -302,10 +302,10 @@ def test_configured_roots_are_normalized_and_forwarded_to_the_seam(vault: Path) 
 
 
 def test_missing_root_is_validation_error_before_the_seam(vault: Path) -> None:
-    """AC (b)/(h): raíz inexistente en la costura ⇒ `VALIDATION_ERROR` — nunca `INTERNAL`.
+    """AC (b)/(h): nonexistent root in the seam ⇒ `VALIDATION_ERROR` — never `INTERNAL`.
 
-    El pre-chequeo corre en el borde ANTES de la costura: `walk_dir` del motor
-    lanzaría `ValueError` y el `internal_guard` lo volvería `INTERNAL` (OM-15).
+    The pre-check runs at the edge BEFORE the seam: the engine's `walk_dir` would
+    raise `ValueError` and the `internal_guard` would turn it `INTERNAL` (OM-15).
     """
     (vault / "documentos").mkdir()
     calls: list[tuple[str, ...]] = []
@@ -325,11 +325,11 @@ def test_missing_root_is_validation_error_before_the_seam(vault: Path) -> None:
         "suggestions": ["documentos"],
         "vault_dirs": ["00-resources", "documentos"],
     }
-    assert calls == [], "una raíz mala no debe llegar al motor"
+    assert calls == [], "a bad root must not reach the engine"
 
 
 def test_one_bad_root_among_three_indexes_nothing(vault: Path) -> None:
-    """AC (h)/D65: fail-fast atómico — una raíz mala ⇒ las otras tampoco se indexan."""
+    """AC (h)/D65: atomic fail-fast — one bad root ⇒ the others are not indexed either."""
     (vault / "materiales").mkdir()
     (vault / "documentos").mkdir()
     calls: list[tuple[str, ...]] = []
@@ -344,11 +344,11 @@ def test_one_bad_root_among_three_indexes_nothing(vault: Path) -> None:
 
     assert payload["error"]["code"] == "VALIDATION_ERROR"
     assert payload["error"]["details"]["requested"] == "no-existe"  # type: ignore[index]
-    assert calls == [], "fallo atómico: ninguna raíz se indexa si una falla"
+    assert calls == [], "atomic failure: no root is indexed if one fails"
 
 
 def test_validation_error_precedes_e_no_embedder(vault: Path) -> None:
-    """AC (g): la configuración se juzga ANTES de mirar el provider."""
+    """AC (g): the configuration is judged BEFORE looking at the provider."""
     payload = _call(
         vault_root=vault,
         refresh=lambda _roots: WELL_FORMED_REPORT,
@@ -358,12 +358,12 @@ def test_validation_error_precedes_e_no_embedder(vault: Path) -> None:
     )
 
     assert payload["error"]["code"] == "VALIDATION_ERROR", (
-        "una raíz mal escrita es corregible: no la tapa `E_NO_EMBEDDER`"
+        "a mistyped root is correctable: `E_NO_EMBEDDER` does not cover it"
     )
 
 
 def test_escaped_root_is_validation_error_not_internal(vault: Path) -> None:
-    """`..` fuera del vault ⇒ `VALIDATION_ERROR` en el borde (frontera B′)."""
+    """`..` outside the vault ⇒ `VALIDATION_ERROR` at the edge (B′ boundary)."""
     payload = _call(
         vault_root=vault,
         refresh=lambda _roots: WELL_FORMED_REPORT,
@@ -375,11 +375,11 @@ def test_escaped_root_is_validation_error_not_internal(vault: Path) -> None:
     assert payload["error"]["code"] == "VALIDATION_ERROR"
 
 
-# --- precedencia: E_NO_EMBEDDER > INDEX_EMPTY ----------------------------------------
+# --- precedence: E_NO_EMBEDDER > INDEX_EMPTY ----------------------------------------
 
 
 def test_no_embedder_precedes_index_empty_and_skips_the_refresh(vault: Path) -> None:
-    """Sin embedder → `E_NO_EMBEDDER` ANTES de refrescar y sin mirar el índice."""
+    """With no embedder → `E_NO_EMBEDDER` BEFORE refreshing and without looking at the index."""
     calls: list[str] = []
 
     def _refresh(_roots: tuple[str, ...]) -> dict[str, object]:
@@ -395,11 +395,11 @@ def test_no_embedder_precedes_index_empty_and_skips_the_refresh(vault: Path) -> 
 
     assert payload == errors.no_embedder()
     assert payload["error"]["code"] == "E_NO_EMBEDDER"
-    assert calls == [], "sin embedder no se ejecuta el ciclo Δ (precedencia)"
+    assert calls == [], "with no embedder the Δ cycle does not run (precedence)"
 
 
 def test_index_empty_when_the_refresh_leaves_no_index(vault: Path) -> None:
-    """Con embedder y sin tabla tras el refresh → `INDEX_EMPTY` legado."""
+    """With an embedder and no table after the refresh → legacy `INDEX_EMPTY`."""
     payload = _call(
         vault_root=vault,
         refresh=lambda _roots: WELL_FORMED_REPORT,
@@ -410,11 +410,11 @@ def test_index_empty_when_the_refresh_leaves_no_index(vault: Path) -> None:
     assert payload == errors.index_empty()
 
 
-# --- no bloquear el event loop ---------------------------------------------------------
+# --- do not block the event loop ---------------------------------------------------------
 
 
 def test_refresh_runs_in_a_worker_thread_not_on_the_event_loop(vault: Path) -> None:
-    """`asyncio.to_thread`: el ciclo bloqueante NUNCA corre en el hilo del loop."""
+    """`asyncio.to_thread`: the blocking cycle NEVER runs on the loop thread."""
     loop_thread = threading.get_ident()
     refresh_thread: list[int] = []
 
@@ -431,15 +431,15 @@ def test_refresh_runs_in_a_worker_thread_not_on_the_event_loop(vault: Path) -> N
 
     assert payload == WELL_FORMED_REPORT
     assert refresh_thread and refresh_thread[0] != loop_thread, (
-        f"refresh corrió en el hilo del event loop ({loop_thread}): saturaría el server"
+        f"refresh ran on the event-loop thread ({loop_thread}): it would saturate the server"
     )
 
 
-# --- la guarda compartida (G1) también cubre este handler --------------------------------
+# --- the shared guard (G1) also covers this handler --------------------------------
 
 
 def test_unexpected_refresh_failure_is_canonical_internal(vault: Path) -> None:
-    """Un fallo inesperado del ciclo Δ → `INTERNAL` canónico con `is_error = true`."""
+    """An unexpected Δ-cycle failure → canonical `INTERNAL` with `is_error = true`."""
 
     def _refresh(_roots: tuple[str, ...]) -> dict[str, object]:
         raise RuntimeError("update revienta con detalle privado")
@@ -460,7 +460,7 @@ def test_unexpected_refresh_failure_is_canonical_internal(vault: Path) -> None:
 
 
 def test_failed_embedder_seam_is_canonical_internal_not_a_crash(vault: Path) -> None:
-    """El seam de precedencia también vive bajo la guarda (arranque de config)."""
+    """The precedence seam also lives under the guard (config startup)."""
 
     def _available() -> bool:
         raise OSError("tepochcalli.toml ilegible")

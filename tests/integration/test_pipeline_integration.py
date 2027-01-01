@@ -1,33 +1,33 @@
-"""Integración T6: walk → parse → split → embed → fila LanceDB con cita completa.
+"""T6 integration: walk → parse → split → embed → LanceDB row with full citation.
 
-Fuentes de verdad:
+Sources of truth:
 
-* specs/spec-rag-engine.md §Target LanceDB + índices — tabla `chunks` sobre
-  `.tepochcalli/db/tepochcalli.lance`, índice ANN sobre `embedding` + FTS sobre
-  `text`, esquema de 10 campos con `heading` **nullable** (D13) y los otros
-  cuatro campos de cita no nulos.
-* specs/spec-rag-engine.md §Embeddings — E1 (`device` leído de config, default
-  `"cpu"`), F6 (`normalize_embeddings` vive en `embed()`), ADR-006 (384 dims y
-  `model` por fila para detectar índices mixtos).
-* tasks/todo.md → T6 AC — **M2** (100% de las filas escritas con cita no nula,
-  `source_path` POSIX `00-resources/`-prefijado con anidamiento intacto,
-  identidad F1 `text[char_start:char_end] == text`) y **M3** (indexación con
-  cero llamadas LLM: ni módulos LLM importados ni salidas de red).
+* specs/spec-rag-engine.md §Target LanceDB + indexes — `chunks` table over
+`.tepochcalli/db/tepochcalli.lance`, ANN index over `embedding` + FTS over
+`text`, 10-field schema with **nullable** `heading` (D13) and the other
+four citation fields non-null.
+* specs/spec-rag-engine.md §Embeddings — E1 (`device` read from config, default
+`"cpu"`), F6 (`normalize_embeddings` lives in `embed()`), ADR-006 (384 dims and
+per-row `model` to detect mixed indexes).
+* tasks/todo.md → T6 AC — **M2** (100% of written rows with non-null citation,
+POSIX `source_path` prefixed `00-resources/` with nesting intact,
+F1 identity `text[char_start:char_end] == text`) and **M3** (indexing with
+zero LLM calls: neither LLM modules imported nor network egress).
 
-Decisiones de test, documentadas a propósito:
+Test decisions, documented on purpose:
 
-* **Cache de modelo FUERA del repo.** El MiniLM (~470MB) nunca debe aterrizar en
-  `obsidian-workspace/.tepochcalli/models/` (payload). El cache lo resuelve
-  `model_cache`: `HF_HOME` externo (CI) > spike T1 si ya existe >
-  `~/.cache/huggingface` — jamás una ruta `/tmp` obligatoria (T11). El vault
-  temporal crea `.tepochcalli/models` como **symlink** a ese cache: la
-  `apply_model_cache_env()` real del lifespan apunta —como en producción— al
-  vault de prueba, pero el binario vive fuera del repo y persiste entre corridas.
-* **M3(b) a doble sello.** El `update_blocking()` corre con `socket.connect` de
-  `AF_INET`/`AF_INET6` bloqueado (cualquier intento queda registrado y un
-  intento = fallo del test) y `HF_HUB_OFFLINE=1` (verificado por probe que el
-  modelo cacheado carga con **0** intentos de red; el patch de socket sigue
-  siendo quien prohibe cualquier otra salida).
+* **Model cache OUTSIDE the repo.** MiniLM (~470MB) must never land in
+`obsidian-workspace/.tepochcalli/models/` (payload). The cache is resolved by
+`model_cache`: external `HF_HOME` (CI) > T1 spike if it already exists >
+`~/.cache/huggingface` — never a mandatory `/tmp` path (T11). The temporary vault
+creates `.tepochcalli/models` as a **symlink** to that cache: the real
+lifespan's `apply_model_cache_env()` points —as in production— to the
+test vault, but the binary lives outside the repo and persists across runs.
+* **M3(b) double-sealed.** `update_blocking()` runs with `socket.connect` for
+`AF_INET`/`AF_INET6` blocked (any attempt is recorded and one
+attempt = test failure) and `HF_HUB_OFFLINE=1` (verified by probe that the
+cached model loads with **0** network attempts; the socket patch remains
+what forbids any other egress).
 """
 
 from __future__ import annotations
@@ -38,7 +38,6 @@ import inspect
 import os
 import shutil
 import socket
-import sys
 from collections.abc import AsyncIterator, Iterator
 from dataclasses import dataclass, fields
 from datetime import datetime
@@ -57,16 +56,17 @@ from tepochcalli_flow import citation
 from tepochcalli_flow import config as flow_config
 from tepochcalli_flow import models as flow_models
 from tepochcalli_flow import parsers as flow_parsers
+from worker_isolation import llm_modules_since_collection
 
 FIXTURE_VAULT = Path(__file__).parents[1] / "fixtures" / "vault_markdown"
 
 BOM = "\ufeff"
-"""BOM UTF-8 como carácter: la lectura estricta lo conserva en el string de ambos decoders."""
+"""UTF-8 BOM as a character: the strict reading keeps it in both decoders' string."""
 
-# Contrato de fuentes del vault temporal: la fixture dorada (2 md) + un .txt plano SIN
-# headings (D13) + un .md con BOM (decodificador único, F1) + un .md duplicado byte a
-# byte de `anidada.md` (unicidad de ids entre archivos, T8) — los últimos dos creados
-# por este módulo, como `plano.txt`.
+# Contract of the temporary vault's sources: the golden fixture (2 md) + a plain .txt WITHOUT
+# headings (D13) + a .md with BOM (single decoder, F1) + a .md duplicated byte for
+# byte from `anidada.md` (id uniqueness across files, T8) — the last two created
+# by this module, like `plano.txt`.
 EXPECTED_SOURCE_PATHS = {
     "00-resources/nota.md",
     "00-resources/sub/carpeta/anidada.md",
@@ -95,7 +95,7 @@ CON_BOM_CONTENT = (
     "Cierre breve: este chunk secundario aún cita el heading bajo el BOM.\n"
 )
 CON_BOM_BYTES = b"\xef\xbb\xbf" + CON_BOM_CONTENT.encode("utf-8")
-"""Archivo con BOM real (bytes): se escribe crudo para que el BOM llegue al disco."""
+"""File with a real BOM (bytes): written raw so the BOM reaches the disk."""
 
 CONTRACT_FIELDS = [
     "id",
@@ -110,37 +110,35 @@ CONTRACT_FIELDS = [
     "indexed_at",
 ]
 
-LLM_MODULES = frozenset({"litellm", "openai", "anthropic"})
-
 
 @dataclass(frozen=True)
 class IndexedRun:
-    """Resultado de la corrida de indexación del vault temporal (T6)."""
+    """Result of the temporary vault's indexing run (T6)."""
 
     vault: Path
-    """Raíz del vault temporal indexado."""
+    """Root of the indexed temporary vault."""
 
     rows: list[dict[str, object]]
-    """Todas las filas leídas de la tabla `chunks` tras el update."""
+    """All rows read from the `chunks` table after the update."""
 
     blocked_attempts: list[object]
-    """Direcciones IPv4/IPv6 que el parche de socket bloqueó durante el update."""
+    """IPv4/IPv6 addresses the socket patch blocked during the update."""
 
     update_completed: bool
-    """True ⇔ `update_blocking()` retornó sin excepción con la red bloqueada."""
+    """True ⇔ `update_blocking()` returned with no exception with the network blocked."""
 
     model_cache: Path
-    """Cache estable que resuelve el symlink `.tepochcalli/models` del vault."""
+    """Stable cache the vault's `.tepochcalli/models` symlink resolves to."""
 
 
 @pytest.fixture(scope="module")
 def indexed_run(tmp_path_factory: pytest.TempPathFactory) -> Iterator[IndexedRun]:
-    """Vault temporal indexado con la red de salida bloqueada (una sola corrida).
+    """Temporary vault indexed with outbound network blocked (single run).
 
-    El update es lo suficientemente caro (embeddings CPU) como para correrlo una
-    vez por módulo: todos los tests de M2/M3 leen de esta única corrida. El
-    `yield` mantiene el env del vault activo durante los tests y lo restaura en
-    el teardown.
+    The update is expensive enough (CPU embeddings) to run once
+    per module: all M2/M3 tests read from this single run. The
+    `yield` keeps the vault env active during the tests and restores it at
+    teardown.
     """
     monkeypatch = pytest.MonkeyPatch()
     try:
@@ -150,8 +148,8 @@ def indexed_run(tmp_path_factory: pytest.TempPathFactory) -> Iterator[IndexedRun
             PLAIN_TXT_CONTENT, encoding="utf-8"
         )
         (vault / citation.RESOURCES_DIR / "con_bom.md").write_bytes(CON_BOM_BYTES)
-        # Duplicada byte a byte de la fixture anidada: los MISMOS chunks de texto en DOS
-        # archivos distintos —pin de T8 para la unicidad de ids entre archivos.
+        # Byte-for-byte duplicate of the nested fixture: the SAME text chunks in TWO
+        # different files —T8 pin for id uniqueness across files.
         (vault / citation.RESOURCES_DIR / "duplicada.md").write_bytes(
             (FIXTURE_VAULT / citation.RESOURCES_DIR / "sub" / "carpeta" / "anidada.md").read_bytes()
         )
@@ -162,8 +160,8 @@ def indexed_run(tmp_path_factory: pytest.TempPathFactory) -> Iterator[IndexedRun
         monkeypatch.setenv("HF_HOME", str(models_link))
         monkeypatch.setenv("SENTENCE_TRANSFORMERS_HOME", str(models_link))
         monkeypatch.setenv(flow_app.VAULT_ROOT_ENV, str(vault))
-        # El lifespan fija `db_path` solo si COCOINDEX_DB no está definida: se
-        # demuestra deliberadamente ese default (<vault>/.tepochcalli/db/…, D14).
+        # The lifespan sets `db_path` only if COCOINDEX_DB is not defined: that
+        # default (<vault>/.tepochcalli/db/…, D14) is deliberately demonstrated.
         monkeypatch.delenv("COCOINDEX_DB", raising=False)
 
         _warm_model_cache()
@@ -185,31 +183,31 @@ def indexed_run(tmp_path_factory: pytest.TempPathFactory) -> Iterator[IndexedRun
         monkeypatch.undo()
 
 
-# --- M2: metadatos de cita en el 100% de las filas -----------------------------
+# --- M2: citation metadata in 100% of rows -----------------------------
 
 
 def test_update_writes_rows_for_exactly_the_indexable_files(
     indexed_run: IndexedRun,
 ) -> None:
-    """El update materializa filas SOLO para los indexables (`.oculto/` y `blob.bin` fuera)."""
+    """The update materializes rows ONLY for indexable files (`.oculto/` and `blob.bin` out)."""
     assert indexed_run.update_completed
     assert len(indexed_run.rows) >= 5  # nota.md ≥3 + anidada.md ≥1 + plano.txt/BOM/duplicada ≥1
     assert {row["source_path"] for row in indexed_run.rows} == EXPECTED_SOURCE_PATHS
     ids = [row["id"] for row in indexed_run.rows]
     assert all(isinstance(value, int) for value in ids)
-    assert len(ids) == len(set(ids))  # clave primaria: ids únicos en la tabla
+    assert len(ids) == len(set(ids))  # primary key: unique ids in the table
 
 
 def test_duplicate_chunk_text_across_files_gets_unique_ids_t8(
     indexed_run: IndexedRun,
 ) -> None:
-    """T8: chunks byte-idénticos en dos archivos reciben ids distintos.
+    """T8: byte-identical chunks in two files receive distinct ids.
 
-    `duplicada.md` es un calco byte a byte de `anidada.md`, así que sus chunks
-    de texto se repiten EXACTOS en dos `source_path` distintos. El `IdGenerator`
-    de `index_file` (uno por componente de archivo) reparte ids propios; si una
-    refactorización llegara a colapsarlos (p. ej. un `generate_id` memoizado por
-    texto), este pin fallaría antes que el contrato de `search` de T8.
+    `duplicada.md` is a byte-for-byte copy of `anidada.md`, so its text
+    chunks repeat EXACT in two different `source_path`s. `index_file`'s
+    `IdGenerator` (one per file component) hands out own ids; if a
+    refactor ever collapsed them (e.g. a text-memoized `generate_id`),
+    this pin would fail before T8's `search` contract.
     """
     originales = [
         row
@@ -219,18 +217,18 @@ def test_duplicate_chunk_text_across_files_gets_unique_ids_t8(
     duplicadas = [
         row for row in indexed_run.rows if row["source_path"] == "00-resources/duplicada.md"
     ]
-    assert originales and duplicadas, "la fixture duplicada debe indexarse junto a su original"
+    assert originales and duplicadas, "the duplicated fixture must be indexed next to its original"
 
     comunes = {row["text"] for row in originales} & {row["text"] for row in duplicadas}
-    assert comunes, "los chunks de duplicada.md deben ser byte-idénticos a los de anidada.md"
+    assert comunes, "duplicada.md's chunks must be byte-identical to anidada.md's"
 
-    # Entre archivos: el mismo texto NO colisiona en id.
+    # Across files: the same text does NOT collide in id.
     for texto in comunes:
         id_original = next(row["id"] for row in originales if row["text"] == texto)
         id_duplicado = next(row["id"] for row in duplicadas if row["text"] == texto)
-        assert id_original != id_duplicado, f"colisión de id para chunk duplicado: {texto[:60]!r}"
+        assert id_original != id_duplicado, f"id collision for duplicated chunk: {texto[:60]!r}"
 
-    # Por archivo (ordinal): cada archivo reparte ids propios sin repetir.
+    # Per file (ordinal): each file hands out own ids with no repeats.
     for grupo in (originales, duplicadas):
         ids = [row["id"] for row in grupo]
         assert len(ids) == len(set(ids))
@@ -239,16 +237,16 @@ def test_duplicate_chunk_text_across_files_gets_unique_ids_t8(
 def test_every_row_carries_complete_non_null_citation_metadata_m2(
     indexed_run: IndexedRun,
 ) -> None:
-    """M2: `source_path`/`char_start`/`char_end`/`doc_kind` no nulos y `heading` presente.
+    """M2: non-null `source_path`/`char_start`/`char_end`/`doc_kind` and present `heading`.
 
-    «Presente» significa que la clave existe en la fila aunque su valor pueda ser
-    `None` (D13); los otros cuatro campos de cita jamás son `None`.
+    “Present” means the key exists in the row even if its value can be
+    `None` (D13); the other four citation fields are never `None`.
     """
     assert indexed_run.rows
     for row in indexed_run.rows:
         for field_name in ("source_path", "char_start", "char_end", "doc_kind"):
-            assert row[field_name] is not None, f"{field_name} nulo en {row['source_path']}"
-        assert "heading" in row  # presente, aunque el valor pueda ser None (D13)
+            assert row[field_name] is not None, f"{field_name} null in {row['source_path']}"
+        assert "heading" in row  # present, even if the value can be None (D13)
         assert row["heading"] is None or isinstance(row["heading"], str)
         assert isinstance(row["char_start"], int)
         assert isinstance(row["char_end"], int)
@@ -258,22 +256,22 @@ def test_every_row_carries_complete_non_null_citation_metadata_m2(
 def test_source_paths_are_posix_vault_relative_and_preserve_nesting_m2(
     indexed_run: IndexedRun,
 ) -> None:
-    """M2: `source_path` POSIX, relativo al vault con prefijo `00-resources/` y anidado."""
+    """M2: POSIX `source_path`, vault-relative with `00-resources/` prefix and nested."""
     for row in indexed_run.rows:
         source_path = row["source_path"]
         assert isinstance(source_path, str)
-        assert "\\" not in source_path  # POSIX, nunca separador Windows
+        assert "\\" not in source_path  # POSIX, never a Windows separator
         assert source_path.startswith("00-resources/")
         pure = PurePosixPath(source_path)
         assert not pure.is_absolute()
         assert ".." not in pure.parts
     assert "00-resources/sub/carpeta/anidada.md" in {
         row["source_path"] for row in indexed_run.rows
-    }  # anidamiento de tres niveles intacto (D9.1)
+    }  # three-level nesting intact (D9.1)
 
 
 def test_slice_identity_holds_for_every_row_written_m2(indexed_run: IndexedRun) -> None:
-    """M2: `text[char_start:char_end] == text` en el 100% de las filas (identidad F1)."""
+    """M2: `text[char_start:char_end] == text` in 100% of rows (F1 identity)."""
     texts_by_path = {
         source_path: (indexed_run.vault / source_path).read_text(encoding="utf-8")
         for source_path in EXPECTED_SOURCE_PATHS
@@ -290,7 +288,7 @@ def test_slice_identity_holds_for_every_row_written_m2(indexed_run: IndexedRun) 
         assert isinstance(chunk_text, str)
         document = texts_by_path[source_path]
         assert citation.verify_slice_identity(document, char_start, char_end, chunk_text), (
-            f"identidad F1 rota en {source_path} [{char_start}, {char_end})"
+            f"F1 identity broken in {source_path} [{char_start}, {char_end})"
         )
         checked += 1
     assert checked == len(indexed_run.rows)
@@ -299,20 +297,20 @@ def test_slice_identity_holds_for_every_row_written_m2(indexed_run: IndexedRun) 
 def test_bom_file_offsets_reproduce_extract_text_exactly_m2(
     indexed_run: IndexedRun,
 ) -> None:
-    """Decodificador único + F1: en un archivo con BOM los offsets reproducen `extract_text`.
+    """Single decoder + F1: in a BOM file the offsets reproduce `extract_text`.
 
-    El documento de referencia lo lee `parsers.extract_text` (UTF-8 estricto, BOM
-    conservado como carácter) —el MISMO string que debe producir la ruta de
-    escritura `app.index_file`. Con `utf-8-sig` (BOM auto-detectado) o con
-    `errors="replace"` los offsets se desplazarían y la identidad de cada fila
-    de `con_bom.md` rompería aquí.
+    The reference document is read by `parsers.extract_text` (strict UTF-8, BOM
+    kept as a character) —the SAME string the write route `app.index_file` must
+    produce. With `utf-8-sig` (auto-detected BOM) or with
+    `errors="replace"` the offsets would shift and every `con_bom.md` row's
+    identity would break here.
     """
     ruta = indexed_run.vault / citation.RESOURCES_DIR / "con_bom.md"
     documento = flow_parsers.extract_text(ruta)
-    assert documento.startswith(BOM)  # contrato: el BOM viaja dentro del string
+    assert documento.startswith(BOM)  # contract: the BOM travels inside the string
 
     filas = [row for row in indexed_run.rows if row["source_path"] == "00-resources/con_bom.md"]
-    assert len(filas) >= 2  # >1536 bytes: varios chunks, al menos uno con char_start > 0
+    assert len(filas) >= 2  # >1536 bytes: several chunks, at least one with char_start > 0
     for row in filas:
         char_start = row["char_start"]
         char_end = row["char_end"]
@@ -321,71 +319,71 @@ def test_bom_file_offsets_reproduce_extract_text_exactly_m2(
         assert isinstance(char_end, int)
         assert isinstance(chunk_text, str)
         assert citation.verify_slice_identity(documento, char_start, char_end, chunk_text), (
-            f"identidad F1 rota en con_bom.md [{char_start}, {char_end})"
+            f"F1 identity broken in con_bom.md [{char_start}, {char_end})"
         )
     assert any(row["heading"] == "Nota con BOM" for row in filas), (
-        "el BOM no debe ocultar el heading ATX inicial para los chunks posteriores"
+        "the BOM must not hide the initial ATX heading for later chunks"
     )
 
 
 def test_heading_is_stored_as_null_for_files_without_hierarchy_d13(
     indexed_run: IndexedRun,
 ) -> None:
-    """D13: `plano.txt` (sin headings) escribe `heading=null`; `nota.md` escribe texto."""
+    """D13: `plano.txt` (no headings) writes `heading=null`; `nota.md` writes text."""
     plain_rows = [row for row in indexed_run.rows if row["source_path"] == "00-resources/plano.txt"]
     assert plain_rows
     assert all(row["heading"] is None for row in plain_rows)
     assert any(isinstance(row["heading"], str) and row["heading"] for row in indexed_run.rows), (
-        "alguna fila con heading padre no nulo (nota.md tiene secciones ##)"
+        "some row with a non-null parent heading (nota.md has ## sections)"
     )
 
 
 def test_model_matches_configured_embedder_and_vector_dimension_is_384_m2(
     indexed_run: IndexedRun,
 ) -> None:
-    """M2: `model` = id configurado (ADR-006) y todo vector mide 384 dims."""
+    """M2: `model` = configured id (ADR-006) and every vector measures 384 dims."""
     config = flow_config.load_config(indexed_run.vault)
     for row in indexed_run.rows:
         assert row["model"] == citation.model_id(config) == SAMPLE_MODEL
         embedding = row["embedding"]
-        # 384 = dims reales de SAMPLE_MODEL (no hay dims de fábrica, ADR-020).
+        # 384 = real dims of SAMPLE_MODEL (no factory dims, ADR-020).
         assert len(embedding) == 384
     assert indexed_run.rows[0]["indexed_at"] is not None
     indexed_at = indexed_run.rows[0]["indexed_at"]
     assert isinstance(indexed_at, str)
-    datetime.fromisoformat(indexed_at)  # ISO-8601 legible, nunca null
+    datetime.fromisoformat(indexed_at)  # readable ISO-8601, never null
 
 
-# --- M3: cero llamadas LLM -----------------------------------------------------
+# --- M3: zero LLM calls -----------------------------------------------------
 
 
 def test_update_completes_with_outbound_network_blocked_m3(
     indexed_run: IndexedRun,
 ) -> None:
-    """M3(b): el update completa con AF_INET/AF_INET6 bloqueados y sin ni un intento."""
-    assert indexed_run.update_completed, "update_blocking() no completó con la red bloqueada"
+    """M3(b): the update completes with AF_INET/AF_INET6 blocked and not a single attempt."""
+    assert indexed_run.update_completed, "update_blocking() failed with the network blocked"
     assert indexed_run.blocked_attempts == [], (
-        f"hubo {len(indexed_run.blocked_attempts)} intentos de salida a red: "
-        f"{indexed_run.blocked_attempts[:5]}"
+        f"there were {len(indexed_run.blocked_attempts)} network egress "
+        f"attempts: {indexed_run.blocked_attempts[:5]}"
     )
 
 
 def test_no_llm_client_modules_are_imported_during_indexing_m3(
     indexed_run: IndexedRun,
 ) -> None:
-    """M3(a): tras indexar, ni `litellm` ni `openai` ni `anthropic` están en `sys.modules`."""
-    imported = sorted(name for name in sys.modules if name.split(".")[0] in LLM_MODULES)
+    """M3(a): indexing imports no LLM client module (beyond the TD-97 collection pre-warm)."""
+    imported = llm_modules_since_collection()
     assert imported == []
-    assert indexed_run.rows  # la corrida que no importó LLMs sí escribió filas
+    assert indexed_run.rows  # the run that imported no LLMs did write rows
 
 
-# --- Índices ANN + FTS ----------------------------------------------------------
+# --- ANN + FTS indexes ----------------------------------------------------------
 
 
 def test_ann_vector_index_and_fts_index_are_declared_on_the_table(
     indexed_run: IndexedRun,
 ) -> None:
-    """Ambos índices declarados en el flow existen como índices de la tabla LanceDB."""
+    """Both indexes declared in the flow exist as LanceDB table indexes."""
     indices = asyncio.run(_list_indices(indexed_run.vault))
     names = {info.name for info in indices}
     assert "embedding" in names  # declare_vector_index(column="embedding")
@@ -396,49 +394,49 @@ def test_ann_vector_index_and_fts_index_are_declared_on_the_table(
 
 
 def test_vector_query_and_fts_query_both_return_rows(indexed_run: IndexedRun) -> None:
-    """La búsqueda vectorial (ANN) y la léxica (FTS) devuelven filas sobre la tabla."""
+    """Both the vector (ANN) and the lexical (FTS) searches return rows over the table."""
     vector_hits, fts_hits = asyncio.run(_query_both_indexes(indexed_run.vault))
-    assert vector_hits, "la consulta vectorial devolvió cero filas"
-    assert fts_hits, "la consulta FTS ('markdown') devolvió cero filas"
+    assert vector_hits, "the vector query returned zero rows"
+    assert fts_hits, "the FTS ('markdown') query returned zero rows"
     assert {hit["source_path"] for hit in fts_hits} <= EXPECTED_SOURCE_PATHS
 
 
-# --- Contrato del esquema (ChunkRow) --------------------------------------------
+# --- Schema contract (ChunkRow) --------------------------------------------
 
 
 def test_chunk_row_has_exactly_the_ten_contract_fields() -> None:
-    """`ChunkRow` expone exactamente los 10 campos del contrato de T9/Phase 2."""
+    """`ChunkRow` exposes exactly the 10 fields of the T9/Phase 2 contract."""
     assert [field.name for field in fields(flow_models.ChunkRow)] == CONTRACT_FIELDS
 
 
 def test_heading_field_is_nullable_and_citation_fields_are_not() -> None:
-    """D13 a nivel de esquema: `heading` nullable; los 4 campos de cita, no nulos."""
+    """D13 at schema level: nullable `heading`; the 4 citation fields, non-null."""
     schema = asyncio.run(_schema_from_chunk_row())
     nullable = {name: column.nullable for name, column in schema.columns.items()}
     assert nullable["heading"] is True
     for field_name in ("source_path", "char_start", "char_end", "doc_kind"):
-        assert nullable[field_name] is False, f"{field_name} debe ser no nulo (D13)"
+        assert nullable[field_name] is False, f"{field_name} must be non-null (D13)"
 
     hints = get_type_hints(flow_models.ChunkRow, include_extras=True)
     assert hints["heading"] == str | None
 
 
 def test_embedding_dims_come_from_the_embedder_annotation_not_a_literal() -> None:
-    """`Annotated[NDArray, EMBEDDER]`: las dims las resuelve el embedder (no un 384 fijo)."""
+    """`Annotated[NDArray, EMBEDDER]`: the embedder resolves the dims (not a fixed 384)."""
     hints = get_type_hints(flow_models.ChunkRow, include_extras=True)
     annotation_args = get_args(hints["embedding"])
     assert annotation_args[0] is not None
-    assert flow_models.EMBEDDER in annotation_args[1:]  # la ancla es la ContextKey real
-    assert flow_models.EMBEDDER is flow_app.EMBEDDER  # una sola key, compartida con app
+    assert flow_models.EMBEDDER in annotation_args[1:]  # the anchor is the real ContextKey
+    assert flow_models.EMBEDDER is flow_app.EMBEDDER  # a single key, shared with app
 
 
-# --- E1: device y provider de config -------------------------------------------
+# --- E1: device and config provider -------------------------------------------
 
 
 def test_embedder_is_built_with_the_configured_model_and_device_e1(
     indexed_run: IndexedRun,
 ) -> None:
-    """E1/T6: el embedder del lifespan carga el **path estable** `<slug>@<sha>` y `cpu`."""
+    """E1/T6: the lifespan embedder loads the **stable path** `<slug>@<sha>` and `cpu`."""
     assert indexed_run.update_completed
     embedder = _embedder_from_default_env()
     model_path = flow_config.load_config(indexed_run.vault).embedding_model_path
@@ -450,68 +448,72 @@ def test_embedder_is_built_with_the_configured_model_and_device_e1(
 
 
 def test_apply_model_cache_env_runs_before_the_embedder_is_constructed() -> None:
-    """AC: `apply_model_cache_env()` ANTES de construir el embedder en el lifespan.
+    """AC: `apply_model_cache_env()` BEFORE building the embedder in the lifespan.
 
-    El orden no es observable en runtime (el embedder carga el modelo de forma
-    perezosa, dentro de `embed()`), así que se afirma sobre el orden fuente del
-    lifespan — la única prueba directa disponible.
+    The order is not observable at runtime (the embedder loads the model
+    lazily, inside `embed()`), so it is asserted over the lifespan's source order — the only
+    direct proof available.
 
-    Limitación conocida (como su hermana de `test_elapsed_ms`): inspecciona
-    TEXTO fuente — una refactorización equivalente pero de otro estilo (p. ej.
-    extraer el orden a otro módulo) rompería este assert aunque el runtime
-    siga bien; si eso pasa se reescribe la prueba, no el orden del AC.
-    **T6 aplicó esa cláusula:** la construcción se extrajo a la fábrica
-    `_build_embedder` (Strategy por provider), así que el ancla pasó de
-    `SentenceTransformerEmbedder` a la LLAMADA `_build_embedder(config)` —
-    que sigue DESPUÉS de `apply_model_cache_env` en el cuerpo del lifespan,
-    y la fábrica internamente no construye nada antes de su propia entrada.
+    Known limitation (like its `test_elapsed_ms` sister): it inspects
+    source TEXT — an equivalent refactor in another style (e.g.
+    extracting the order to another module) would break this assert while runtime
+    stays fine; if that happens the test is rewritten, not the AC order.
+    **T6 applied that clause:** construction was extracted to the
+    `_build_embedder` factory (per-provider Strategy), so the anchor moved from
+    `SentenceTransformerEmbedder` to the CALL `_build_embedder(config)` —
+    which stays AFTER `apply_model_cache_env` in the lifespan body,
+    and the factory internally builds nothing before its own entry.
+    **D-ATTEMPTS:** the call adds `timeout_seconds=flow_config.EMBED_TIMEOUT_SECONDS`;
+    the anchor is the full call.
     """
     source = _lifespan_source()
-    assert source.index("apply_model_cache_env") < source.index("_build_embedder(config)")
+    assert source.index("apply_model_cache_env") < source.index(
+        "_build_embedder(config, timeout_seconds=flow_config.EMBED_TIMEOUT_SECONDS)"
+    )
 
 
 def test_model_cache_lands_outside_the_repo_never_in_the_payload(
     indexed_run: IndexedRun,
 ) -> None:
-    """El cache de modelo del vault temporal resuelve FUERA del repo (payload intacto)."""
+    """The temporary vault's model cache resolves OUTSIDE the repo (payload intact)."""
     models_link = indexed_run.vault / ".tepochcalli" / "models"
     assert models_link.is_symlink()
     assert models_link.resolve() == indexed_run.model_cache.resolve()
     assert os.environ["HF_HOME"] == str(models_link)
     assert os.environ["SENTENCE_TRANSFORMERS_HOME"] == str(models_link)
     payload_models = Path(__file__).parents[2] / "obsidian-workspace" / ".tepochcalli" / "models"
-    assert not payload_models.exists()  # jamás se descargó el modelo en el payload
+    assert not payload_models.exists()  # the model was never downloaded into the payload
 
 
 def test_engine_state_default_lives_under_the_gitignored_db_dir_d14(
     indexed_run: IndexedRun,
 ) -> None:
-    """D14: el estado derivado del engine cae en `db/` (gitignored), nunca en `flow/` (fuente).
+    """D14: the engine's derived state lands in `db/` (gitignored), never in `flow/` (source).
 
-    La regla gitignore de `db/` la afirma T2 (`.gitignore` → `…/.tepochcalli/db/`);
-    aquí se ancla la RUTA por código: co-localizada con LanceDB, un solo
-    `rm -r .tepochcalli/db/` reconstruye ambos (spec-rag-engine §Rollback).
+    The `db/` gitignore rule is asserted by T2 (`.gitignore` → `…/.tepochcalli/db/`);
+    here the PATH is anchored by code: co-located with LanceDB, a single
+    `rm -r .tepochcalli/db/` rebuilds both (spec-rag-engine §Rollback).
     """
     assert flow_app.ENGINE_STATE_RELPATH == Path(".tepochcalli/db/cocoindex")
     assert flow_app.ENGINE_STATE_RELPATH.parts[:2] == (".tepochcalli", "db")
     assert flow_app.ENGINE_STATE_RELPATH.parent == flow_app.DB_RELPATH.parent
-    # El update de esta corrida (sin COCOINDEX_DB) materializó el estado ahí:
+    # This run's update (no COCOINDEX_DB) materialized the state there:
     assert (indexed_run.vault / flow_app.ENGINE_STATE_RELPATH).exists()
 
 
 def test_litellm_provider_wires_lifespan_with_lite_llm_embedder(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """T6 INVIERTE el sentido de este test: `provider = "litellm"` YA se cablea.
+    """T6 REVERSES the sense of this test: `provider = "litellm"` IS now wired.
 
-    Antes (Phase 1) el lifespan lanzaba `EmbeddingProviderNotImplementedError`
-    — T6 existe para levantar esa limitación. Ahora provee
-    `LiteLLMEmbedder(model, api_key=…)` con la clave de `api_key_env` leída
-    del entorno, SIN llamada a la API en el lifespan (el constructor es
-    inerte; la dim se descubre en `__coco_vector_schema__`, dentro del update).
-    `COCOINDEX_DB` se fija para saltar el settings del stub de builder.
+    Before (Phase 1) the lifespan raised `EmbeddingProviderNotImplementedError`
+    — T6 exists to lift that limitation. It now provides
+    `LiteLLMEmbedder(model, api_key=…)` with the key from `env_name_api_key` read
+    from the environment, with NO API call in the lifespan (the constructor is
+    inert; the dim is discovered in `__coco_vector_schema__`, inside the update).
+    `COCOINDEX_DB` is set to skip the builder stub's settings.
     """
-    from cocoindex.ops.litellm import LiteLLMEmbedder  # import perezoso: litellm pesa
+    from cocoindex.ops.litellm import LiteLLMEmbedder  # lazy import: litellm is heavy
 
     monkeypatch.setenv(flow_app.VAULT_ROOT_ENV, str(tmp_path))
     monkeypatch.setenv("COCOINDEX_DB", str(tmp_path / "engine-state"))
@@ -524,31 +526,28 @@ def test_litellm_provider_wires_lifespan_with_lite_llm_embedder(
     )
     builder = _RecordingBuilder()
     lifespan = flow_app.provide_resources(builder)
-    asyncio.run(_advance_and_close(lifespan))  # RED: hoy lanza el error tipado viejo
+    asyncio.run(_advance_and_close(lifespan))  # RED: today it raises the old typed error
 
     embedders = [value for key, value in builder.provided if key is flow_app.EMBEDDER]
-    assert len(embedders) == 1, "el lifespan debe proveer EXACTAMENTE el embedder"
+    assert len(embedders) == 1, "the lifespan must provide EXACTLY the embedder"
     embedder = embedders[0]
     assert isinstance(embedder, LiteLLMEmbedder)
-    # Memo key canónica (fuente instalada): (model, kwargs) — la clave viaja en kwargs.
+    # Canonical memo key (installed source): (model, kwargs) — the key travels in kwargs.
     assert embedder.__coco_memo_key__() == (
         "openai/text-embedding-3-small",
         {"api_key": "sk-t6-fake-key"},
     )
     assert any(key is flow_app.LANCE_DB for key, _ in builder.provided), (
-        "la conexión LanceDB se provee ANTES que el embedder (orden del lifespan)"
+        "the LanceDB connection is provided BEFORE the embedder (lifespan order)"
     )
 
 
-# --- helpers ---------------------------------------------------------------------
-
-
 def _warm_model_cache() -> None:
-    """Carga el modelo UNA vez con red permitida (después: solo lectura de cache).
+    """Load the model ONCE with network allowed (afterwards: cache read only).
 
-    Corre antes de bloquear sockets —el env ya apunta al symlink del vault—: en
-    la primera corrida descarga ~470MB al cache estable; en las siguientes es
-    solo un hit de cache local. Nunca re-descarga en corridas sucesivas.
+    Runs before blocking sockets —the env already points at the vault symlink—: on
+    the first run it downloads ~470MB to the stable cache; on later ones it is
+    just a local cache hit. Never re-downloads on successive runs.
     """
     from sentence_transformers import SentenceTransformer
 
@@ -557,11 +556,11 @@ def _warm_model_cache() -> None:
 
 @contextlib.contextmanager
 def _outbound_blocked(attempts: list[object]) -> Iterator[None]:
-    """Bloquea `connect` AF_INET/AF_INET6 registrando cada intento (M3(b)).
+    """Blocks AF_INET/AF_INET6 `connect` recording each attempt (M3(b)).
 
-    `HF_HUB_OFFLINE=1` se añade para que el cliente HF ni siquiera INTENTE
-    contactar (probe: cache cargado → 0 intentos); el patch de socket es quien
-    en realidad prohibiría cualquier otra salida, incluida una llamada LLM.
+    `HF_HUB_OFFLINE=1` is added so the HF client does not even ATTEMPT
+    to contact (probe: loaded cache → 0 attempts); the socket patch is what
+    would really forbid any other egress, including an LLM call.
     """
     real_connect = socket.socket.connect
 
@@ -585,7 +584,7 @@ def _outbound_blocked(attempts: list[object]) -> Iterator[None]:
 
 
 async def _read_all_rows(vault: Path) -> list[dict[str, object]]:
-    """Lee la tabla `chunks` completa desde el disco (post-update)."""
+    """Read the complete `chunks` table from disk (post-update)."""
     connection = await lancedb.connect_async(str(_db_uri(vault)))
     table = await connection.open_table("chunks")
     arrow = await table.to_arrow()
@@ -593,7 +592,7 @@ async def _read_all_rows(vault: Path) -> list[dict[str, object]]:
 
 
 async def _list_indices(vault: Path) -> list[Any]:
-    """Lista los índices creados sobre la tabla `chunks`."""
+    """List the indexes created over the `chunks` table."""
     connection = await lancedb.connect_async(str(_db_uri(vault)))
     table = await connection.open_table("chunks")
     return list(await table.list_indices())
@@ -602,9 +601,9 @@ async def _list_indices(vault: Path) -> list[Any]:
 async def _query_both_indexes(
     vault: Path,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """Consulta ANN (con el vector de una fila almacenada) y FTS (`markdown`)."""
+    """ANN query (with a stored row's vector) and FTS (`markdown`)."""
     rows = await _read_all_rows(vault)
-    assert rows, "no hay filas que consultar"
+    assert rows, "there are no rows to query"
     query_vector = rows[0]["embedding"]
     connection = await lancedb.connect_async(str(_db_uri(vault)))
     table = await connection.open_table("chunks")
@@ -616,15 +615,15 @@ async def _query_both_indexes(
 
 
 def _db_uri(vault: Path) -> Path:
-    """Devuelve la base LanceDB del vault: `.tepochcalli/db/tepochcalli.lance` (§Target)."""
+    """Return the vault's LanceDB base: `.tepochcalli/db/tepochcalli.lance` (§Target)."""
     return vault / ".tepochcalli" / "db" / "tepochcalli.lance"
 
 
 class _RecordingBuilder:
-    """Stub de `EnvironmentBuilder` que registra recursos y el exception handler.
+    """Stub of `EnvironmentBuilder` recording resources and the exception handler.
 
-    T6: el lifespan litellm ya NO falla antes, así que el stub debe cubrir el
-    paso completo (incluido `set_exception_handler`).
+    T6: the litellm lifespan NO LONGER fails earlier, so the stub must cover the
+    complete step (including `set_exception_handler`).
     """
 
     def __init__(self) -> None:
@@ -639,28 +638,28 @@ class _RecordingBuilder:
 
 
 async def _advance_and_close(lifespan: AsyncIterator[None]) -> None:
-    """Ejecuta el primer paso (setup) del lifespan como haría el engine y lo cierra.
+    """Run the lifespan's first step (setup) as the engine would and closes it.
 
-    Cierre en EL MISMO `asyncio.run` que el avance (T6): el gen asíncrono deja
-    recursos proveídos (conexión lancedb) colgando del loop del avance; cerrarlo
-    en el mismo loop evita finalizadores cruzados. Antes de T6 solo se usaba en
-    el camino de error (que terminaba el gen) — el camino de ÉXITO requiere el
-    cierre explícito.
+    Close IN THE SAME `asyncio.run` as the advance (T6): the async gen leaves
+    provided resources (lancedb connection) hanging from the advance loop; closing it
+    in the same loop avoids crossed finalizers. Before T6 it was only used on
+    the error path (which exhausted the gen) — the SUCCESS path requires the
+    explicit close.
     """
     await lifespan.__anext__()
     await lifespan.aclose()
 
 
 def _lifespan_source() -> str:
-    """Fuente del lifespan, para la aserción de orden cache→embedder."""
+    """Lifespan source, for the cache→embedder order assertion."""
     return inspect.getsource(flow_app.provide_resources)
 
 
 def _embedder_from_default_env() -> SentenceTransformerEmbedder:
-    """Embedder real del Environment que corrió el update (E1).
+    """Real Environment embedder that ran the update (E1).
 
-    `default_env()` es async en cocoindex==1.0.25 y el environment ya vive en su
-    loop de fondo (arrancado por el update): esperarlo es idempotente.
+    `default_env()` is async in cocoindex==1.0.25 and the environment already lives in its
+    background loop (started by the update): awaiting it is idempotent.
     """
 
     async def _get_embedder() -> SentenceTransformerEmbedder:
@@ -671,7 +670,7 @@ def _embedder_from_default_env() -> SentenceTransformerEmbedder:
 
 
 async def _schema_from_chunk_row() -> lancedb.TableSchema[flow_models.ChunkRow]:
-    """Devuelve el schema LanceDB de `ChunkRow` con un embedder sustituto (fuera del engine)."""
+    """Return `ChunkRow`'s LanceDB schema with a substitute embedder (outside the engine)."""
 
     class _FixedProvider:
         async def __coco_vector_schema__(self) -> VectorSchema:

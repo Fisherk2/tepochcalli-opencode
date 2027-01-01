@@ -1,21 +1,21 @@
-"""Contrato T1 del server MCP `tepochcalli-rag`: stdio, tools/list y placeholders.
+"""T1 contract of the `tepochcalli-rag` MCP server: stdio, tools/list and placeholders.
 
-Actualizado en T2: `search` ya no es placeholder.
+Updated in T2: `search` is no longer a placeholder.
 
-Spike de anclaje fail-fast (tasks/plan.md §3, T1): valida contra el SDK
-cliente REAL (mcp==2.3.0) que el proceso `python -m tepochcalli_mcp`
-1) arranca por stdio y responde `initialize`,
-2) declara exactamente las 4 tools del contrato congelado con sus
-   input schemas,
-3) emite SOLO JSON-RPC en stdout (nunca texto libre), y
-4) responde cada tool con la forma EXACTA de tasks/plan.md §5.
+Fail-fast anchoring spike (tasks/plan.md §3, T1): validates against the REAL client SDK
+(mcp==2.3.0) that the `python -m tepochcalli_mcp` process
+1) starts over stdio and answers `initialize`,
+2) declares exactly the 4 frozen-contract tools with their
+input schemas,
+3) emits ONLY JSON-RPC on stdout (never free text), and
+4) answers each tool with the EXACT shape of tasks/plan.md §5.
 
-**T2:** `search` dejó de ser placeholder — implementa el camino real y contra
-un vault SIN índice responde `INDEX_EMPTY` (canónico, no vacío); su shape de
-éxito vive en `tests/integration/test_mcp_search.py`. T3-T5 llenaron las
-otras 3 tools. El contract test D7.3 completo vive desde T8 en
-`tests/e2e/test_mcp_contract.py`; este fichero sigue anclando el esqueleto
-(arranque stdio, `tools/list` y stdout exclusivo de JSON-RPC).
+**T2:** `search` stopped being a placeholder — it implements the real path and against
+a vault WITHOUT an index answers `INDEX_EMPTY` (canonical, not empty); its success
+shape lives in `tests/integration/test_mcp_search.py`. T3-T5 filled in the
+other 3 tools. The complete D7.3 contract test lives since T8 in
+`tests/e2e/test_mcp_contract.py`; this file keeps anchoring the skeleton
+(stdio startup, `tools/list` and stdout exclusive to JSON-RPC).
 """
 
 from __future__ import annotations
@@ -37,9 +37,9 @@ from model_cache import link_model_cache, offline_env, resolve_model_cache
 from support.mcp_server import running_server
 from tepochcalli_flow import citation
 
-# Las 4 tools congeladas del contrato (spec-mcp-server §API / plan §5), con
-# las claves de su input schema y las requeridas — el orden de las
-# propiedades lo fija la firma de cada tool.
+# The contract's 4 frozen tools (spec-mcp-server §API / plan §5), with
+# the keys of their input schema and the required ones — the order of the
+# properties is fixed by each tool's signature.
 _EXPECTED_INPUT_KEYS: dict[str, list[str]] = {
     "search": ["query", "top_k", "path_filter"],
     "index_refresh": [],
@@ -61,37 +61,37 @@ _EXPECTED_REQUIRED: dict[str, list[str]] = {
 
 
 def test_tepochcalli_mcp_imports_and_exposes_version() -> None:
-    """`tepochcalli_mcp` importa y expone `__version__` no vacío (patrón Phase 1)."""
+    """`tepochcalli_mcp` imports and exposes a non-empty `__version__` (Phase 1 pattern)."""
     version = tepochcalli_mcp.__version__
     assert isinstance(version, str)
     assert version
 
 
 def test_mcp_sdk_resolves_to_site_packages_without_shadowing() -> None:
-    """`import mcp` resuelve al SDK, no al directorio `mcp/` del proyecto (AC T1).
+    """`import mcp` resolves to the SDK, not to the project's `mcp/` directory (T1 AC).
 
-    El editable install mete rutas en `sys.path`; si alguna permitiera
-    resolver el nombre top-level `mcp` al contenedor del paquete, el SDK se
-    rompería en silencio. El AC exige comprobar los tres imports.
+    The editable install puts paths on `sys.path`; if any let the top-level
+    `mcp` name resolve to the package container, the SDK would
+    break silently. The AC demands checking the three imports.
     """
     import mcp
-    import tepochcalli_flow  # noqa: F401  (tercer import del AC anti-shadowing)
+    import tepochcalli_flow  # noqa: F401  (third import of the anti-shadowing AC)
 
     mcp_file = str(mcp.__file__).replace("\\", "/")
-    assert "site-packages/mcp/" in mcp_file, f"shadowing: mcp resuelve a {mcp_file}"
+    assert "site-packages/mcp/" in mcp_file, f"shadowing: mcp resolves to {mcp_file}"
 
 
 @asynccontextmanager
 async def _running_server(vault_root: Path | None = None) -> AsyncIterator[ClientSession]:
-    """Levanta `python -m tepochcalli_mcp` por stdio y devuelve una sesión cliente.
+    """Start `python -m tepochcalli_mcp` over stdio and returns a client session.
 
-    Adaptador de una línea sobre `support.mcp_server.running_server` (R4/T8):
-    esta única variante monta la env desde `vault_root` (None ⇒ heredar la del
-    padre), como siempre. `vault_root` fija `TEPOCHCALLI_VAULT_ROOT` en el
-    proceso hijo: T2 lo usa para que `search` responda `INDEX_EMPTY` de forma
-    DETERMINISTA (un vault temporal sin `.tepochcalli/db/`), sin depender del
-    índice local del repo. A propósito SIN canario `nonet`: aquí no se indexa
-    ni se busca, solo se arranca el proceso y se leen shapes.
+    One-line adapter over `support.mcp_server.running_server` (R4/T8):
+    this single variant mounts the env from `vault_root` (None ⇒ inherit the
+    parent's), as always. `vault_root` sets `TEPOCHCALLI_VAULT_ROOT` in the
+    child process: T2 uses it so `search` answers `INDEX_EMPTY` in a
+    DETERMINISTIC way (a temporary vault with no `.tepochcalli/db/`), without depending on the
+    repo's local index. Deliberately WITHOUT the `nonet` canary: nothing is indexed
+    or searched here, the process is only started and shapes are read.
     """
     env = None if vault_root is None else {**os.environ, "TEPOCHCALLI_VAULT_ROOT": str(vault_root)}
     async with running_server(env) as session:
@@ -99,7 +99,7 @@ async def _running_server(vault_root: Path | None = None) -> AsyncIterator[Clien
 
 
 def test_tools_list_returns_exactly_four_tools_with_expected_schemas() -> None:
-    """`tools/list` devuelve exactamente las 4 tools con sus input schemas."""
+    """`tools/list` returns exactly the 4 tools with their expected input schemas."""
 
     async def go() -> list[dict[str, object]]:
         async with _running_server() as session:
@@ -126,20 +126,20 @@ def test_tools_list_returns_exactly_four_tools_with_expected_schemas() -> None:
         name = str(tool["name"])
         assert tool["properties"] == _EXPECTED_INPUT_KEYS[name], name
         assert tool["required"] == _EXPECTED_REQUIRED[name], name
-        # El contrato fija top_k=5 y path_filter=None por omisión (plan §5).
+        # The contract fixes top_k=5 and path_filter=None by default (plan §5).
         if name == "search":
             assert tool["top_k_default"] == 5
             assert tool["path_filter_default"] is None
-        # Los handlers devuelven CallToolResult explícito => sin outputSchema
-        # (mcp 2.3.0: `-> CallToolResult` se trata como salida unstructured).
+        # Handlers return explicit CallToolResult => no outputSchema
+        # (mcp 2.3.0: `-> CallToolResult` is treated as unstructured output).
         assert tool["output_schema"] is None, name
 
 
 def test_top_k_default_follows_the_environment_without_touching_the_schema() -> None:
-    """`TEPOCHCALLI_TOP_K=7` ⇒ `search.top_k` con `default: 7`; firma y required intactos.
+    """`TEPOCHCALLI_TOP_K=7` ⇒ `search.top_k` with `default: 7`; signature and required intact.
 
-    El default sale de `budget.TOP_K_DEFAULT` (derivado del entorno en import):
-    la firma de la tool no cambia, solo su valor por omisión.
+    The default comes from `budget.TOP_K_DEFAULT` (derived from the environment at import):
+    the tool's signature does not change, only its default value.
     """
     env = {**os.environ, "TEPOCHCALLI_TOP_K": "7"}
 
@@ -164,12 +164,13 @@ def test_top_k_default_follows_the_environment_without_touching_the_schema() -> 
 
 
 def test_top_k_out_of_range_env_does_not_break_the_search_default(tmp_path: Path) -> None:
-    """`TEPOCHCALLI_TOP_K=21` ⇒ default 5 en el wire: `search` sin `top_k` no valida mal.
+    """`TEPOCHCALLI_TOP_K=21` ⇒ default 5 on the wire: `search` with no `top_k` does not.
 
-    Regresión (hueco #4): el default 21 del schema hacía estallar
-    `effective_top_k(21)` ⇒ CADA `search` sin argumento devolvía
-    `VALIDATION_ERROR`. Vault vacío sin modelo: el camino termina en
-    `INDEX_EMPTY` (o éxito), jamás en validación.
+    mis-validate.
+
+    Regression (gap #4): the schema's 21 default made `effective_top_k(21)` explode ⇒ EVERY
+    argument-less `search` returned `VALIDATION_ERROR`. Empty vault with no model: the path ends at
+    `INDEX_EMPTY` (or success), never at validation.
     """
     (tmp_path / "00-resources").mkdir()
     env = {**os.environ, "TEPOCHCALLI_TOP_K": "21", "TEPOCHCALLI_VAULT_ROOT": str(tmp_path)}
@@ -186,23 +187,23 @@ def test_top_k_out_of_range_env_does_not_break_the_search_default(tmp_path: Path
 
     default, code = asyncio.run(go())
 
-    assert default == 5, f"el default del schema fue {default}, no 5"
-    assert code != "VALIDATION_ERROR", f"search sin top_k devolvió {code}"
+    assert default == 5, f"the schema default was {default}, not 5"
+    assert code != "VALIDATION_ERROR", f"argument-less search returned {code}"
 
 
 def test_stdout_carries_only_jsonrpc_frames() -> None:
-    """Cada línea de stdout del proceso parsea como JSON-RPC (AC T1: logs a stderr).
+    """Each stdout line of the process parses as JSON-RPC (T1 AC: logs to stderr).
 
-    Secuencia cruda por stdin (sin el cliente del SDK, que oculta el
-    transporte): `initialize` + `notifications/initialized` + `tools/list`.
-    **stdin se mantiene ABIERTO hasta leer las dos respuestas** y solo entonces
-    se cierra para que el server termine: cerrarlo de inmediato tras escribir
-    raza con el flush de la segunda respuesta — el transporte stdio del SDK
-    cancela su `stdout_writer` al salir del task group al recibir EOF
-    (`mcp/server/stdio.py`) y la respuesta de `tools/list` se pierde. Sonda T2:
-    con escritura+cierre atómicos el test parpadea 1 de cada 3 corridas; un
-    cliente real mantiene stdio abierto mientras espera respuestas. Un watchdog
-    de 60 s mata el proceso para que `readline` no pueda colgarse.
+    Raw sequence over stdin (without the SDK client, which hides the
+    transport): `initialize` + `notifications/initialized` + `tools/list`.
+    **stdin stays OPEN until both answers are read** and only then
+    closes so the server terminates: closing it immediately after writing
+    races with flushing the second answer — the SDK's stdio transport
+    cancels its `stdout_writer` when leaving the task group on receiving EOF
+    (`mcp/server/stdio.py`) and the `tools/list` answer is lost. T2 probe:
+    with atomic write+close the test flakes 1 in 3 runs; a
+    real client keeps stdio open while awaiting answers. A 60 s watchdog
+    kills the process so `readline` cannot hang.
     """
     requests = [
         {
@@ -219,7 +220,7 @@ def test_stdout_carries_only_jsonrpc_frames() -> None:
         {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}},
     ]
     proc = subprocess.Popen(
-        [sys.executable, "-m", "tepochcalli_mcp"],
+        [sys.executable, "-P", "-m", "tepochcalli_mcp"],
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
@@ -247,30 +248,30 @@ def test_stdout_carries_only_jsonrpc_frames() -> None:
             proc.kill()
             proc.wait()
     assert proc.returncode == 0, proc.stderr.read() if proc.stderr else ""
-    assert frames, "el server no emitió nada por stdout"
+    assert frames, "the server emitted nothing on stdout"
     for frame in frames:
         assert frame["jsonrpc"] == "2.0", frame
     ids = {frame.get("id") for frame in frames}
-    assert {1, 2} <= ids, f"faltan respuestas para initialize/tools/list: {ids}"
+    assert {1, 2} <= ids, f"missing answers for initialize/tools/list: {ids}"
 
 
 def test_each_tool_returns_placeholder_with_exact_contract_shape(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Cada tool responde la forma EXACTA de §5 (claves y orden); dos ya son reales.
+    """Each tool answers the EXACT shape of §5 (keys and order); two are already real.
 
-    `search` (T2) e `index_refresh` (T3) se invocan contra un vault temporal
-    REAL pero vacío: `search` responde `INDEX_EMPTY` canónico (`is_error=true`,
-    JSON en `content[0].text`) y `index_refresh` ejecuta el ciclo Δ de Phase 1
-    —con `00-resources/` presente y el modelo en cache (symlink + offline,
-    patrón de fixtures)— y devuelve el reporte honesto `(0,0,0)`. El refresh
-    materializa el embedder por CONSTRUCCIÓN (dims del esquema, aun sin
-    ficheros), por eso el test fija el cache antes de arrancar el server.
-    La forma de ÉXITO de `search` la pin `test_mcp_search.py` sobre un vault
-    indexado y la del journey completo `test_mcp_refresh.py`; `add_source`
-    (real desde T5) usa un `file:` DENTRO del vault temporal —la forma la
-    pinan también `test_mcp_add_source.py`— y `rag_status` (T4) los cuatro
-    bloques; ningún paso de este test toca la red.
+    `search` (T2) and `index_refresh` (T3) are invoked against a real but
+    empty temporary vault: `search` answers canonical `INDEX_EMPTY` (`is_error=true`,
+    JSON in `content[0].text`) and `index_refresh` runs Phase 1's Δ cycle
+    —with `00-resources/` present and the model cached (symlink + offline,
+    fixture pattern)— and returns the honest report `(0,0,0)`. The refresh
+    materializes the embedder BY CONSTRUCTION (schema dims, even with no
+    files), so the test fixes the cache before starting the server.
+    `search`'s SUCCESS shape is pinned by `test_mcp_search.py` over an indexed
+    vault and the full journey's by `test_mcp_refresh.py`; `add_source`
+    (real since T5) uses a `file:` INSIDE the temporary vault —its shape is
+    also pinned by `test_mcp_add_source.py`— and `rag_status` (T4) the four
+    blocks; no step of this test touches the network.
     """
     (tmp_path / citation.RESOURCES_DIR).mkdir()
     cache = resolve_model_cache()
@@ -290,7 +291,7 @@ def test_each_tool_returns_placeholder_with_exact_contract_shape(
             result = await session.call_tool("index_refresh", {})
             assert not result.is_error, result.content[0].text
             refresh = json.loads(result.content[0].text)
-            # Vault sin indexables: el ciclo Δ es honesto — cero cuentas, sin candado.
+            # Vault with no indexable files: the Δ cycle is honest — zero counts, no lock.
             assert (refresh["scanned"], refresh["indexed"], refresh["skipped"]) == (0, 0, 0)
             assert refresh["locked"] is False
             payloads["index_refresh"] = list(refresh)
@@ -310,13 +311,13 @@ def test_each_tool_returns_placeholder_with_exact_contract_shape(
             result = await session.call_tool("rag_status", {})
             assert not result.is_error
             status = json.loads(result.content[0].text)
-            # Orden exacto también dentro de cada bloque (plan §5).
+            # Exact order also inside each block (plan §5).
             assert list(status["embedder"]) == [
                 "mode",
                 "model",
                 "dims",
                 "provider",
-                "trust_remote_code",  # C6: campo aditivo, último del bloque
+                "trust_remote_code",  # C6: additive field, last of the block
             ]
             assert list(status["index"]) == [
                 "rows",
@@ -333,14 +334,15 @@ def test_each_tool_returns_placeholder_with_exact_contract_shape(
                 "valid",
                 "problems",
                 "unknown_env",
+                "extraction",
             ]
             assert list(status["health"]) == ["state", "reason", "fix_hint"]
             payloads["rag_status"] = list(status)
         return payloads
 
     shapes = asyncio.run(go())
-    # Orden exacto de claves por tool (tasks/plan.md §5 «Contrato de datos»).
-    assert shapes["search"] == ["error"]  # T2 real: INDEX_EMPTY sobre vault sin índice
+    # Exact key order per tool (tasks/plan.md §5 “Data contract”).
+    assert shapes["search"] == ["error"]  # Real T2: INDEX_EMPTY over a vault with no index
     assert shapes["index_refresh"] == [
         "scanned",
         "indexed",
@@ -354,11 +356,11 @@ def test_each_tool_returns_placeholder_with_exact_contract_shape(
 
 
 def test_mcp_package_layout_matches_packaging_map() -> None:
-    """El paquete instalado editable vive en `mcp/tepochcalli_mcp/` (corrección §pyproject).
+    """The editable-installed package lives in `mcp/tepochcalli_mcp/` (§pyproject correction).
 
-    `package-dir` mapea `tepochcalli_mcp` -> `mcp/tepochcalli_mcp` de forma
-    verbatim (spike T1, setuptools): el layout en disco y el mapa deben
-    coincidir para que `uv sync` y el build sigan reproducibles.
+    `package-dir` maps `tepochcalli_mcp` -> `mcp/tepochcalli_mcp`
+    verbatim (T1 spike, setuptools): the on-disk layout and the map must
+    coincide for `uv sync` and the build to stay reproducible.
     """
     init = Path(tepochcalli_mcp.__file__)
     assert init.parent.name == "tepochcalli_mcp"

@@ -1,17 +1,19 @@
-//! R-offline-1 (T13): qué endpoint debe alcanzar `install`/`update` antes de
-//! su primer write. Decisión pura: el sondeo lo hace el adapter `HttpClient`.
+//! R-offline-1 (T13): which endpoint should `install`/`update` reach before
+//! its first write. Pure decision: the polling is done by the `HttpClient`
+//! adapter.
 
-/// Endpoint del preflight de red de `install`/`update`. `None` = payload
-/// local (el embebido en la rueda por defecto, o `--payload`): I1 no toca la
-/// red en esa rama. Solo el override `--payload-url` se sondea.
+/// `install`/`update` network preflight endpoint. `None` = local payload
+/// (the one embedded in the default wheel, or `--payload`): I1 does not
+/// touch the network on that branch. Only the `--payload-url` override is
+/// polled.
 #[must_use]
 pub fn payload_endpoint(payload_dir: Option<&str>, payload_url: Option<&str>) -> Option<String> {
     match (payload_dir, payload_url) {
-        // Conflicto ya rechazado como uso (`validate_payload_flags`): sin sonda.
+        // Conflict already rejected as use (`validate_payload_flags`): no probe.
         (Some(_), Some(_)) => None,
         (_, Some(url)) => Some(url.to_string()),
-        // `--payload` local o embebido por defecto: sin sidecar, sin asset
-        // y sin GET a Releases.
+        // `--payload` local or embedded by default: without sidecar,
+        // without asset and without GET to Releases.
         (Some(_), None) | (None, None) => None,
     }
 }
@@ -38,11 +40,11 @@ mod tests {
         assert_eq!(
             payload_endpoint(None, None),
             None,
-            "el payload viaja en la rueda: ni sidecar ni asset por red"
+            "the payload travels in the wheel: neither sidecar nor asset over the network"
         );
     }
 
-    /// `validate_payload_flags` ya lo rechaza como uso; defensivo ⇒ sin sonda.
+    /// `validate_payload_flags` already rejects it as usage; defensive ⇒ no probe.
     #[test]
     fn conflicting_flags_probe_nothing() {
         assert_eq!(

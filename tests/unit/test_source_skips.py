@@ -1,21 +1,21 @@
-"""Skips tipados de `source.py` fuera del walk completo (F5/T8) — caracterización + F1.
+"""Typed skips of `source.py` outside the full walk (F5/T8) — characterization + F1.
 
-Fuentes de verdad:
+Sources of truth:
 
-* specs/spec-rag-engine.md §Fuentes — F5: `>100MB / symlink roto / ilegible →
-  skipped` con motivo, sin abortar el delta. El motivo que se reporta debe ser
-  el REAL: un archivo regular que desaparece en la carrera walk→classify no es
-  un symlink roto (F1, defecto corregido aquí).
+* specs/spec-rag-engine.md §Sources — F5: `>100MB / broken symlink / unreadable →
+skipped` with a reason, without aborting the delta. The reported reason must be
+the REAL one: a regular file disappearing in the walk→classify race is not
+a broken symlink (F1, defect fixed here).
 * specs/spec-mcp-server.md §`index_refresh` — `scanned == indexed + skipped`:
-  el contador solo suma lo que el conector realmente traga (T8: symlink roto y
-  directorio ilegible), nunca descartes de rutas que la whitelist excluye.
+the counter only sums what the connector really swallows (T8: broken symlink and
+unreadable directory), never discards of paths the whitelist excludes.
 
-Estos tests bajan a las funciones de clasificación directas (`classify_file`,
-`unvisited_skips`) para cubrir las ramas defensivas que un walk completo no
-alcanza de forma determinista. (`_unreadable_dir_skips` y
-`_broken_symlink_skips` se fusionaron en UNA traversada en `unvisited_skips`
-—W4/P-01, gate de performance—: este test era el único que pinnaba el nombre
-interno, y sigue probando el MISMO contrato vía el `onerror` del walk único.)
+These tests descend to the direct classification functions (`classify_file`,
+`unvisited_skips`) to cover the defensive branches a full walk does not reach
+deterministically. (`_unreadable_dir_skips` and
+`_broken_symlink_skips` merged into ONE traversal in `unvisited_skips`
+—W4/P-01, performance gate—: this test was the only one pinning the internal
+name, and it still tests the SAME contract via the single walk's `onerror`.)
 """
 
 from __future__ import annotations
@@ -27,29 +27,29 @@ from typing import cast
 import pytest
 from tepochcalli_flow import citation, source, walk_skips
 
-# --- F1: FileNotFoundError de un archivo REGULAR ≠ symlink roto ----------------
+# --- F1: FileNotFoundError of a REGULAR file ≠ broken symlink ----------------
 
 
 def test_classify_file_reports_a_vanished_regular_file_as_unreadable_not_a_broken_symlink(
     tmp_path: Path,
 ) -> None:
-    """Contrato F5 + honestidad del log: desaparecido regular → `unreadable`, no `broken_symlink`.
+    """F5 contract + log honesty: a vanished regular → `unreadable`, not `broken_symlink`.
 
-    Un archivo regular que se borra entre el walk y el classify (carrera
-    walk→classify) produce `FileNotFoundError`, pero NO es un symlink roto:
-    reportarlo como `BROKEN_SYMLINK` manda al usuario a buscar links que nunca
-    existieron. El motivo correcto es `UNREADABLE` y el `detail` debe decir que
-    el archivo DESAPARECIÓ. El recuento no cambia (`scanned == indexed +
-    skipped`); solo el motivo y el mensaje.
+    A regular file deleted between the walk and classify (walk→classify race)
+    produces `FileNotFoundError`, but it is NOT a broken symlink:
+    reporting it as `BROKEN_SYMLINK` sends the user hunting for links that never
+    existed. The correct reason is `UNREADABLE` and the `detail` must say the
+    file VANISHED. The count does not change (`scanned == indexed +
+    skipped`); only the reason and the message.
 
-    El `source_path` se afirma en su forma canónica reutilizando el mismo
-    criterio del walk: `citation.RESOURCES_DIR` + nombre relativo.
+    `source_path` is asserted in its canonical form reusing the walk's same
+    criterion: `citation.RESOURCES_DIR` + relative name.
     """
     recursos = tmp_path / citation.RESOURCES_DIR
     recursos.mkdir(parents=True)
     desaparecido = recursos / "nota.md"
     desaparecido.write_text("# Nota\n\nprosa.\n", encoding="utf-8")
-    desaparecido.unlink()  # la ruta ya no existe y NUNCA fue un symlink
+    desaparecido.unlink()  # the path no longer exists and was NEVER a symlink
 
     item = source.classify_file(
         tmp_path,
@@ -59,26 +59,26 @@ def test_classify_file_reports_a_vanished_regular_file_as_unreadable_not_a_broke
 
     assert isinstance(item, source.SkippedSource)
     assert item.reason is source.SkipReason.UNREADABLE
-    assert "desapareci" in item.detail
+    assert "disappeared" in item.detail
     assert item.detail != ""
     assert item.source_path == "00-resources/nota.md"
     assert item.path == desaparecido
 
 
-# --- TOCTOU walk→classify: el archivo cambió durante el pase -------------------
+# --- TOCTOU walk→classify: the file changed during the pass -------------------
 
 
 def test_classify_file_skips_unreadable_when_doc_kind_raises(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Carrera walk→classify: si `doc_kind_for`/`normalize` lanza → skip, no aborta el pase."""
+    """Walk→classify race: if `doc_kind_for`/`normalize` raises → skip, the pass does not abort."""
     recursos = tmp_path / citation.RESOURCES_DIR
     recursos.mkdir(parents=True)
     nota = recursos / "nota.md"
     nota.write_text("# Nota\n\nprosa.\n", encoding="utf-8")
 
     def _race(file_path: Path) -> citation.DocKind:
-        raise ValueError("cambió durante el pase")
+        raise ValueError("changed during the pass")
 
     monkeypatch.setattr(source, "doc_kind_for", _race)
 
@@ -86,26 +86,26 @@ def test_classify_file_skips_unreadable_when_doc_kind_raises(
 
     assert isinstance(item, source.SkippedSource)
     assert item.reason is source.SkipReason.UNREADABLE
-    assert "cambió durante el pase" in item.detail
+    assert "changed during the pass" in item.detail
 
 
-# --- T8: la regla de aceptación del `onerror` de os.walk -----------------------
+# --- T8: the acceptance rule of os.walk's `onerror` -----------------------
 
 
 def test_unvisited_skips_ignores_io_errors_that_are_not_permission_denied(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Contrato T8: `_onerror` solo cuenta `PermissionError` DENTRO del recurso.
+    """T8 contract: `_onerror` only counts `PermissionError` INSIDE the resource.
 
-    `localfs.walk_dir` traga exactamente `PermissionError` (`except
-    PermissionError: continue`), así que el `onerror` del walk único de
-    `unvisited_skips` debe ignorar (a) excepciones que no son
-    `PermissionError`, (b) un `PermissionError` sin `filename` y (c) uno cuyo
-    path cae fuera de `00-resources/`. Se incluye el caso POSITIVO en el mismo
-    test para que el doble de `os.walk` no pueda pasar vacíamente: la
-    identidad que el contador preserva es «1 entrada `unreadable_dir` por cada
-    `PermissionError` del conector con path dentro del recurso, y 0 por todo
-    lo demás».
+    `localfs.walk_dir` swallows exactly `PermissionError` (`except
+    PermissionError: continue`), so `unvisited_skips`' single-walk `onerror` must ignore (a)
+    exceptions that are not
+    `PermissionError`, (b) a `PermissionError` with no `filename` and (c) one whose
+    path falls outside `00-resources/`. The POSITIVE case is included in the same
+    test so the `os.walk` double cannot pass vacuously: the
+    identity the counter preserves is “1 `unreadable_dir` entry per connector
+    `PermissionError` with a path inside the resource, and 0 for everything
+    else”.
     """
     recursos = tmp_path / citation.RESOURCES_DIR
     recursos.mkdir(parents=True)
@@ -113,17 +113,17 @@ def test_unvisited_skips_ignores_io_errors_that_are_not_permission_denied(
     matcher = source.build_path_matcher()
 
     def drive(errores: list[BaseException]) -> list[source.SkippedSource]:
-        """Ejecuta `unvisited_skips` con un `os.walk` que dispara `errores`."""
+        """Run `unvisited_skips` with an `os.walk` firing `errores`."""
 
         def fake_walk(
             top: str | Path,
             *,
             onerror: Callable[[OSError], None],
         ) -> list[tuple[str, list[str], list[str]]]:
-            """Sustituto de `os.walk`: reporta cada error por `onerror` y no recorre nada."""
+            """Substitute of `os.walk`: reports each error via `onerror` and walks nothing."""
             for error in errores:
-                # El hook real de os.walk solo entrega OSError; el cast reproduce la
-                # entrada de una capa sustituida sin relajar la firma del doble.
+                # os.walk's real hook only delivers OSError; the cast reproduces the
+                # entry of a substituted layer without relaxing the double's signature.
                 onerror(cast(OSError, error))
             return []
 
@@ -132,8 +132,8 @@ def test_unvisited_skips_ignores_io_errors_that_are_not_permission_denied(
 
     ignorados: list[BaseException] = [
         OSError(5, "error de E/S que el conector NO traga", str(recursos / "sub")),
-        RuntimeError("fallo de otra capa"),  # ni siquiera es OSError
-        PermissionError(13, "permiso denegado"),  # sin filename
+        RuntimeError("fallo de otra capa"),  # it is not even an OSError
+        PermissionError(13, "permiso denegado"),  # no filename
         PermissionError(13, "permiso denegado", str(tmp_path / "fuera-del-recurso")),
     ]
     assert drive(ignorados) == []
@@ -144,18 +144,18 @@ def test_unvisited_skips_ignores_io_errors_that_are_not_permission_denied(
     ]
 
 
-# --- W4/P-01: el padre resuelto compartido no cambia el titular de D47 ----------
+# --- W4/P-01: the shared resolved parent does not change D47's holder ----------
 
 
 def test_classify_file_with_resolved_parent_agrees_whether_or_not_the_file_is_a_link(
     tmp_path: Path,
 ) -> None:
-    """`resolved_parent` gana UN `islink` por fichero en vez de un resolve completo.
+    """`resolved_parent` wins ONE `islink` per file instead of a full resolve.
 
-    Camino nuevo de `_scan_directory` (W4/P-01): el resolver del DIRECTORIO
-    PADRE es una vez por directorio; la frontera D47 debe seguir distinguir un
-    regular indexable de un symlink que escapa — el fichero enlazado resuelve
-    su cadena COMPLETA aunque el padre venga ya resuelto.
+    New path of `_scan_directory` (W4/P-01): resolving the PARENT directory
+    is once per directory; the D47 boundary must still distinguish an indexable
+    regular file from an escaping symlink — the linked file resolves
+    its COMPLETE chain even though the parent comes already resolved.
     """
     vault = tmp_path / "vault"
     recursos = vault / citation.RESOURCES_DIR
@@ -165,7 +165,7 @@ def test_classify_file_with_resolved_parent_agrees_whether_or_not_the_file_is_a_
     fuera.write_text("# Fuera\n\nsecreto.\n", encoding="utf-8")
     try:
         (recursos / "secreto.md").symlink_to(fuera)
-    except (OSError, NotImplementedError) as exc:  # pragma: no cover - FS sin symlinks
+    except (OSError, NotImplementedError) as exc:  # pragma: no cover - FS with no symlinks
         pytest.skip(f"el filesystem no soporta symlinks: {exc}")
     padre = recursos.resolve()
 
@@ -188,23 +188,23 @@ def test_classify_file_with_resolved_parent_agrees_whether_or_not_the_file_is_a_
     assert enlazado.reason is source.SkipReason.SYMLINK_ESCAPE
 
 
-# --- whitelist del barrido de symlinks rotos -----------------------------------
+# --- whitelist of the broken-symlink sweep -----------------------------------
 
 
 def test_broken_symlink_outside_the_whitelist_is_not_reported_as_a_skip(tmp_path: Path) -> None:
-    """Contrato F5 + whitelist: solo el symlink roto INDEXABLE cuenta como skip.
+    """F5 + whitelist contract: only the INDEXABLE broken symlink counts as a skip.
 
-    `unvisited_skips` usa el mismo matcher que el walk: un `roto.xyz -> nada`
-    está fuera de `.md/.markdown/.txt/.pdf`, así que no es un candidato y
-    tampoco un descarte. Reportarlo inflaría `scanned`/`skipped` con archivos
-    que la spec nunca consideró.
+    `unvisited_skips` uses the same matcher as the walk: a `roto.xyz -> nada`
+    is outside `.md/.markdown/.txt/.pdf`, so it is neither a candidate nor
+    a discard. Reporting it would inflate `scanned`/`skipped` with files
+    the spec never considered.
     """
     recursos = tmp_path / citation.RESOURCES_DIR
     recursos.mkdir(parents=True)
     try:
         (recursos / "roto.md").symlink_to(recursos / "objetivo_inexistente.md")
         (recursos / "roto.xyz").symlink_to(recursos / "objetivo_inexistente.xyz")
-    except (OSError, NotImplementedError) as exc:  # pragma: no cover - FS sin symlinks
+    except (OSError, NotImplementedError) as exc:  # pragma: no cover - FS with no symlinks
         pytest.skip(f"el filesystem no soporta symlinks: {exc}")
 
     skips = source.unvisited_skips(tmp_path, recursos)

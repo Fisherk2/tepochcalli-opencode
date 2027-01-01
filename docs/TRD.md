@@ -1,290 +1,310 @@
 # Technical Requirements Document — Tepochcalli v1 (MVP)
 
-**Date:** 2026-10-21 | **Author:** Arquitecto (entrevista /spec) | **Status:** Approved (alineado a docs/BACKLOG.md + ADRs)
+**Date:** 2026-10-21 | **Author:** Architect (interview /spec) | **Status:** Approved (aligned to docs/BACKLOG.md + ADRs)
 
 ## 1. Reference Architecture
 
-Arquitectura hexagonal por capas con frontera única MCP (ADR-005). Detalle y diagramas:
-[docs/ARCHITECTURE.md](ARCHITECTURE.md). Resumen de dependencias:
+Layered hexagonal architecture with a single MCP boundary (ADR-005). Detail and diagrams:
+[docs/ARCHITECTURE.md](ARCHITECTURE.md). Dependency summary:
 
-* `obsidian-workspace` (payload de datos/prompt) → sin dependencias de código.
-* OpenCode V2 (harness) → solo `mcp.servers` en `opencode.json`.
-* `tepochcalli-rag` (adapter de lectura/refresh/ingesta) → CocoIndex flow (adapter de
-  escritura) → LanceDB (persistencia). Ninguna flecha inversa.
-* Wizard Rust (distribución) → orquesta uv/venv/model/flow/config; no es runtime.
+* `obsidian-workspace` (data/prompt payload) → no code dependencies.
+* OpenCode V2 (harness) → only `mcp.servers` in `opencode.json`.
+* `tepochcalli-rag` (read/refresh/ingest adapter) → CocoIndex flow (write
+  adapter) → LanceDB (persistence). No reverse arrows.
+* Rust wizard (distribution) → orchestrates uv/venv/model/flow/config; it is not runtime.
 
-## 2. Matriz de plataformas soportadas
+## 2. Supported platforms matrix
 
-| SO | Arquis | Notas |
+| OS | Archs | Notes |
 | --- | --- | --- |
-| Linux | x86_64, aarch64 | primary (distro-agnostic: binarios estáticos de uv/wizard; torch CPU wheel) |
-| macOS | arm64 (Apple Silicon), x86_64 | rutas estándar Obsidian; quarantine por Gatekeeper → documentado en wizard UX |
-| Windows | x86_64 | `install.ps1`; venv layout `Scripts\` — el merge de opencode.json usa rutas por plataforma. **Soportado con verificación pendiente** (ver nota) |
+| Linux | x86_64, aarch64 | primary (distro-agnostic: static uv/wizard binaries; torch CPU wheel) |
+| macOS | arm64 (Apple Silicon), x86_64 | standard Obsidian paths; Gatekeeper quarantine → documented in wizard UX |
+| Windows | x86_64 | `install.ps1`; venv layout `Scripts\` — the opencode.json merge uses per-platform paths. **Supported with verification pending** (see note) |
 
-**Estado de soporte de Windows en v1 — decisión firmada (2026-11-13):** **Windows está soportado
-con verificación pendiente** (etiqueta `declarado`). Lo que **sí** existe en el repo: el target
-`x86_64-pc-windows-msvc` (`crates/tepochcalli/dist.toml` y el job de `release.yml`), el
-`install.ps1`, el layout de venv `Scripts/` con `venv/Scripts/python.exe` (D20) y las ramas
-`cfg!(windows)` del wizard. Lo que **nunca se ejecutó**: ni el instalador en Windows, ni el smoke
-path-5, ni la matriz CI (era ubuntu+macos; `release.yml` jamás ha corrido — M6).
-**Consecuencia para el usuario:** puede instalarlo en Windows por ese camino, pero nadie ha
-verificado que funcione; si falla, **no hay soporte comprometido**. **La coletilla «verificación
-pendiente» cae** con un smoke path-5 (`--non-interactive --skip-model`) ejecutado en un runner
-`windows-latest` sobre una **release real**, el layout `Scripts/` verificado en el vault
-instalado, la evidencia archivada y una fila de Windows en la matriz CI; entonces la evidencia
-pasa de `declarado` a `medido`. Detalle de artefactos: [docs/TECH_DEBT.md](TECH_DEBT.md) §D-b.
+**Windows support status in v1 — signed decision (2026-11-13):** **Windows is supported
+with verification pending** (`declared` label). What **does** exist in the repo: the target
+`x86_64-pc-windows-msvc` (`crates/tepochcalli/dist.toml` and the `release.yml` job), the
+`install.ps1`, the `Scripts/` venv layout with `venv/Scripts/python.exe` (D20) and the wizard's
+`cfg!(windows)` branches. What **was never executed**: neither the installer on Windows, nor the smoke
+path-5, nor the CI matrix (it was ubuntu+macos; `release.yml` has never run — M6).
+**Consequence for the user:** you can install it on Windows by that path, but nobody has
+verified that it works; if it fails, **no support is committed**. **The "verification
+pending" caveat drops** with a path-5 smoke (`--non-interactive --skip-model`) run on a
+`windows-latest` runner over a **real release**, the `Scripts/` layout verified in the installed
+vault, the evidence archived and a Windows row in the CI matrix; then the evidence
+moves from `declared` to `measured`. Artifact detail: [docs/TECH_DEBT.md](TECH_DEBT.md) §D-b.
 
-Requisitos por plataforma: Obsidian instalado; OpenCode V2 en PATH (fase 1 del wizard solo
-detecta e instruye, no instala).
+Per-platform requirements: Obsidian installed; OpenCode V2 in PATH (wizard phase 1 only
+detects and instructs, it does not install).
 
-## 3. Pisos de recursos (hardware mínimo)
+## 3. Resource floors (minimum hardware)
 
-| Recurso | Mínimo | Recomendado |
+| Resource | Minimum | Recommended |
 | --- | --- | --- |
-| RAM | 8 GB | 16 GB (bge-m3/local grande) |
-| CPU | 4 núcleos (AVX2 deseable para embedders locales) | 8+ |
-| Disco para `.tepochcalli/` | 3-4 GB libres | +0.5 GB por cada 1k PDFs (~150MB por 100k chunks + margen LanceDB) |
-| Red | Internet en primer arranque (rueda `uvx`, wheels uv y peso del modelo elegido; el payload ya viaja en la rueda) | — (luego `--offline` posible) |
+| RAM | 8 GB | 16 GB (bge-m3/large local) |
+| CPU | 4 cores (AVX2 desirable for local embedders) | 8+ |
+| Disk for `.tepochcalli/` | 3-4 GB free | +0.5 GB per 1k PDFs (~150MB per 100k chunks + LanceDB margin) |
+| Network | Internet on first start ( `uvx` wheel, uv wheels and chosen model weight; the payload already travels in the wheel) | — (later `--offline` possible) |
 
-Desglose v1 **medido** (Phase 3.5, host de desarrollo — no la VM de TRD §6): venv canónico
-**1,921 GiB** (`du -sb` 2 063 018 440 B; `du -sh` 2.1G) con **135 paquetes**; modelo ~470MB;
-LanceDB inicial ~50MB muestra. La cifra manda sobre el rango 1-2GB de la estimación original.
+Measured v1 breakdown **(Phase 3.5, development host — not the §6 VM)**: canonical venv
+**1,921 GiB** (`du -sb` 2 063 018 440 B; `du -sh` 2.1G) with **135 packages**; model ~470MB;
+initial sample LanceDB ~50MB. The figure prevails over the 1-2GB range of the original estimate.
 
-## 4. Versiones pineadas (plan de pin; valores concretos en Phase 1)
+## 4. Pinned versions (pin plan; concrete values in Phase 1)
 
-| Componente | Plan | Fijado en |
+| Component | Plan | Pinned in |
 | --- | --- | --- |
-| CPython | 3.12.x gestionado por uv (`uv python pin 3.12`) | `.tepochcalli/` (marker uv) |
-| uv | latest estable al construir release (binario en `.tepochcalli/bin/`) | wizard lock de release |
-| cocoindex | `cocoindex[lancedb,sentence-transformers,litellm]` (extras granulares; no `[all]`) — pin exacto al cerrar Phase 1, bump solo con suite verde | `.tepochcalli/pyproject.toml` + `uv.lock` |
-| sentence-transformers | `>=3,<4`; el modelo lo elige el usuario (ID de HF con revisión pin por SHA) | pyproject + `models/` |
-| markitdown | `markitdown[docx,pptx,xlsx,xls,pdf]==0.1.9` — **librería en proceso** (motor + conversor); sin `markitdown-mcp` | pyproject + `uv.lock` |
-| lancedb | vía extra `[lancedb]` de cocoindex (no pinear aparte → evitar divergencia de versiones) | uv.lock |
-| OpenCode V2 | `>=` la versión mínima que soporta `mcp.servers` forma usada (ver §5) | detección wizard fase 1 |
-| tepochcalli (wizard) | semver propio; release **contractual** por tag `tepochcalli-v*` (rueda PyPI vía maturin/`uvx`, Releases solo compatibilidad); betas `0.1.0b11`–`0.1.0b15` publicadas solo en PyPI por orden del dueño, sin tag/Release | `publish.yml` / `release.yml` |
+| CPython | 3.12.x managed by uv (`uv python pin 3.12`) | `.tepochcalli/` (uv marker) |
+| uv | latest stable when building the release (binary in `.tepochcalli/bin/`) | wizard release lock |
+| cocoindex | `cocoindex[lancedb,sentence-transformers,litellm]` (granular extras; not `[all]`) — exact pin on closing Phase 1, bump only with a green suite | `.tepochcalli/pyproject.toml` + `uv.lock` |
+| sentence-transformers | `>=3,<4`; the model is chosen by the user (HF ID with SHA-pinned revision) | pyproject + `models/` |
+| markitdown | `markitdown[docx,pptx,xlsx,xls,pdf]==0.1.9` — **in-process library** (engine + converter); no `markitdown-mcp` | pyproject + `uv.lock` |
+| lancedb | via cocoindex `[lancedb]` extra (do not pin separately → avoid version divergence) | uv.lock |
+| OpenCode V2 | `>=` the minimum version supporting the `mcp.servers` form used (see §5) | wizard phase 1 detection |
+| tepochcalli (wizard) | own semver; **contractual** release by `tepochcalli-v*` tag (PyPI wheel via maturin/`uvx`, Releases compatibility only); betas `0.1.0b11`–`0.1.0b15` published only on PyPI by order of the owner, with no tag/Release | `publish.yml` / `release.yml` |
 
-Regla: ningún bump entra sin los benches §6 verdes (gate de docs/WORKFLOW.md).
+Rule: no bump enters without the §6 benches green (docs/WORKFLOW.md gate).
 
-## 5. Notas de schema de config MCP (OpenCode V2)
+## 5. MCP config schema notes (OpenCode V2)
 
-Estructura usada por el wizard (fuente: <https://opencode.ai/v2/docs/mcp-servers/>):
+Structure used by the wizard (source: <https://opencode.ai/v2/docs/mcp-servers/>):
 
 ```jsonc
 { "mcp": { "servers": {
-    "<nombre>": {
-      "type": "local",                 // stdio local — único soportado por diseño (sin remote)
-      "command": ["<argv...>"],        // array; p.ej. [".tepochcalli/venv/bin/tepochcalli-mcp"]
-      "cwd": ".",                      // relativo a la raíz del vault = cwd de opencode
-      "environment": { "VAR": "{env:VAR}" }, // sustitución de secretos sin commitearlos
-      "disabled": false                // permite apagar RAG sin borrar la entrada
+    "<name>": {
+      "type": "local",                 // local stdio — the only one supported by design (no remote)
+      "command": ["<argv...>"],        // array; e.g. [".tepochcalli/venv/bin/tepochcalli-mcp"]
+      "cwd": ".",                      // relative to the vault root = opencode cwd
+      "environment": { "VAR": "{env:VAR}" }, // secret substitution without committing them
+      "disabled": false                // allows turning RAG off without deleting the entry
     } } } }
 ```
 
-* El wizard **fusiona** estas entradas conservando servers previos del usuario (fase 8,
-  spec-installer-wizard) y publica el fichero con `<fichero>.tmp` + `rename` atómico
+* The wizard **merges** these entries preserving the user's previous servers (phase 8,
+  spec-installer-wizard) and publishes the file with `<file>.tmp` + atomic `rename`
   ([ADR-022](adr/adr-022-instalacion-staging-atomico.md)).
-* `tepochcalli-rag` corre bajo el venv del vault (ADR-004): el mismo `uv sync` lo instala;
-  sin `uvx` en el default (razón offline en spec-markitdown). `markitdown` es una **librería
-  en proceso** de ese venv, no un server: no hay entrada `mcp.servers.markitdown` (ADR-011).
-* Regla de la dieta: dos librerías principales (`cocoindex` + `markitdown`) y sus extras
-  granulares; `docling`, `torchvision` y `markitdown-mcp` quedan fuera del venv (ADR-011).
+* `tepochcalli-rag` runs under the vault venv (ADR-004): the same `uv sync` installs it;
+  no `uvx` in the default (offline reason in spec-markitdown). `markitdown` is an **in-process
+  library** of that venv, not a server: there is no `mcp.servers.markitdown` entry (ADR-011).
+* Diet rule: two main libraries (`cocoindex` + `markitdown`) and their
+  granular extras; `docling`, `torchvision` and `markitdown-mcp` stay out of the venv (ADR-011).
 
-## 6. Metodología de performance (criterios numéricos de BACKLOG.md)
+## 6. Performance methodology (numeric criteria of BACKLOG.md)
 
-### 6.1 Método
+### 6.1 Method
 
-Referencia de medición: **VM limpia por plataforma**, CPU-only, 8GB, SSD; corpus = golden vault
-(muestra) para humo + **corpus sintético** 10k notas `.md` (1-8KB, ES/EN mix) + 1k PDFs
-(5-40 páginas, generado plantilla→PDF) para stress. Instrumentación: timestamps `monotonic_ms`
-dentro de las handlers del server MCP (punto de medición = tool-call recibido→respuesta
-serializada; definición en spec-mcp-server §latencia).
+Measurement reference: **clean VM per platform**, CPU-only, 8GB, SSD; corpus = golden vault
+(sample) for smoke + **synthetic corpus** 10k `.md` notes (1-8KB, ES/EN mix) + 1k PDFs
+(5-40 pages, generated template→PDF) for stress. Instrumentation: `monotonic_ms` timestamps
+inside the MCP server handlers (measurement point = tool-call received→serialized response;
+definition in spec-mcp-server §latency).
 
-| Criterio | Protocolo de test | Pass |
+| Criterion | Test protocol | Pass |
 | --- | --- | --- |
-| 2. Δ indexación <30s | Corridas ×20: tocar/crear 1-50 archivos md en las raíces indexadas (`INDEXER_DIR`), luego `index_refresh()`; registrar `elapsed_ms` | p95 < 30000ms; documentos binarios (`pdf/docx/pptx/xlsx/xls`) medidos y publicados **aparte** (D51) |
-| 3. Búsqueda <500ms | 100 queries muestreadas del corpus 10k/1k, `search(top_k=5)`, tras índice estable | p95 < 500ms en HW mínimo |
-| 4. ≤2000 tokens/consulta | Fixture adversa (unicode, tablas, listas largas): estimador chars/4 sobre payload `search` + overhead cita + query del usuario; validar contra tokenizador real del harness en e2e | payload ≤1600 tokens garantizado por server **por el estimador** + e2e total <2000 con **tokenizador real** (`cl100k_base`; `o200k_base` publicado al lado) |
-| 6. Escala 10k/1k sin degradación | Bench delta tras stress: latencia búsqueda y refresh en corpus lleno vs 10% | sin regresión >2× entre tamaños; índices ANN/FTS rebuild < presupuesto |
+| 2. Indexing Δ <30s | Runs ×20: touch/create 1-50 md files in the indexed roots (`INDEXER_DIR`), then `index_refresh()`; record `elapsed_ms` | p95 < 30000ms; binary documents (`pdf/docx/pptx/xlsx/xls`) measured and published **separately** (D51) |
+| 3. Search <500ms | 100 queries sampled from the 10k/1k corpus, `search(top_k=5)`, after a stable index | p95 < 500ms on minimum HW |
+| 4. ≤2000 tokens/query | Adverse fixture (unicode, tables, long lists): chars/4 estimator over the `search` payload + citation overhead + user query; validate against the harness's real tokenizer in e2e | payload ≤1600 tokens guaranteed by the server **by the estimator** + e2e total <2000 with a **real tokenizer** (`cl100k_base`; `o200k_base` published alongside) |
+| 6. 10k/1k scale with no degradation | Delta bench after stress: search and refresh latency on the full corpus vs 10% | no regression >2× between sizes; ANN/FTS index rebuild < budget |
 
-Relevancia de criterios no numéricos: 1 (no-interferencia) → checklist e2e de
-spec-vault-structure §Testing; 5 (citas) → golden answers con asserts de `source_path`/
-`heading`/offsets reproducibles, más `verify.py --spot-check` re-verificando la identidad F1
-contra el archivo vivo; 7 (formatos) → matriz de conversión markitdown fixtures.
+**Criterion-2 note (child-seam measurement, 2026-12-24; owner decision 2026-12-25).**
+With child-owned local writes (ADR-035) the reference run
+([docs/diagnosis/fix17-beta26-criterion2-bench.md](diagnosis/fix17-beta26-criterion2-bench.md))
+measured p95 `elapsed_ms` **38 351 ms** cold-inclusive against the 30 000 ms limit,
+while the median (21 697 ms) and steady-state rounds 5–20 (18 657–25 281 ms) are
+below 30 s. **Owner decision 2026-12-25:** the cold-start deviation is accepted — the
+cold start is excluded from the criterion-2 p95 budget exactly like criterion 3
+(warm-up rounds discarded; steady state starts once the local model and OS caches are
+warm). The steady-state rounds 5–20 (n=16) measure p95 **25 281 ms** (< 30 000); the
+cold-inclusive n=20 p95 **38 351 ms** is retained in the diagnosis record. **TD-106**
+tracks the acceleration options.
 
-**Documentos binarios (D51, medidos aparte del Δ de texto).** Extracción markitdown en proceso,
-btrfs/NVMe, CPython 3.12.14: PDF de **30 páginas** = **3 144 ms p50 / 4 172 ms p95** (n=3,
-`VmHWM` 191,6 MiB); libro real de **1 313 páginas** = **128 015 ms p50** (n=3); coste por página
-**no constante** (97,5-221 ms/página según composición del documento ⇒ no se extrapola). Comando:
-`just python-bench-documents --doc-pages 30 --n 3 --json …`; detalle, n por fila y JSON en
+**Criterion-3 note (cold start excluded, 2026-12-25).** The warm criterion excludes
+the cold start: `tests/benchmarks/bench_search.py:17-20` runs one warm-up call before
+the samples. Every local write releases the read model (ADR-035) and the 300 s idle
+TTL unloads it, so the first `search` afterwards reloads the model — measured
+**14 372 ms cold vs 55 ms warm** (granite, GTX 1050;
+`docs/diagnosis/fix16-beta25-field-observations.md` §T10). The **<500 ms p95** applies to
+warm queries.
+
+Relevance of non-numeric criteria: 1 (non-interference) → e2e checklist of
+spec-vault-structure §Testing; 5 (citations) → golden answers with reproducible `source_path`/
+`heading`/offsets asserts, plus `verify.py --spot-check` re-verifying F1 identity
+against the live file; 7 (formats) → markitdown conversion matrix fixtures.
+
+**Binary documents (D51, measured separately from the text Δ).** In-process markitdown extraction,
+btrfs/NVMe, CPython 3.12.14: **30-page** PDF = **3 144 ms p50 / 4 172 ms p95** (n=3,
+`VmHWM` 191,6 MiB); real **1 313-page** book = **128 015 ms p50** (n=3); cost per page
+**not constant** (97,5-221 ms/page depending on document composition ⇒ not extrapolated). Command:
+`just python-bench-documents --doc-pages 30 --n 3 --json …`; detail, n per row and JSON in
 [docs/acceptance/documents.md](acceptance/documents.md).
 
-### 6.2 Umbrales
+### 6.2 Thresholds
 
-> **Vigencia:** fijados en T0 (2026-11-12) **antes de medir** (D-P6-8) y **aprobados en CP-0 el
-> 2026-11-12** por el dueño, sin cambios sobre la propuesta. No se ajustan después de ver el
-> resultado; si se cambiaran, la corrección sería aquí y en
-> `docs/acceptance/protocol.md` §6 **antes** de la primera medición. El protocolo que estos
-> umbrales interpretan es §6.1.
+> **Validity:** set at T0 (2026-11-12) **before measuring** (D-P6-8) and **approved at CP-0 on
+> 2026-11-12** by the owner, unchanged from the proposal. They are not adjusted after seeing the
+> result; if they changed, the correction would be here and in
+> `docs/acceptance/protocol.md` §6 **before** the first measurement. The protocol these
+> thresholds interpret is §6.1.
 
-| Umbral | Valor | Método | Calpulli que lo aplica | Fuente |
+| Threshold | Value | Method | Calpulli applying it | Source |
 | --- | --- | --- | --- | --- |
-| **Recall@5** | **1.0** | n = **10** consultas etiquetadas ES/EN (`query → source_path` esperado) sobre el golden vault; `search(top_k=5)` en subproceso, afirmando que el `source_path` esperado aparece en el top-5 | **T3** | TD-15 (`docs/TECH_DEBT.md:26`) |
-| **Deriva FTS** | **caída de recall ES > 10 % relativo** | Comparar `ANN + FTS` (fusión RRF) contra **solo ANN**, con las mismas consultas ES etiquetadas y el mismo corpus | **T4** | Hallazgo del review 5-ejes: FTS declarada sin `language` ⇒ stemming/stopwords solo en inglés (`docs/TECH_DEBT.md:189-190`, `obsidian-workspace/.tepochcalli/flow/tepochcalli_flow/app.py:341`) |
+| **Recall@5** | **1.0** | n = **10** labelled ES/EN queries (`query → expected source_path`) over the golden vault; `search(top_k=5)` in a subprocess, asserting the expected `source_path` appears in the top-5 | **T3** | TD-15 (`docs/TECH_DEBT.md:26`) |
+| **FTS drift** | **ES recall drop > 10 % relative** | Compare `ANN + FTS` (RRF fusion) against **ANN only**, with the same labelled ES queries and the same corpus | **T4** | 5-axis review finding: FTS declared with no `language` ⇒ stemming/stopwords in English only (`docs/TECH_DEBT.md:189-190`, `obsidian-workspace/.tepochcalli/flow/tepochcalli_flow/app.py:341`) |
 
-**Consecuencia de incumplir.** Incumplir un umbral **no** renegocia el umbral: produce un
-**hallazgo** que se documenta con su cifra en `docs/TECH_DEBT.md` y, si toca un contrato
-`Accepted`, exige **ADR nuevo**.
+**Consequence of breaching.** Breaching a threshold does **not** renegotiate the threshold: it produces a
+**finding** documented with its figure in `docs/TECH_DEBT.md` and, if it touches an
+`Accepted` contract, requires a **new ADR**.
 
-**Medición de la deriva FTS (T4, 2026-11-12).** Sobre el corpus de T1 (10 000 md + 1 000 PDF,
-`tree_sha256 27a20c05…3ecd2`), las **mismas 100 consultas** muestreadas (semilla `20261112`) y
-el **mismo índice** (11 006 chunks, sin reindexar entre brazos): recall@5 híbrido (ANN+FTS+RRF)
-**0,19** (19/100) vs **solo ANN** **0,15** (15/100) ⇒ variación relativa **−26,7 %** (el híbrido
-recupera más): **el umbral no se dispara**. La pierna FTS sola sitúa el fichero de origen en el
-top-5 en 19/100 consultas y no lo alcanza (top-50) en 75/100 — con un corpus de vocabulario fijo
-(~50 palabras, sin flexión) el corpus de escala mide el **signo** de la fusión, no la deriva
-morfológica. La sonda dirigida (9 pares flexivos + 2 controles EN, `tests/support/fts_probe.py`)
-sí la mide: con el índice **`language="English"`** que declara `app.py`, 4/7 pares ES llegan al
-top-50 del FTS (`países`, `investigar`, `aprobadas` **no** aparecen) y los 2 controles EN rankean
-1; con **`language="Spanish"`** suben a 6/7 ES y caen a **0/2** EN. Un solo índice FTS gobierna la
-columna `text` (`lancedb==0.40.0`; dos índices en la misma columna son ambiguos: `fts_columns` no
-los distingue), así que la configuración bilingüe exigiría una segunda columna de texto +
-re-index + ADR nuevo. **Decisión: v1 mantiene `language="English"`** (el híbrido no pierde
-recall medible) y el límite queda registrado como **TD-35**. Cifras, tablas, método y JSON:
+**FTS drift measurement (T4, 2026-11-12).** Over the T1 corpus (10 000 md + 1 000 PDF,
+`tree_sha256 27a20c05…3ecd2`), the **same 100 sampled queries** (seed `20261112`) and
+the **same index** (11 006 chunks, no rebuilding between arms): hybrid recall@5 (ANN+FTS+RRF)
+**0,19** (19/100) vs **ANN only** **0,15** (15/100) ⇒ relative variation **−26,7 %** (the hybrid
+retrieves more): **the threshold is not triggered**. The FTS-only leg places the source file in the
+top-5 in 19/100 queries and does not reach it (top-50) in 75/100 — with a fixed-vocabulary corpus
+(~50 words, no inflection) the scale corpus measures the **sign** of the fusion, not morphological
+drift. The targeted probe (9 inflected pairs + 2 EN controls, `tests/support/fts_probe.py`)
+does measure it: with the **`language="English"`** index declared by `app.py`, 4/7 ES pairs reach the
+FTS top-50 (`países`, `investigar`, `aprobadas` do **not** appear) and the 2 EN controls rank
+1; with **`language="Spanish"`** they rise to 6/7 ES and fall to **0/2** EN. A single FTS index governs the
+`text` column (`lancedb==0.40.0`; two indexes on the same column are ambiguous: `fts_columns` does not
+distinguish them), so the bilingual configuration would require a second text column +
+re-index + new ADR. **Decision: v1 keeps `language="English"`** (the hybrid loses no
+measurable recall) and the limitation is recorded as **TD-35**. Figures, tables, method and JSON:
 [docs/acceptance/search-scale.md](acceptance/search-scale.md).
 
-**Medición del criterio 6 a escala (T5, 2026-11-13).** Sobre el corpus de T1, con el brazo del
-100 % en el índice de T4 (11 006 chunks) y el del 10 % en un subconjunto derivado del manifiesto
-(1 100 entradas, índice propio en frío), mismo host y mismas 100 consultas: **Δ p95 = 15 695 ms
-(100 %) vs 2 543 ms (10 %) ⇒ ratio 6,17× = FAIL** de la cota de 2× (el 100 % sí cabe en el
-presupuesto absoluto: 52 % de 30 s); **`search` p95 = 87 ms vs 51 ms ⇒ ratio 1,71× = PASS**; y
-**walk-only 6 115 ms vs 555 ms (11,0×)** como mecanismo: el walk es lineal y no hay watcher
-(ADR-002), así que la cota entre tamaños no es alcanzable en el refresco sin cambiar el diseño del
-walk (ADR nuevo; **TD-36**). La cota **no se renegocia**: el resultado se publica como FAIL medido.
-En fuseblk/NTFS-3G el Δ es **52 996 ms (FAIL, 1,77× el presupuesto)** con walk de 22 945 ms: va a
-límites, no decide (D-P6-3: un vault en NTFS/red/sync degrada el Δ; mantenerlo en disco local).
-Cifras, método, muestras y comandos: [docs/acceptance/scale-ratio.md](acceptance/scale-ratio.md).
+**Criterion 6 measurement at scale (T5, 2026-11-13).** Over the T1 corpus, with the 100 %
+arm on the T4 index (11 006 chunks) and the 10 % arm on a subset derived from the manifest
+(1 100 entries, own cold index), same host and same 100 queries: **Δ p95 = 15 695 ms
+(100 %) vs 2 543 ms (10 %) ⇒ ratio 6,17× = FAIL** of the 2× bound (the 100 % does fit in the
+absolute budget: 52 % of 30 s); **`search` p95 = 87 ms vs 51 ms ⇒ ratio 1,71× = PASS**; and
+**walk-only 6 115 ms vs 555 ms (11,0×)** as mechanism: the walk is linear and there is no watcher
+(ADR-002), so the bound between sizes is not reachable on refresh without changing the walk design
+(new ADR; **TD-36**). The bound is **not renegotiated**: the result is published as a measured FAIL.
+On fuseblk/NTFS-3G the Δ is **52 996 ms (FAIL, 1,77× the budget)** with a 22 945 ms walk: it goes to the
+limits, it does not decide (D-P6-3: a vault on NTFS/network/sync degrades the Δ; keep it on local disk).
+Figures, method, samples and commands: [docs/acceptance/scale-ratio.md](acceptance/scale-ratio.md).
 
-**Medición del criterio 4 (T6, 2026-11-13).** Con **tokenizador real** — `tiktoken 0.14.0`,
-`cl100k_base` (el más caro de los dos BPE públicos en ES/CJK medido; `o200k_base` publicado al lado)
-— sobre el fixture adverso de T7 (unicode, CJK, emoji, tablas, listas largas) y el handler `search`
-real (n = 7 caras, `top_k=5` y `top_k=20`):
+**Criterion 4 measurement (T6, 2026-11-13).** With a **real tokenizer** — `tiktoken 0.14.0`,
+`cl100k_base` (the more expensive of the two public BPE in measured ES/CJK; `o200k_base` published alongside)
+— over the T7 adverse fixture (unicode, CJK, emoji, tables, long lists) and the real `search` handler
+(n = 7 faces, `top_k=5` and `top_k=20`):
 
-* **(a) payload del server: 1 600 por el estimador** `chars/4 + 25` — invariante del contrato
-  (`apply_budget`, gate de T7) — y hasta **1 789 con tokenizador real** (`o200k`: 1 801). El 1 600
-  **no** es una cota de tokens reales: la envoltura JSON (query echo, claves, `source_path`, `score`)
-  no entra en la fórmula y `chars/4` es optimista para ES en `cl100k` (0,27 tok/char real).
-* **(b) total e2e: 1 995 < 2 000** en el peor caso (`top_k=20`, 4 resultados; `o200k`: 1 785) y
-  1 675 en la consulta dorada. Desglose: query + `content[0].text` (serializado con el empaquetador
-  de producción, `json_result`) + **esqueleto mínimo de respuesta citada** en el formato del payload
-  (`source_path » heading (chars x–y)`, una afirmación por resultado).
-* **Margen del peor caso: 5 tokens** ⇒ hallazgo **F-T6-1** (ver abajo). **El criterio se cumple**; el
-  contrato MCP y el techo del server **no** se tocan.
-* La guarda es viva: `tests/integration/test_mcp_token_budget.py` corre en `just test-mcp-tools` y se
-  pone roja si el total llega a 2 000 — con 2 frases por resultado da **2 023** (sonda de
-  sensibilidad). Las consultas con error se cuentan (query incluida), nunca se descartan.
+* **(a) server payload: 1 600 by the estimator** `chars/4 + 25` — contract invariant
+  (`apply_budget`, T7 gate) — and up to **1 789 with a real tokenizer** (`o200k`: 1 801). The 1 600
+  is **not** a real-token bound: the JSON wrapper (query echo, keys, `source_path`, `score`)
+  does not enter the formula and `chars/4` is optimistic for ES in `cl100k` (0,27 real tok/char).
+* **(b) e2e total: 1 995 < 2 000** in the worst case (`top_k=20`, 4 results; `o200k`: 1 785) and
+  1 675 on the golden query. Breakdown: query + `content[0].text` (serialized with the production
+  packer, `json_result`) + **minimal cited-answer skeleton** in the payload format
+  (`source_path » heading (chars x–y)`, one claim per result).
+* **Worst-case margin: 5 tokens** ⇒ finding **F-T6-1** (see below). **The criterion is met**; the
+  MCP contract and the server ceiling **are not** touched.
+* The guard is live: `tests/integration/test_mcp_token_budget.py` runs in `just test-mcp-tools` and turns
+  red if the total reaches 2 000 — with 2 sentences per result it gives **2 023** (sensitivity probe).
+  Queries with errors are counted (query included), never discarded.
 
-Cifras, desglose por caso, estabilidad de la medición y comando:
+Figures, per-case breakdown, measurement stability and command:
 [docs/acceptance/token-budget.md](acceptance/token-budget.md) · JSON
 [docs/acceptance/token-budget.json](acceptance/token-budget.json).
-Hallazgo F-T6-1: si el payload crece, el ajuste es del **techo del server** (p. ej. bajarlo a 1 500)
-o de la fórmula de §5 del plan — **decisión del dueño**; ADR-005 (contrato MCP) no se toca por esto.
+Finding F-T6-1: if the payload grows, the adjustment is to the **server ceiling** (e.g. lower it to 1 500)
+or to the §5 formula of the plan — **owner's decision**; ADR-005 (MCP contract) is not touched by this.
 
-**Medición del criterio 5 (T7, 2026-11-13).** `verify.py --spot-check N` muestrea hasta N filas del
-índice y **re-verifica la identidad F1 contra el archivo vivo** reutilizando
-`citation.verify_slice_identity`: `offsets_ref == "source"` corta el archivo original y `"extract"`
-re-extrae el binario con markitdown (D50), sin mezclar los dos espacios. Sobre el golden vault
-(md + txt + pdf) indexado en subproceso: **6/6 citas reproducibles (100 %), 0 rotas, `exit 0`**;
-tras **editar un archivo después de indexarlo**: 3/6 (50 %), **`exit 1`** — el par demuestra que la
-guarda discrimina. Un `source_path` ausente se reporta como `MISSING` (también `exit 1`). El
-verificador **solo lee**: snapshot `(mtime_ns, size)` de `db/` igual antes/después en las tres
-corridas. En PDF, `heading is None` queda afirmado en el golden (D54/TD-27) y el golden **no** lo
-exige. Cifras, límites (n = 6 filas; muestreo determinista por orden de almacenamiento) y comando:
+**Criterion 5 measurement (T7, 2026-11-13).** `verify.py --spot-check N` samples up to N rows of the
+index and **re-verifies F1 identity against the live file** reusing
+`citation.verify_slice_identity`: `offsets_ref == "source"` slices the original file and `"extract"`
+re-extracts the binary with markitdown (D50), without mixing the two spaces. Over the golden vault
+(md + txt + pdf) indexed in a subprocess: **6/6 reproducible citations (100 %), 0 broken, `exit 0`**;
+after **editing a file after indexing it**: 3/6 (50 %), **`exit 1`** — the pair shows the
+guard discriminates. A missing `source_path` is reported as `MISSING` (also `exit 1`). The
+verifier **only reads**: `(mtime_ns, size)` snapshot of `db/` identical before/after in the three
+runs. On PDF, `heading is None` is asserted in the golden (D54/TD-27) and the golden does **not**
+require it. Figures, limits (n = 6 rows; deterministic sampling by storage order) and command:
 [docs/acceptance/citations.md](acceptance/citations.md) · JSON
-[docs/acceptance/citations.json](acceptance/citations.json). TD-13 queda **cerrada**; la
-obsolescencia del índice sigue siendo TD-4 (el spot-check la detecta, `index_refresh()` la cura).
+[docs/acceptance/citations.json](acceptance/citations.json). TD-13 is **closed**; the
+index obsolescence remains TD-4 (the spot-check detects it, `index_refresh()` cures it).
 
-### 6.3 Matriz de formatos (criterio 7)
+### 6.3 Formats matrix (criterion 7)
 
-**Medición (T8, 2026-11-13).** El criterio 7 no es una tabla escrita a mano: es un test
-parametrizado (`tests/e2e/test_format_matrix.py`) que construye un vault con los 7 formatos
-indexables + un PDF escaneado + las fuentes del conversor, lo indexa y **lee cada celda del wire**
-(`search` por stdio: `source_path`, `offsets_ref`, `heading`) y del índice (columna `doc_kind` de
-LanceDB). Las dos tablas de abajo son **salida literal del test** — `test_published_matrix_matches_docs_trd`
-falla si este documento y la medición divergen. Sin dependencias nuevas (R1): los fixtures se
-generan con la stdlib (`zipfile`, `struct`) y los extras ya instalados (`openpyxl`, `python-pptx`);
-el `.xls` es un BIFF2 mínimo escrito con `struct` porque `xlwt` no está.
+**Measurement (T8, 2026-11-13).** Criterion 7 is not a hand-written table: it is a parametrized test
+(`tests/e2e/test_format_matrix.py`) that builds a vault with the 7 indexable formats +
+a scanned PDF + the converter sources, indexes it and **reads each cell from the wire**
+(`search` over stdio: `source_path`, `offsets_ref`, `heading`) and from the index (LanceDB `doc_kind`
+column). The two tables below are **literal output of the test** — `test_published_matrix_matches_docs_trd`
+fails if this document and the measurement diverge. No new dependencies (R1): the fixtures are
+generated with the stdlib (`zipfile`, `struct`) and the already-installed extras (`openpyxl`, `python-pptx`);
+the `.xls` is a minimal BIFF2 written with `struct` because `xlwt` is absent.
 
-**Qué garantiza cada borde.** El **índice** procesa originales (D49): `md/markdown/txt` con
-`offsets_ref="source"` y `pdf/docx/pptx/xlsx/xls` con `offsets_ref="extract"` y `heading` nulo
-(D54). El **conversor** produce un `.md` en disco y devuelve solo el resumen de 5 claves (ADR-009):
-`written_to` **no** es una cita — la cita de un binario es su original indexado, y para `html` el
-artefacto `.md` solo se vuelve citable tras `index_refresh` (el `.html` no está en la whitelist).
-En la corrida medida, el refresh posterior a las dos conversiones indexó los 2 artefactos y saltó
-los 8 originales ya memoizados (`{scanned: 10, indexed: 2, skipped: 8}`, sin latencia publicada:
-este calpulli no mide tiempo).
+**What each edge guarantees.** The **index** processes originals (D49): `md/markdown/txt` with
+`offsets_ref="source"` and `pdf/docx/pptx/xlsx/xls` with `offsets_ref="extract"` and null `heading`
+(D54). The **converter** produces a `.md` on disk and returns only the 5-key summary (ADR-009):
+`written_to` is **not** a citation — the citation of a binary is its indexed original, and for `html` the
+`.md` artifact only becomes citable after `index_refresh` (`.html` is not on the whitelist).
+In the measured run, the refresh after the two conversions indexed the 2 artifacts and skipped
+the 8 already-memoized originals (`{scanned: 10, indexed: 2, skipped: 8}`, with no published latency:
+this calpulli does not measure time).
 
-| formato | entrada | resultado | doc_kind | offsets_ref | indexable | source_path | nota |
+| format | entry | result | doc_kind | offsets_ref | indexable | source_path | note |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| md | índice | PASS | md | source | sí | 00-resources/nota.md | — |
-| txt | índice | PASS | txt | source | sí | 00-resources/prosa.txt | — |
-| pdf | índice | PASS | pdf | extract | sí | 00-resources/articulo.pdf | heading nulo (D54) |
-| docx | índice | PASS | docx | extract | sí | 00-resources/informe.docx | heading nulo pese al `#` del original (D54) |
-| pptx | índice | PASS | pptx | extract | sí | 00-resources/diapositivas.pptx | heading nulo (D54) |
-| xlsx | índice | PASS | xlsx | extract | sí | 00-resources/hoja.xlsx | heading nulo (D54) |
-| xls | índice | PASS | xls | extract | sí | 00-resources/legado.xls | BIFF2 mínimo generado con `struct` (sin `xlwt`) |
-| html | conversor | PASS | md | source | sí, tras index_refresh | 00-resources/pagina.md | el `.html` original no está en la whitelist: nunca es citable |
-| url | conversor | GAP | — | — | no verificado | — | sin egress (`nonet`) y el guard SSRF rechaza loopback; exige host con red o allowlist (ADR) |
+| md | index | PASS | md | source | yes | 00-resources/nota.md | — |
+| txt | index | PASS | txt | source | yes | 00-resources/prosa.txt | — |
+| pdf | index | PASS | pdf | extract | yes | 00-resources/articulo.pdf | null heading (D54) |
+| docx | index | PASS | docx | extract | yes | 00-resources/informe.docx | null heading despite the original's `#` (D54) |
+| pptx | index | PASS | pptx | extract | yes | 00-resources/diapositivas.pptx | null heading (D54) |
+| xlsx | index | PASS | xlsx | extract | yes | 00-resources/hoja.xlsx | null heading (D54) |
+| xls | index | PASS | xls | extract | yes | 00-resources/legado.xls | minimal BIFF2 generated with `struct` (no `xlwt`) |
+| html | converter | PASS | md | source | yes, after index_refresh | 00-resources/pagina.md | the original `.html` is not on the whitelist: never citable |
+| url | converter | GAP | — | — | not verified | — | no egress (`nonet`) and the SSRF guard rejects loopback; requires a networked host or allowlist (ADR) |
 
-**GAP declarados (no soportados), ejecutados contra el wire — no simulados:**
+**Declared GAPs (not supported), run against the wire — not simulated:**
 
-| formato | entrada | resultado | doc_kind | offsets_ref | indexable | source_path | nota |
+| format | entry | result | doc_kind | offsets_ref | indexable | source_path | note |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| .doc | índice/conversor | GAP | — | — | no | — | sin convertidor legacy en markitdown 0.1.9: `VALIDATION_ERROR` + catálogo; guarda como `.docx` o pasa el texto a `.md` |
-| .ppt | índice/conversor | GAP | — | — | no | — | sin convertidor legacy en markitdown 0.1.9: `VALIDATION_ERROR` + catálogo; guarda como `.pptx` o pasa el texto a `.md` |
-| pdf escaneado | índice/conversor | GAP | — | — | no | — | sin capa de texto y sin OCR: `skipped` al indexar y `SOURCE_UNREACHABLE` + `GUIDE_OCR` al convertir (OCR manual y reintenta) |
+| .doc | index/converter | GAP | — | — | no | — | no legacy converter in markitdown 0.1.9: `VALIDATION_ERROR` + catalog; save as `.docx` or pass the text to `.md` |
+| .ppt | index/converter | GAP | — | — | no | — | no legacy converter in markitdown 0.1.9: `VALIDATION_ERROR` + catalog; save as `.pptx` or pass the text to `.md` |
+| scanned pdf | index/converter | GAP | — | — | no | — | no text layer and no OCR: `skipped` when indexing and `SOURCE_UNREACHABLE` + `GUIDE_OCR` when converting (manual OCR and retry) |
 
-**La celda `url` es GAP con su método declarado, no un PASS.** El camino `http(s)` de `add_source`
-exige red: el host de la suite corre con el canario `nonet` (cero egress) y
-`paths._deny_internal_host` rechaza loopback/privadas por diseño (SSRF, W-02), así que un servidor
-HTTP local **no** puede servir el caso feliz — lo único ejecutable es el rechazo del borde
-(`VALIDATION_ERROR`, sin escritura). Probar el camino feliz exige un host con red o un allowlist de
-loopback que hoy no existe (sería política de seguridad: ADR). El conversor equivalente offline
-(`file:`, mismo `markitdown` en proceso) queda cubierto por la celda `html`.
+**The `url` cell is a GAP with its declared method, not a PASS.** The `http(s)` path of `add_source`
+requires network: the suite host runs with the `nonet` canary (zero egress) and
+`paths._deny_internal_host` rejects loopback/private addresses by design (SSRF, W-02), so a local HTTP server
+**cannot** serve the happy case — the only executable thing is the edge rejection
+(`VALIDATION_ERROR`, with no write). Testing the happy path requires a networked host or a loopback
+allowlist that does not exist today (it would be security policy: ADR). The equivalent offline converter
+(`file:`, same in-process `markitdown`) is covered by the `html` cell.
 
-Comando: `TEPOCHCALLI_FORMAT_MATRIX_EVIDENCE="$PWD/docs/acceptance/format-matrix.json" just
-python-test-file format_matrix` (~2 min). Detalle, fixtures y mensajes literales:
+Command: `TEPOCHCALLI_FORMAT_MATRIX_EVIDENCE="$PWD/docs/acceptance/format-matrix.json" just
+python-test-file format_matrix` (~2 min). Detail, fixtures and literal messages:
 [docs/acceptance/format-matrix.md](acceptance/format-matrix.md) · JSON
 [docs/acceptance/format-matrix.json](acceptance/format-matrix.json).
 
-**Regla de origen de cifra (D-P6-7).** Cada cifra publicada en la tabla §6.3 de
-`docs/WORKFLOW.md` lleva **bench + n + método + filesystem**; la jerarquía de evidencia es
-`medido > estimado > declarado` (D8) y un número sin comando no entra en `docs/`.
+**Figure-source rule (D-P6-7).** Every figure published in the §6.3 table of
+`docs/WORKFLOW.md` carries **bench + n + method + filesystem**; the evidence hierarchy is
+`measured > estimated > declared` (D8) and a number with no command does not enter `docs/`.
 
-## 7. Requisitos no funcionales adicionales
+## 7. Additional non-functional requirements
 
-* **Privacidad:** sin egress en runtime default (embeddings locales; solo el agente usa su LLM).
-* **Portabilidad:** borrar `.tepochcalli/{venv,db,models,bin}` = desinstalar sin dejar rastros;
-  los fuentes del vault intactos (spec-vault-structure).
-* **Observabilidad local:** logs de instalación fuera del vault (XDG/LOCALAPPDATA); métricas por
-  tool-call en stderr del proceso MCP (spec-mcp-server §rollback/monitoring).
-* **Seguridad:** íntegramente en [docs/SECURITY.md](SECURITY.md) (stdio-only, markitdown
-  file-read, claves por env).
+* **Privacy:** no egress in the default runtime (local embeddings; only the agent uses its LLM).
+* **Portability:** deleting `.tepochcalli/{venv,db,models,bin}` = uninstalling with no traces;
+  the vault sources stay intact (spec-vault-structure).
+* **Local observability:** installation logs outside the vault (XDG/LOCALAPPDATA); per-tool-call metrics
+  on the MCP process stderr (spec-mcp-server §rollback/monitoring).
+* **Security:** entirely in [docs/SECURITY.md](SECURITY.md) (stdio-only, markitdown
+  file-read, env-based keys).
 
-### 7.1 Resiliencia offline y cancelación del wizard (R-offline-1..4, ADR-016 / BACKLOG §4 D-009)
+### 7.1 Offline resilience and wizard cancellation (R-offline-1..4, ADR-016 / BACKLOG §4 D-009)
 
-Mecánica ordenada el 2026-11-20 para **H6/H7/H9** (no H8); detalle de producto en [PRD.md §Nota 2026-11-20](PRD.md).
+Mechanics ordered on 2026-11-20 for **H6/H7/H9** (not H8); product detail in [PRD.md §Note 2026-11-20](PRD.md).
 
-* **Preflight de red (R-offline-1):** antes del primer escrito, sonda la conectividad mínima que exige la operación (fuentes de wheels/modelo). Sin red ⇒ abortar con error tipado `E_OFFLINE_*` con razón y acción correctiva, **sin crear** `.tepochcalli/`, backups ni markers. No aplica `--offline`/degradado a la fase de instalación.
-* **Señal de cancelación (R-offline-2):** token de cancelación compartido —entonces disparado por el TUI (botón) y el manejador de Ctrl+C; desde [ADR-019](adr/adr-019-asistente-cli-consola.md) (Accepted 2026-12-01) **SIGINT/Ctrl+C es el único disparador interactivo**, recogido por `SigintGuard` (`crates/tepochcalli/src/adapters/std_proc.rs:29-58`) con `kill_group` al grupo de proceso del hijo (`process_group(0)` + `libc::kill(-pid, SIGKILL)`, `:103,124-131`); los prompts corren en `dialoguer` y el progreso en `indicatif`, sin dueño de pantalla—, propagado al hilo/llamada de descarga; al dispararse se detiene el stream, se eliminan los ficheros parciales y se ejecuta la compensación completa, cancelando la operación entera. Verificar que `models/` no retiene un modelo a medias.
-* **Compensación (R-offline-3):** descartar el **staging atómico** (`.tepochcalli-staging/`) para
-  deshacer la operación: el destino no se tocó hasta el `rename` y se borra el staging; no tocar
-  notas, PDFs, `.obsidian/` ni configuración propia del usuario. Sin journal ni backup nombrado
-  ([ADR-022](adr/adr-022-instalacion-staging-atomico.md), Accepted 2026-12-04). Tras el rollback,
-  verificar que no quedan restos (staging, markers de estado).
-* **Distinción (R-offline-4):** el modo degradado de runtime (ADR-007 / `rag_status`) queda intacto. «Sin dato» de la API de estimación de requisitos afecta **solo** a la estimación previa; la descarga real sin red se cancela.
+* **Network preflight (R-offline-1):** before the first write, it probes the minimum connectivity the operation requires (wheel/model sources). With no network ⇒ abort with typed error `E_OFFLINE_*` with reason and corrective action, **without creating** `.tepochcalli/`, backups or markers. `--offline`/degraded does not apply to the installation phase.
+* **Cancellation signal (R-offline-2):** shared cancellation token —then triggered by the TUI (button) and the Ctrl+C handler; since [ADR-019](adr/adr-019-asistente-cli-consola.md) (Accepted 2026-12-01) **SIGINT/Ctrl+C is the only interactive trigger**, collected by `SigintGuard` (`crates/tepochcalli/src/adapters/std_proc.rs:29-58`) with `kill_group` on the child's process group (`process_group(0)` + `libc::kill(-pid, SIGKILL)`, `:103,124-131`); prompts run on `dialoguer` and progress on `indicatif`, with no screen owner—, propagated to the download thread/call; when triggered it stops the stream, deletes the partial files and runs the full compensation, cancelling the entire operation. Verify that `models/` retains no half model.
+* **Compensation (R-offline-3):** discard the **atomic staging** (`.tepochcalli-staging/`) to
+  undo the operation: the destination was not touched until the `rename` and the staging is deleted; do not touch
+  notes, PDFs, `.obsidian/` or the user's own configuration. With no journal or named backup
+  ([ADR-022](adr/adr-022-instalacion-staging-atomico.md), Accepted 2026-12-04). After the rollback,
+  verify that no remnants remain (staging, state markers).
+* **Distinction (R-offline-4):** the runtime degraded mode (ADR-007 / `rag_status`) stays intact. "No data" from the requirements-estimate API affects **only** the prior estimate; the real download with no network is cancelled.
 
-## 8. Dependencias de construcción (dev)
+## 8. Build dependencies (dev)
 
-* Rust: toolchain estable; rueda de release por maturin/`publish.yml` (`release.yml` solo compatibilidad); clippy/rustfmt (docs/CODE_STYLE.md).
-* Python 3.12 + uv para desarrollo del flow/MCP (tests con venv de CI, fixture vault en repo de tests).
-* CI de release por tag `tepochcalli-v*` (`publish.yml` + `release.yml`, ADR-014) es el camino contractual; las betas `0.1.0b11`–`0.1.0b15` salieron solo a PyPI por orden del dueño, sin tag/Release; CI de PR: unit+contract+benches de humo (sin stress completo).
+* Rust: stable toolchain; release wheel via maturin/`publish.yml` (`release.yml` compatibility only); clippy/rustfmt (docs/CODE_STYLE.md).
+* Python 3.12 + uv for flow/MCP development (tests with the CI venv, fixture vault in the tests repo).
+* Tag-based release CI `tepochcalli-v*` (`publish.yml` + `release.yml`, ADR-014) is the contractual path; betas `0.1.0b11`–`0.1.0b15` went to PyPI only by order of the owner, with no tag/Release; PR CI: unit+contract+smoke benches (no full stress).

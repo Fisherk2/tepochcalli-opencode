@@ -1,21 +1,21 @@
-"""Ruta de documentos con markitdown (T3): PDF sin headings y citas sobre el extracto.
+"""Document route with markitdown (T3): PDF without headings and citations over the extract.
 
-Fuentes de verdad:
+Sources of truth:
 
-* specs/spec-rag-engine.md §Ruta de documentos — `markitdown==0.1.9` extrae el
-  texto de `pdf/docx/pptx/xlsx/xls`; los offsets citan el texto EXTRAÍDO
-  (`offsets_ref="extract"`), nunca el binario.
+* specs/spec-rag-engine.md §Document route — `markitdown==0.1.9` extracts the
+text of `pdf/docx/pptx/xlsx/xls`; offsets cite the EXTRACTED text
+(`offsets_ref="extract"`), never the binary.
 * docs/adr/adr-011-politica-dependencias-dos-librerias.md §4.3 (D53/D54):
-  Docling fuera y **el PDF pierde la jerarquía de headings** ⇒ `heading` nulo.
-* tasks/todo.md → T3 AC (d): el PDF produce `heading is None`; no se disimula
-  con el título del fichero.
-* tasks/todo.md → T3 AC (e): un extractor que falla no aborta el pase; el
-  documento sin capa de texto queda fuera sin producir una fila vacía.
+Docling out and **the PDF loses the heading hierarchy** ⇒ null `heading`.
+* tasks/todo.md → T3 AC (d): the PDF produces `heading is None`; not disguised
+with the file title.
+* tasks/todo.md → T3 AC (e): a failing extractor does not abort the pass; the
+text-layerless document stays out without producing an empty row.
 
-El fixture PDF se escribe a mano (`tests/fixtures/pdf/articulo_t7.pdf`); su
-texto conserva las palabras «Docling» de la época en que se generó, pero el
-extractor bajo prueba es markitdown. No hay aserciones de tiempo (regla
-anti-flake: la medición vive en `tests/benchmarks/`).
+The PDF fixture is written by hand (`tests/fixtures/pdf/articulo_t7.pdf`); its
+text keeps the “Docling” words from when it was generated, but the
+extractor under test is markitdown. No time assertions (anti-flake rule:
+measurement lives in `tests/benchmarks/`).
 """
 
 from __future__ import annotations
@@ -27,45 +27,45 @@ import pytest
 from tepochcalli_flow import citation, parsers, source
 
 FIXTURE_PDF = Path(__file__).parents[1] / "fixtures" / "pdf" / "articulo_t7.pdf"
-"""PDF real de 1 página (título + secciones en texto plano)."""
+"""Real 1-page PDF (title + sections in plain text)."""
 
 TITLE = "Tepochcalli Fixture Document"
-"""Título del documento — texto presente en el extracto de markitdown."""
+"""Document title — text present in markitdown's extract."""
 
 SECTIONS = {"Metodo de prueba", "Resultados", "Implicaciones"}
-"""Secciones del fixture — presentes como texto, SIN jerarquía de headings (D54)."""
+"""Fixture sections — present as text, WITH NO heading hierarchy (D54)."""
 
 CORRUPT_BYTES = bytes(range(256)) * 4
-"""Binario que ningún convertidor de markitdown puede decodificar."""
+"""Binary no markitdown converter can decode."""
 
 
 def _skips(items: list[source.WalkItem]) -> list[source.SkippedSource]:
-    """Filtra los elementos descartados de un pase de walk."""
+    """Filter the discarded elements of a walk pass."""
     return [item for item in items if isinstance(item, source.SkippedSource)]
 
 
 def _entries(items: list[source.WalkItem]) -> list[source.SourceEntry]:
-    """Filtra los elementos indexables de un pase de walk."""
+    """Filter the indexable elements of a walk pass."""
     return [item for item in items if isinstance(item, source.SourceEntry)]
 
 
-# --- extract_text: markitdown sin jerarquía ------------------------------------
+# --- extract_text: markitdown with no hierarchy ------------------------------------
 
 
 def test_extract_text_reads_a_pdf_with_markitdown_and_without_headings() -> None:
-    """El PDF se extrae como texto plano: título/secciones presentes, cero ATX (D54)."""
+    """The PDF is extracted as plain text: title/sections present, zero ATX (D54)."""
     markdown = parsers.extract_text(FIXTURE_PDF)
 
     assert TITLE in markdown
     assert SECTIONS <= set(markdown.splitlines())
     assert not any(line.lstrip().startswith("#") for line in markdown.splitlines()), (
-        "markitdown no emite jerarquía de headings para el PDF (D54)"
+        "markitdown emits no heading hierarchy for the PDF (D54)"
     )
-    assert "%PDF" not in markdown  # jamás el binario crudo
+    assert "%PDF" not in markdown  # never the raw binary
 
 
 def test_extract_text_pdf_is_deterministic_and_strictly_unicode() -> None:
-    """Mismo string en dos corridas, sin U+FFFD (los offsets F1 se miden sobre él)."""
+    """Same string in two runs, with no U+FFFD (F1 offsets are measured over it)."""
     first = parsers.extract_text(FIXTURE_PDF)
     second = parsers.extract_text(FIXTURE_PDF)
 
@@ -74,31 +74,31 @@ def test_extract_text_pdf_is_deterministic_and_strictly_unicode() -> None:
     assert first.encode("utf-8").decode("utf-8") == first
 
 
-# --- chunk_document: chunks citados de un PDF -----------------------------------
+# --- chunk_document: cited chunks of a PDF -----------------------------------
 
 
 def test_chunk_document_yields_pdf_chunks_with_null_heading_and_f1_identity() -> None:
-    """`doc_kind="pdf"`, `heading is None` (D54) e identidad F1 sobre el extracto."""
+    """`doc_kind="pdf"`, `heading is None` (D54) and F1 identity over the extract."""
     markdown = parsers.extract_text(FIXTURE_PDF)
 
     chunks = parsers.chunk_document(markdown, "00-resources/articulo.pdf")
 
-    assert len(chunks) >= 2  # el fixture supera el presupuesto de 1536 bytes
+    assert len(chunks) >= 2  # the fixture exceeds the 1536-byte budget
     for chunk in chunks:
         assert chunk.doc_kind == "pdf"
         assert chunk.source_path == "00-resources/articulo.pdf"
-        assert chunk.heading is None, "D54: el PDF pierde la jerarquía de headings"
+        assert chunk.heading is None, "D54: the PDF loses the heading hierarchy"
         assert citation.verify_slice_identity(
             markdown, chunk.char_start, chunk.char_end, chunk.text
-        ), f"identidad F1 rota en [{chunk.char_start}, {chunk.char_end})"
-        assert chunk.char_end <= len(markdown)  # sobre el extracto, no sobre el binario
+        ), f"F1 identity broken in [{chunk.char_start}, {chunk.char_end})"
+        assert chunk.char_end <= len(markdown)  # over the extract, not over the binary
 
 
-# --- walk/classify: el PDF es un indexable más --------------------------------
+# --- walk/classify: the PDF is one more indexable --------------------------------
 
 
 def test_walk_sources_indexes_a_real_pdf(tmp_path: Path) -> None:
-    """Un PDF real es una `SourceEntry` como cualquier archivo de la whitelist."""
+    """A real PDF is a `SourceEntry` like any other whitelist file."""
     recursos = tmp_path / citation.RESOURCES_DIR
     recursos.mkdir(parents=True)
     shutil.copy(FIXTURE_PDF, recursos / "articulo.pdf")
@@ -114,7 +114,7 @@ def test_walk_sources_indexes_a_real_pdf(tmp_path: Path) -> None:
 
 
 def test_walk_extract_chunk_end_to_end_over_a_real_pdf(tmp_path: Path) -> None:
-    """Camino vertical #3: el PDF del walk se extrae, parte y cita sin roturas."""
+    """Vertical path #3: the walk's PDF is extracted, chunked and cited unbroken."""
     recursos = tmp_path / citation.RESOURCES_DIR
     papers = recursos / "sub" / "papers"
     papers.mkdir(parents=True)
@@ -123,7 +123,7 @@ def test_walk_extract_chunk_end_to_end_over_a_real_pdf(tmp_path: Path) -> None:
     entries = _entries(source.walk_sources(tmp_path))
     assert [entry.source_path for entry in entries] == [
         "00-resources/sub/papers/articulo.pdf"
-    ]  # anidamiento libre preservado (D9.1)
+    ]  # free nesting preserved (D9.1)
 
     markdown = parsers.extract_text(entries[0].path)
     chunks = parsers.chunk_document(markdown, entries[0].source_path)
@@ -140,7 +140,10 @@ def test_walk_extract_chunk_end_to_end_over_a_real_pdf(tmp_path: Path) -> None:
 def test_oversized_pdf_is_skipped_with_reason_and_the_pass_completes(
     tmp_path: Path,
 ) -> None:
-    """PDF sobre el umbral → `skipped(oversized)` con motivo y el delta NO se aborta (F5)."""
+    """PDF over the threshold → `skipped(oversized)` with a reason and the delta is NOT.
+
+    aborted (F5).
+    """
     recursos = tmp_path / citation.RESOURCES_DIR
     recursos.mkdir(parents=True)
     shutil.copy(FIXTURE_PDF, recursos / "grande.pdf")
@@ -152,16 +155,16 @@ def test_oversized_pdf_is_skipped_with_reason_and_the_pass_completes(
     assert [(skip.source_path, skip.reason) for skip in skips] == [
         ("00-resources/grande.pdf", source.SkipReason.OVERSIZED),
     ]
-    assert skips[0].detail  # el motivo lleva explicación, no solo el enum
+    assert skips[0].detail  # the reason carries an explanation, not just the enum
     assert [entry.source_path for entry in _entries(items)] == ["00-resources/sana.md"]
 
 
 def test_corrupt_document_is_reported_as_extraction_failed_and_never_raw_binary(
     tmp_path: Path,
 ) -> None:
-    """Un binario corrupto lanza `ExtractionError`: nunca se devuelve el binario como texto."""
+    """A corrupt binary raises `ExtractionError`: the binary is never returned as text."""
     corrupto = tmp_path / "corrupto.pdf"
     corrupto.write_bytes(CORRUPT_BYTES)
 
-    with pytest.raises(parsers.ExtractionError, match="corrupto"):
+    with pytest.raises(parsers.ExtractionError, match="extraction_failed: corrupt"):
         parsers.extract_text(corrupto)

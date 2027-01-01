@@ -1,11 +1,12 @@
-//! R-offline-2: señal de cancelación compartida entre la UI y el runner.
+//! R-offline-2: Cancel signal shared between the UI and the runner.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use super::error::WizardError;
 
-/// Token clonable: la UI lo dispara y el runner lo sondea. `Default` = vivo.
+/// Clonable token: Triggered by the UI and polled by the runner. `Default` =
+/// live.
 #[derive(Debug, Clone, Default)]
 pub struct CancelToken(Arc<AtomicBool>);
 
@@ -15,7 +16,7 @@ impl CancelToken {
         Self::default()
     }
 
-    /// Idempotente: varias llamadas (botón + Ctrl+C) son el mismo disparo.
+    /// Idempotent: Multiple calls (button + Ctrl+C) are the same trigger.
     pub fn cancel(&self) {
         self.0.store(true, Ordering::SeqCst);
     }
@@ -25,11 +26,11 @@ impl CancelToken {
         self.0.load(Ordering::SeqCst)
     }
 
-    /// Decide si un código de salida debe compensar. Un 41 (cancelación) solo
-    /// compensa si la corrida dejó ESCRITURAS de fase (`wrote`: marcador o
-    /// artefacto de etapa que el snapshot no tenía) o si el SIGINT disparó el token
-    /// a mitad de una fase. Un Esc que vuelve de un prompt sin haber escrito
-    /// (V-05, V-10/V-11) sale 41 sin rollback. Los demás fallos compensan.
+    /// Decides whether an exit code should compensate. A 41 (cancel) only
+    /// compensates if the run left phase WRITES (`wrote`: stage marker or artifact
+    /// that the snapshot did not have) or if SIGINT fired the token in the middle
+    /// of a phase. An Esc that returns from a prompt without having written (V-05,
+    /// V-10/V-11) returns 41 without rollback. The other faults compensate.
     #[must_use]
     pub fn should_compensate(&self, code: u8, wrote: bool) -> bool {
         let aborted = WizardError::UserAborted.exit_code();
@@ -41,16 +42,16 @@ impl CancelToken {
 mod tests {
     use super::CancelToken;
 
-    /// `Default` = vivo; `cancel()` es idempotente y el clon comparte el
-    /// disparo (la UI cancela, el runner sondea otra copia del mismo token).
+    /// `Default` = live; `cancel()` is idempotent and the clone shares the
+    /// firing (the UI cancels, the runner polls another copy of the same token).
     #[test]
     fn token_is_born_alive_and_cancels_through_clones() {
         let token = CancelToken::new();
         let arm = token.clone();
-        assert!(!token.is_cancelled(), "un token nuevo está vivo");
+        assert!(!token.is_cancelled(), "a new token is live");
         arm.cancel();
-        assert!(token.is_cancelled(), "el clon comparte el disparo");
+        assert!(token.is_cancelled(), "the clone shares the firing");
         token.cancel();
-        assert!(arm.is_cancelled(), "cancelar dos veces es el mismo disparo");
+        assert!(arm.is_cancelled(), "cancelling twice is the same firing");
     }
 }

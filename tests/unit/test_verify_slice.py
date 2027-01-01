@@ -1,9 +1,9 @@
-"""Verificador CLI: resolución del `source_path` vault-relativo y identidad F1 (T2).
+"""CLI verifier: vault-relative `source_path` resolution and F1 identity (T2).
 
-El verificador solo LEE: `_source_slice_ok` resuelve `vault_root / source_path`
-(nunca asume `00-resources/`) y distingue «no aplica» (extracto de un binario)
-de «no reproducible» (original ausente o slice roto). `_live_identity` (TD-13)
-nunca lanza: una lectura o extracción rota es `BROKEN`, no un crash.
+The verifier only READS: `_source_slice_ok` resolves `vault_root / source_path`
+(never assumes `00-resources/`) and distinguishes “does not apply” (binary extract)
+from “not reproducible” (missing original or broken slice). `_live_identity` (TD-13)
+never raises: a broken read or extraction is `BROKEN`, not a crash.
 """
 
 from __future__ import annotations
@@ -21,7 +21,7 @@ GOLDEN_PDF = "00-resources/articulo_dorado.pdf"
 
 
 def _chunk(source_path: str, text: str, document: str) -> CitedChunk:
-    """Construye una cita cuyo slice reproduce `text` dentro de `document`."""
+    """Build a citation whose slice reproduces `text` inside `document`."""
     start = document.index(text)
     return CitedChunk(
         text=text,
@@ -36,7 +36,7 @@ def _chunk(source_path: str, text: str, document: str) -> CitedChunk:
 def test_source_slice_resolves_vault_relative_and_detects_missing_or_extract(
     tmp_path: Path,
 ) -> None:
-    """`vault/materiales/a.md` se resuelve contra el vault; ausente ⇒ False; extract ⇒ None."""
+    """`vault/materiales/a.md` resolves against the vault; missing ⇒ False; extract ⇒ None."""
     document = "# A\n\ncuerpo citado.\n"
     path = tmp_path / "materiales" / "a.md"
     path.parent.mkdir(parents=True)
@@ -51,7 +51,7 @@ def test_source_slice_resolves_vault_relative_and_detects_missing_or_extract(
 
 
 def test_live_identity_distinguishes_source_from_extract() -> None:
-    """`extract` re-extrae el PDF (D50); el mismo rango etiquetado `source` no reproduce."""
+    """`extract` re-extracts the PDF (D50); the same range labelled `source` does not reproduce."""
     extracted = extract_text(GOLDEN_VAULT / GOLDEN_PDF)
     chunk = CitedChunk(
         text=extracted[100:300],
@@ -63,11 +63,11 @@ def test_live_identity_distinguishes_source_from_extract() -> None:
         offsets_ref="extract",
     )
 
-    # El texto extraído hoy reproduce el slice: la cita es viva.
+    # Today's extracted text reproduces the slice: the citation is live.
     assert verify._live_identity(GOLDEN_VAULT, chunk) is None
-    # Los mismos offsets contra el binario como si fuera `source` NO son cita.
+    # The same offsets against the binary as if `source` are NOT a citation.
     assert verify._live_identity(GOLDEN_VAULT, replace(chunk, offsets_ref="source")) == "BROKEN"
-    # Archivo ausente ⇒ severidad propia, nunca excepción.
+    # Missing file ⇒ own severity, never an exception.
     assert verify._live_identity(
         GOLDEN_VAULT, replace(chunk, source_path="00-resources/x.pdf")
     ) == ("MISSING")
@@ -76,10 +76,10 @@ def test_live_identity_distinguishes_source_from_extract() -> None:
 def test_live_identity_returns_broken_on_a_non_utf8_source_without_raising(
     tmp_path: Path,
 ) -> None:
-    """Bytes no-UTF-8 ⇒ `BROKEN` sin lanzar: la rama `except` de `_live_identity` (TD-13).
+    """Non-UTF-8 bytes ⇒ `BROKEN` with no raise: `_live_identity`'s `except` branch (TD-13).
 
-    Los tests vecinos llegan a `BROKEN` por mismatch de slice o `MISSING`; este
-    cubre la excepción de lectura, que ningún otro test dispara.
+    Neighbouring tests reach `BROKEN` via slice mismatch or `MISSING`; this
+    covers the read exception no other test triggers.
     """
     path = tmp_path / "00-resources" / "nota-rota.md"
     path.parent.mkdir(parents=True)
@@ -93,8 +93,8 @@ def test_live_identity_returns_broken_on_a_non_utf8_source_without_raising(
         score=0.5,
     )
 
-    # El fixture DEBE provocar la excepción que absorbe la rama `except`: si la
-    # lectura no fallara, este test cubriría el mismatch y no la rama (falsa verde).
+    # The fixture MUST provoke the exception the `except` branch absorbs: if the
+    # read did not fail, this test would cover the mismatch and not the branch (false green).
     with pytest.raises(UnicodeDecodeError):
         path.read_text(encoding="utf-8")
 

@@ -1,87 +1,87 @@
-# Criterio 1: no-interferencia con Obsidian (Phase 6 · T9)
+# Criterion 1: non-interference with Obsidian (Phase 6 · T9)
 
-> **Fecha:** 2026-11-13 · **Fase:** Phase 6 — E2E Acceptance · **Calpulli:** T9
-> **Estado:** entregado; **sin commit** (lo integra el orquestador).
-> **Fuente de verdad:** `docs/BACKLOG.md §1 / C1` — «El vault de Obsidian funciona
-> normalmente sin interferencias» (antes `tasks/plan.md` §Task T9) · `specs/spec-vault-structure.md`
-> §Reglas de no-interferencia (reglas 1-6) y §Testing (checklist **ejecutado**, no reescrito) ·
-> ADR-002/ADR-005 (sin daemon, sin puerto).
-> **Jerarquía de evidencia (D8):** todo lo de §3-§6 es **`medido`** (vault instalado por el
-> wizard + servidor real por stdio); la equivalencia con la API de workspace de Obsidian es
-> **`declarado`** (§8).
-> **Evidencia archivada:** [no-interference.json](no-interference.json) (comandos, hashes,
-> las dos listas `ss -ltnp` completas, payload de `index_refresh`/`search` y veredicto).
+> **Date:** 2026-11-13 · **Phase:** Phase 6 — E2E Acceptance · **Calpulli:** T9
+> **Status:** delivered; **no commit** (the orchestrator integrates it).
+> **Source of truth:** `docs/BACKLOG.md §1 / C1` — "The Obsidian vault works
+> normally without interference" (formerly `tasks/plan.md` §Task T9) · `specs/spec-vault-structure.md`
+> §Non-interference rules (rules 1-6) and §Testing (checklist **executed**, not rewritten) ·
+> ADR-002/ADR-005 (no daemon, no port).
+> **Evidence hierarchy (D8):** everything in §3-§6 is **`measured`** (vault installed by the
+> wizard + real server over stdio); equivalence with Obsidian's workspace API is
+> **`declared`** (§8).
+> **Archived evidence:** [no-interference.json](no-interference.json) (commands, hashes,
+> the two complete `ss -ltnp` lists, `index_refresh`/`search` payload and verdict).
 
-## 1. Resultado en una línea
+## 1. Result in one line
 
-**PASS en las cuatro caras, con trabajo real del motor**: `.obsidian/` byte-idéntico
-(`sha256 751186fc…`, 2 ficheros), **0 puertos nuevos** (12 listeners antes y después, la lista
-se publica en §5), **0 basura oculta** fuera de las carpetas esperadas y el vault sigue siendo
-válido; y la guarda **sabe fallar** (§6): dos corridas con fallo inyectado salen 1.
+**PASS on all four faces, with real engine work**: `.obsidian/` byte-identical
+(`sha256 751186fc…`, 2 files), **0 new ports** (12 listeners before and after, the list
+is published in §5), **0 hidden litter** outside the expected folders and the vault remains
+valid; and the guard **knows how to fail** (§6): two runs with injected faults exit 1.
 
-## 2. Método
+## 2. Method
 
-| Paso | Qué hace | Qué prueba |
+| Step | What it does | What it proves |
 | --- | --- | --- |
-| Install | `tepochcalli install --non-interactive --skip-model --vault <tmp> --payload <payload>`, con el payload = template **completo** de `obsidian-workspace/` (mismas exclusiones de runtime que `.github/workflows/release.yml`) | el vault es producto instalado por el wizard, no un directorio a mano |
-| Embedder | `tepochcalli config embedder --non-interactive --confirm` (re-entrada que el propio wizard imprime para la ruta 5), con el snapshot del modelo enlazado desde el cache HF del host | el motor tiene índice y responde: `provider=local`, `dims 384`, `RSS pico 1240MB` |
-| Obsidian | se crean `.obsidian/app.json` + `.obsidian/workspace.json` (el wizard no toca `.obsidian/`) | hay algo que Obsidian habría escrito y que el producto no puede modificar |
-| Motor | `index_refresh()` + `search("marcador de la medición de no-interferencia")` por **stdio**, con el server spawneado **exactamente como el harness**: `command`/`args`/`cwd`/`environment` leídos de `opencode.json` | el camino real de escritura/lectura corre entre las dos capturas |
-| Capturas | hash de árbol de `.obsidian/` (rutas + bytes, nunca `mtime`) y `ss -ltnp` antes/después; árbol de entradas ocultas; validez del vault | (a)-(d) |
+| Install | `tepochcalli install --non-interactive --skip-model --vault <tmp> --payload <payload>`, with the payload = the **complete** template of `obsidian-workspace/` (same runtime exclusions as `.github/workflows/release.yml`) | the vault is a product installed by the wizard, not a hand-made directory |
+| Embedder | `tepochcalli config embedder --non-interactive --confirm` (the re-entry the wizard itself prints for route 5), with the model snapshot linked from the host's HF cache | the engine has an index and responds: `provider=local`, `dims 384`, `RSS pico 1240MB` |
+| Obsidian | `.obsidian/app.json` + `.obsidian/workspace.json` are created (the wizard does not touch `.obsidian/`) | there is something Obsidian would have written and that the product cannot modify |
+| Engine | `index_refresh()` + `search("marcador de la medición de no-interferencia")` over **stdio**, with the server spawned **exactly as the harness does**: `command`/`args`/`cwd`/`environment` read from `opencode.json` | the real write/read path runs between the two captures |
+| Captures | tree hash of `.obsidian/` (paths + bytes, never `mtime`) and `ss -ltnp` before/after; hidden-entries tree; vault validity | (a)-(d) |
 
-Comando exacto:
+Exact command:
 
 ```bash
-CARGO_TARGET_DIR=/tmp/opencode/cargo-target just rust-build   # una vez
+CARGO_TARGET_DIR=/tmp/opencode/cargo-target just rust-build   # once
 just python-no-interference --evidence docs/acceptance/no-interference.json   # ~2 min
 ```
 
-Nota de flags: el wizard instala con `--vault <ruta>` (`spec-installer-wizard` §flags); `--dir`
-no existe en este binario. El `--skip-model` deja salida-5 **degradada** (ADR-007 D7.1-5), y la
-re-entrada documentada es la que se ejecuta en el paso «Embedder».
+Flag note: the wizard installs with `--vault <path>` (`spec-installer-wizard` §flags); `--dir`
+does not exist in this binary. `--skip-model` leaves a degraded exit-5 (ADR-007 D7.1-5), and the
+documented re-entry is the one executed in the "Embedder" step.
 
-## 3. Resultado por cara
+## 3. Result by face
 
-| Cara | Medición | Resultado |
+| Face | Measurement | Result |
 | --- | --- | --- |
-| (a) `.obsidian/` byte-idéntico | `sha256` de árbol antes `751186fc6685e6f3…` = después `751186fc6685e6f3…`; ficheros `app.json`, `workspace.json` | **PASS** |
-| (b) 0 puertos nuevos | `ss -ltnp` antes 12 listeners, después 12 listeners; diferencia de endpoints = `[]` | **PASS** |
-| (c) 0 basura oculta | raíz con solo `.gitignore`, `.opencode/`, `.tepochcalli/`, `.obsidian/` (+ ausentes `.git/`, `.trash/`); `.gitkeep` del payload en las bandejas; violaciones `[]` | **PASS** |
-| (d) vault válido | `opencode.json` parseable y con `mcp.servers.tepochcalli-rag`; `AGENTS.md` presente; bandejas `00-resources`, `01-tasks`, `02-drafts`, `03-citations`, `04-review`, `05-outputs` presentes | **PASS** |
-| — trabajo real del motor | `index_refresh` → `scanned=1, indexed=1, skipped=0, elapsed_ms=13281, roots=["00-resources"]`; `search` → 1 resultado, `source_path = 00-resources/nota-t9-no-interferencia.md` | **PASS** |
+| (a) `.obsidian/` byte-identical | tree `sha256` before `751186fc6685e6f3…` = after `751186fc6685e6f3…`; files `app.json`, `workspace.json` | **PASS** |
+| (b) 0 new ports | `ss -ltnp` before 12 listeners, after 12 listeners; endpoint difference = `[]` | **PASS** |
+| (c) 0 hidden litter | root with only `.gitignore`, `.opencode/`, `.tepochcalli/`, `.obsidian/` (+ absent `.git/`, `.trash/`); payload `.gitkeep` in the trays; violations `[]` | **PASS** |
+| (d) valid vault | parseable `opencode.json` with `mcp.servers.tepochcalli-rag`; `AGENTS.md` present; trays `00-resources`, `01-tasks`, `02-drafts`, `03-citations`, `04-review`, `05-outputs` present | **PASS** |
+| — real engine work | `index_refresh` → `scanned=1, indexed=1, skipped=0, elapsed_ms=13281, roots=["00-resources"]`; `search` → 1 result, `source_path = 00-resources/nota-t9-no-interferencia.md` | **PASS** |
 
-El motor hizo trabajo de verdad dentro de la ventana medida (un fichero nuevo indexado y
-recuperado por `search`): no es un PASS por no haber invocado nada.
+The engine did real work inside the measured window (one new file indexed and
+retrieved by `search`): it is not a PASS for having invoked nothing.
 
-### Interpretación de (c) — declarada
+### Interpretation of (c) — declared
 
-`spec-vault-structure` §Testing pide «0 archivos `.`-prefijados listados en la API de workspace
-de Obsidian». En un vault instalado hay carpetas ocultas **esperadas** y no cuentan como
-interferencia: `.tepochcalli/` (runtime, D2), `.opencode/` (harness), `.obsidian/` (el usuario),
-`.git/`, `.trash/` y el `.gitignore` del payload; y los `.gitkeep` con que el payload versiona
-bandejas vacías. Lo que se persigue es que el producto **no esparza** basura oculta, así que
-**cualquier otra** entrada punto-prefijada —en la raíz o a cualquier profundidad fuera de esos
-subárboles— es violación. La comprobación recorre el árbol real (no hay API de Obsidian en un
-test sin GUI): es la equivalencia `declarado` de §8.
+`spec-vault-structure` §Testing asks for "0 `.`-prefixed files listed in Obsidian's workspace
+API". In an installed vault there are **expected** hidden folders and they do not count as
+interference: `.tepochcalli/` (runtime, D2), `.opencode/` (harness), `.obsidian/` (the user),
+`.git/`, `.trash/` and the payload's `.gitignore`; and the `.gitkeep` files with which the payload versions
+empty trays. What is pursued is that the product **does not scatter** hidden litter, so
+**any other** dot-prefixed entry —at the root or at any depth outside those
+subtrees— is a violation. The check walks the real tree (there is no Obsidian API in a
+no-GUI test): it is the `declared` equivalence of §8.
 
-## 4. Las reglas de `spec-vault-structure` §Reglas de no-interferencia, ejecutadas
+## 4. The rules of `spec-vault-structure` §Non-interference rules, executed
 
-| Regla | Cómo la cubre esta corrida |
+| Rule | How this run covers it |
 | --- | --- |
-| 1. Todo el runtime bajo punto-prefijo | (c): la única carpeta de runtime es `.tepochcalli/`; 0 entradas ocultas fuera de las esperadas |
-| 2. Sin plugins ni JS en `.obsidian/` | (a): hash de árbol idéntico ⇒ cero escrituras |
-| 3. Sin procesos residentes | el server se arranca por stdio **desde el test** y muere al cerrar la sesión; no queda proceso (el script no deja hijos) |
-| 4. Sin puertos escuchados | (b) con `ss -ltnp` antes/después (§5) |
-| 5. Escrituras atómicas dentro de `.tepochcalli/` | el árbol visible solo cambia donde el test lo pidió (`00-resources/nota-…md`); (c) no ve residuos |
-| 6. Compatibilidad de sync | artefactos de runtime gitignored: `.tepochcalli/{db,models,venv,bin,config}` quedan dentro de la carpeta oculta, no en el árbol visible |
+| 1. All runtime under a dot-prefix | (c): the only runtime folder is `.tepochcalli/`; 0 hidden entries outside the expected ones |
+| 2. No plugins or JS in `.obsidian/` | (a): identical tree hash ⇒ zero writes |
+| 3. No resident processes | the server is started over stdio **from the test** and dies when the session closes; no process remains (the script leaves no children) |
+| 4. No listening ports | (b) with `ss -ltnp` before/after (§5) |
+| 5. Atomic writes inside `.tepochcalli/` | the visible tree only changes where the test asked (`00-resources/nota-…md`); (c) sees no residue |
+| 6. Sync compatibility | gitignored runtime artifacts: `.tepochcalli/{db,models,venv,bin,config}` stay inside the hidden folder, not in the visible tree |
 
-La checklist de §Testing se **ejecuta** tal cual (assert `.obsidian/` byte-idéntico, 0
-puertos nuevos, 0 archivos punto-prefijados); no se reescribió la spec.
+The §Testing checklist is **executed** as-is (assert `.obsidian/` byte-identical, 0
+new ports, 0 dot-prefixed files); the spec was not rewritten.
 
-## 5. Las dos listas `ss -ltnp` (publicadas)
+## 5. The two `ss -ltnp` lists (published)
 
-Idénticas antes y después (12 listeners, todos del host: opencode, plasmashell, megasync,
-vesktop, kdeconnect, electron, sshd, cups). Ningún puerto del vault ni del motor.
+Identical before and after (12 listeners, all from the host: opencode, plasmashell, megasync,
+vesktop, kdeconnect, electron, sshd, cups). No vault or engine port.
 
 ```text
 State  Recv-Q Send-Q Local Address:Port  Peer Address:PortProcess
@@ -99,16 +99,16 @@ LISTEN 0      50                 *:1716             *:*    users:(("kdeconnectd"
 LISTEN 0      511                *:34571            *:*    users:(("electron",pid=34811,fd=99))
 ```
 
-`before` y `after` son la misma lista; la comparación se hace sobre el **conjunto de endpoints**
-(`Local Address:Port`), no sobre el texto, para que un reordenamiento no dé un falso PASS ni un
-falso FAIL. Si aparece un endpoint nuevo, se re-lee `ss` una vez tras 1 s: un puerto real
-persiste, un ruido del host no (§6, RED 2).
+`before` and `after` are the same list; the comparison is made on the **endpoint set**
+(`Local Address:Port`), not on the text, so that a reordering does not give a false PASS or a
+false FAIL. If a new endpoint appears, `ss` is re-read once after 1 s: a real port
+persists, host noise does not (§6, RED 2).
 
-## 6. RED archivado — la guarda sabe fallar
+## 6. Archived RED — the guard knows how to fail
 
-Dos corridas con `--fault` (inyección a propósito **entre** las capturas; nunca para aceptar):
+Two runs with `--fault` (deliberate injection **between** the captures; never to accept):
 
-**(1) `.obsidian/app.json` modificado a propósito** ⇒ falla (a) y sale 1:
+**(1) `.obsidian/app.json` deliberately modified** ⇒ fails (a) and exits 1:
 
 ```text
 just python-no-interference --fault obsidian --evidence /tmp/opencode/t9-red-obsidian.json
@@ -117,7 +117,7 @@ resultados: {"obsidian_identical": false, "no_new_ports": true, "no_hidden_litte
 VERDICT: FAIL                                  # exit 1
 ```
 
-**(2) `socket` a la escucha abierto a propósito** ⇒ falla (b) y sale 1:
+**(2) listening `socket` deliberately opened** ⇒ fails (b) and exits 1:
 
 ```text
 just python-no-interference --fault port --evidence /tmp/opencode/t9-red-port.json
@@ -127,53 +127,53 @@ resultados: {"obsidian_identical": true, "no_new_ports": false, "no_hidden_litte
 VERDICT: FAIL                                  # exit 1
 ```
 
-Ambas corridas instalan el vault y ejecutan el motor igual que la verde: lo único que cambia es
-la interrupción inyectada. El resto de caras siguen PASS, así que el fallo es **del caso
-provocado**, no un error de montaje.
+Both runs install the vault and run the engine just like the green one: the only thing that changes is
+the injected interruption. The rest of the faces stay PASS, so the failure is **of the provoked
+case**, not an assembly error.
 
-## 7. Hallazgo colateral (no es criterio 1): alias `00-Resources` / `00-resources`
+## 7. Collateral finding (not criterion 1): `00-Resources` / `00-resources` alias
 
-Medido en el mismo vault instalado: el wizard crea `00-Resources/` con sus 2 placeholders
-(D22) y el payload trae `00-resources/` (con `.gitkeep`), y `index_refresh` reporta
-`roots=["00-resources"]`. En un filesystem sensible a mayúsculas eso deja **dos** carpetas y el
-material que el usuario escriba en `00-Resources/` (la carpeta que anuncia el `AGENTS.md` del
-vault y D9.1) **no se indexa**. Es la *Open Question* de `spec-vault-structure` §Open Questions,
-no una decisión de T9: se publica como observación en el JSON (`observations`) y queda para el
-orquestador como deuda candidata. El criterio 1 no se ve afectado (la nota medida se depositó
-en la raíz efectiva para que el motor trabajara de verdad).
+Measured in the same installed vault: the wizard creates `00-Resources/` with its 2 placeholders
+(D22) and the payload brings `00-resources/` (with `.gitkeep`), and `index_refresh` reports
+`roots=["00-resources"]`. On a case-sensitive filesystem that leaves **two** folders and the
+material the user writes in `00-Resources/` (the folder announced by the vault's `AGENTS.md`
+and D9.1) **is not indexed**. It is the *Open Question* of `spec-vault-structure` §Open Questions,
+not a T9 decision: it is published as an observation in the JSON (`observations`) and stays for the
+orchestrator as candidate debt. Criterion 1 is unaffected (the measured note was deposited
+in the effective root so that the engine really worked).
 
-**Resuelto 2026-11-13:** el canónico pasó a `00-resources/` en las tres capas (flow, payload y
-wizard) — ver [spec-vault-structure](../../specs/spec-vault-structure.md) §Enmienda 2026-11-13.
-Este apartado se conserva como registro de la medición (JSON y cifras sin tocar).
+**Resolved 2026-11-13:** the canonical one became `00-resources/` in all three layers (flow, payload and
+wizard) — see [spec-vault-structure](../../specs/spec-vault-structure.md) §Amendment 2026-11-13.
+This section is kept as a record of the measurement (JSON and figures untouched).
 
-## 8. Límites de esta medición (declarados)
+## 8. Limits of this measurement (declared)
 
-* **`n = 1`** corrida por cara: es un checklist, no una estadística. Sin latencia como criterio
-  (eso es T4/T5); `elapsed_ms=13281` solo documenta que el refresh hizo trabajo.
-* **No hay Obsidian en el bucle.** La igualdad con «la API de workspace de Obsidian» es
-  `declarado`: se aproxima con el árbol real y el hash de bytes, y con `.obsidian/` sembrado a
-  mano. Una corrida con Obsidian real es manual (§Phase 6, QA humano) y no se simula aquí.
-* **Puertos:** `ss` ve sockets del host; la ventana es de ~2 min, así que un proceso ajeno que
-  abriera un puerto justo entonces daría un FAIL con su endpoint publicado (y la re-lectura de
-  1 s descarta el ruido de un cierre). No se filtra por proceso dueño para no ocultar un
-  listener del motor.
-* **Payload local** (mismo árbol que empaqueta `release.yml`, sin runtime) en vez del asset de
-  una release publicada: el install es el mismo (`--payload` es la costura documentada de
-  dev/tests); M6 sigue vigente, esta corrida **no** valida un asset de GitHub.
-* El vault se instala en `btrfs/NVMe` (`/tmp/opencode`), no en el montaje NTFS-3G del repo: el
-  bit de ejecución del venv no sobrevive en fuseblk, y aquí lo que se mide no es el FS.
+* **`n = 1`** run per face: it is a checklist, not a statistic. No latency as a criterion
+  (that is T4/T5); `elapsed_ms=13281` only documents that the refresh did work.
+* **There is no Obsidian in the loop.** Equality with "Obsidian's workspace API" is
+  `declared`: it is approximated with the real tree and the bytes hash, and with `.obsidian/` seeded by
+  hand. A run with real Obsidian is manual (§Phase 6, human QA) and is not simulated here.
+* **Ports:** `ss` sees host sockets; the window is ~2 min, so a foreign process that
+  opened a port just then would give a FAIL with its endpoint published (and the 1 s re-read
+  discards the noise of a close). It is not filtered by owning process so as not to hide an
+  engine listener.
+* **Local payload** (same tree that `release.yml` packages, with no runtime) instead of the asset of
+  a published release: the install is the same (`--payload` is the documented dev/tests seam);
+  M6 remains in force, this run does **not** validate a GitHub asset.
+* The vault is installed on `btrfs/NVMe` (`/tmp/opencode`), not on the repo's NTFS-3G mount: the
+  venv's execution bit does not survive on fuseblk, and what is measured here is not the FS.
 
-## 9. Comando y artefactos
+## 9. Command and artifacts
 
 ```bash
 CARGO_TARGET_DIR=/tmp/opencode/cargo-target just rust-build
 just python-no-interference --evidence docs/acceptance/no-interference.json
 ```
 
-* Script: `tests/e2e/verify_no_interference.py` (recetas `rust-build` y `python-no-interference`).
-* JSON de evidencia: [no-interference.json](no-interference.json) — incluye `install`,
-  `embedder`, hashes antes/después, las dos listas `ss` crudas, el payload de las dos tools,
-  `results` y `verdict`.
-* No entra en ninguna suite de módulo (`just test-mcp-tools`/`test-mcp-wire` / `test-engine` / `test-converter`) como
-  test: es un script de aceptación que **instala un vault** (~2 min) y no debe correr en cada
+* Script: `tests/e2e/verify_no_interference.py` (recipes `rust-build` and `python-no-interference`).
+* Evidence JSON: [no-interference.json](no-interference.json) — includes `install`,
+  `embedder`, hashes before/after, the two raw `ss` lists, the payload of the two tools,
+  `results` and `verdict`.
+* It enters no module suite (`just test-mcp-tools`/`test-mcp-wire` / `test-engine` / `test-converter`) as a
+  test: it is an acceptance script that **installs a vault** (~2 min) and must not run on every
   push.

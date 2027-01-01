@@ -1,11 +1,11 @@
-"""T2: índice multi-raíz y cita vault-relativa (ADR-010 §4.2/§4.4/§4.5/§4.7/§4.9).
+"""T2: multi-root index and vault-relative citation (ADR-010 §4.2/§4.4/§4.5/§4.7/§4.9).
 
-Fuentes de verdad: `specs/spec-rag-engine.md` §Fuentes (§Raíces), §Target
-LanceDB; `specs/spec-vault-structure.md` §Raíces del índice; ADR-010.
+Sources of truth: `specs/spec-rag-engine.md` §Sources (§Roots), §Target
+LanceDB; `specs/spec-vault-structure.md` §Index roots; ADR-010.
 
-Se prueban aquí las reglas del walk sin engine: validación antes del disco,
-recursión, raíz-fichero, dedup, poda de directorios-punto, frontera de symlink
-igual al vault y la identidad de memo de cada `FilePath` (D62).
+The walk rules without engine are tested here: validation before disk,
+recursion, file-root, dedup, dot-directory pruning, symlink boundary
+equal to the vault and each `FilePath`'s memo identity (D62).
 """
 
 from __future__ import annotations
@@ -19,22 +19,22 @@ from tepochcalli_flow import citation, models, source
 
 
 def _entries(items: list[source.WalkItem]) -> list[source.SourceEntry]:
-    """Filtra las entradas indexables del pase."""
+    """Filter the pass's indexable entries."""
     return [item for item in items if isinstance(item, source.SourceEntry)]
 
 
 def _scan(vault: Path, roots: list[str] | None = None) -> tuple[list[source.WalkItem], int]:
-    """Corre `scan_items` en su propio loop (el walk real es asíncrono)."""
+    """Run `scan_items` in its own loop (the real walk is asynchronous)."""
     return asyncio.run(source.scan_items(vault, roots))
 
 
-# --- (b) validación de N raíces ANTES del disco ---------------------------------
+# --- (b) validation of N roots BEFORE disk ---------------------------------
 
 
 def test_walk_sources_rejects_a_missing_root_with_the_typed_error_before_any_walk(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Raíz inexistente ⇒ `FileNotFoundError` y el walk NUNCA se ejecuta (D44/D65)."""
+    """Nonexistent root ⇒ `FileNotFoundError` and the walk NEVER runs (D44/D65)."""
 
     def _must_not_walk(*_args: object, **_kwargs: object) -> None:
         raise AssertionError("el walk no debe ejecutarse antes de validar las raíces")
@@ -49,7 +49,7 @@ def test_walk_sources_rejects_a_missing_root_with_the_typed_error_before_any_wal
 def test_walk_sources_rejects_roots_outside_the_vault_before_touching_the_disk(
     tmp_path: Path,
 ) -> None:
-    """Raíz absoluta o con `..` que escapa ⇒ `ValueError` antes de mirar el disco."""
+    """Absolute root or with an escaping `..` ⇒ `ValueError` before looking at the disk."""
     vault = tmp_path / "vault"
     vault.mkdir()
 
@@ -60,7 +60,7 @@ def test_walk_sources_rejects_roots_outside_the_vault_before_touching_the_disk(
 
 
 def test_walk_sources_rejects_a_root_symlink_that_escapes_the_vault(tmp_path: Path) -> None:
-    """Una raíz que es un symlink fuera del vault se rechaza (frontera D47)."""
+    """A root that is a symlink outside the vault is rejected (D47 boundary)."""
     vault = tmp_path / "vault"
     vault.mkdir()
     fuera = tmp_path / "fuera"
@@ -68,18 +68,18 @@ def test_walk_sources_rejects_a_root_symlink_that_escapes_the_vault(tmp_path: Pa
     (fuera / "x.md").write_text("# X\n\nfuera.\n", encoding="utf-8")
     try:
         (vault / "materiales").symlink_to(fuera, target_is_directory=True)
-    except (OSError, NotImplementedError) as exc:  # pragma: no cover - FS sin symlinks
+    except (OSError, NotImplementedError) as exc:  # pragma: no cover - FS with no symlinks
         pytest.skip(f"el filesystem no soporta symlinks: {exc}")
 
     with pytest.raises(ValueError, match="materiales"):
         source.walk_sources(vault, ["materiales"])
 
 
-# --- (c) recursión a cualquier profundidad ---------------------------------------
+# --- (c) recursion to any depth ---------------------------------------
 
 
 def test_walk_sources_recurses_to_any_depth_across_several_roots(tmp_path: Path) -> None:
-    """`materiales/1-geografia/x.pdf` y `documentos/pdf/y.pdf` se indexan (D46)."""
+    """`materiales/1-geografia/x.pdf` and `documentos/pdf/y.pdf` are indexed (D46)."""
     vault = tmp_path / "vault"
     (vault / "materiales" / "1-geografia").mkdir(parents=True)
     (vault / "documentos" / "pdf").mkdir(parents=True)
@@ -97,13 +97,13 @@ def test_walk_sources_recurses_to_any_depth_across_several_roots(tmp_path: Path)
     assert [entry.doc_kind for entry in _entries(items)] == ["pdf", "pdf"]
 
 
-# --- (d) y (m): raíz = fichero suelto, nunca a walk_dir ---------------------------
+# --- (d) and (m): root = loose file, never to walk_dir ---------------------------
 
 
 def test_walk_sources_emits_a_file_root_without_passing_it_to_walk_dir(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Una raíz-fichero se emite como entrada única; `walk_dir` no la recibe (D46)."""
+    """A file-root is emitted as a single entry; `walk_dir` does not receive it (D46)."""
     vault = tmp_path / "vault"
     (vault / "notas").mkdir(parents=True)
     (vault / "notas" / "suelta.md").write_text("# Suelta\n\nprosa.\n", encoding="utf-8")
@@ -121,7 +121,7 @@ def test_walk_sources_emits_a_file_root_without_passing_it_to_walk_dir(
     assert not [item for item in items if isinstance(item, source.SkippedSource)]
 
 
-# --- (e) dedup de raíces solapadas ------------------------------------------------
+# --- (e) dedup of overlapping roots ------------------------------------------------
 
 
 @pytest.mark.parametrize(
@@ -135,7 +135,7 @@ def test_walk_sources_emits_a_file_root_without_passing_it_to_walk_dir(
 def test_walk_sources_deduplicates_overlapping_roots_and_keeps_the_count_identity(
     tmp_path: Path, roots: list[str]
 ) -> None:
-    """Raíces solapadas o repetidas cuentan cada archivo UNA vez (D46)."""
+    """Overlapping or repeated roots count each file ONCE (D46)."""
     vault = tmp_path / "vault"
     recursos = vault / citation.RESOURCES_DIR
     (recursos / "sub").mkdir(parents=True)
@@ -152,11 +152,11 @@ def test_walk_sources_deduplicates_overlapping_roots_and_keeps_the_count_identit
     ]
 
 
-# --- (f) `source_path` vault-relativo y frontera de symlink = vault ---------------
+# --- (f) vault-relative `source_path` and symlink boundary = vault ---------------
 
 
 def test_classify_file_cites_vault_relative_paths(tmp_path: Path) -> None:
-    """La cita del classify es el path relativo al vault, no al recurso pedido."""
+    """The classify citation is the vault-relative path, not the requested resource's."""
     vault = tmp_path / "vault"
     documento = vault / "materiales" / "1-geografia" / "clima.md"
     documento.parent.mkdir(parents=True)
@@ -169,14 +169,14 @@ def test_classify_file_cites_vault_relative_paths(tmp_path: Path) -> None:
 
 
 def test_a_symlink_between_roots_inside_the_vault_is_indexable(tmp_path: Path) -> None:
-    """Un link de `documentos/` a `materiales/` es legítimo: ambos dentro del vault (D47)."""
+    """A `documentos/` → `materiales/` link is legitimate: both inside the vault (D47)."""
     vault = tmp_path / "vault"
     (vault / "materiales").mkdir(parents=True)
     (vault / "documentos").mkdir()
     (vault / "materiales" / "x.md").write_text("# X\n\nprosa.\n", encoding="utf-8")
     try:
         (vault / "documentos" / "enlace.md").symlink_to(vault / "materiales" / "x.md")
-    except (OSError, NotImplementedError) as exc:  # pragma: no cover - FS sin symlinks
+    except (OSError, NotImplementedError) as exc:  # pragma: no cover - FS with no symlinks
         pytest.skip(f"el filesystem no soporta symlinks: {exc}")
 
     item = source.classify_file(
@@ -187,30 +187,30 @@ def test_a_symlink_between_roots_inside_the_vault_is_indexable(tmp_path: Path) -
     assert item.source_path == "documentos/enlace.md"
 
 
-# --- (g) y (l) identidad de memo por raíz -----------------------------------------
+# --- (g) and (l) memo identity per root -----------------------------------------
 
 
 def test_file_path_memo_key_does_not_depend_on_the_vault_location() -> None:
-    """`FilePath` con `base_dir=ROOT_KEY` memoiza por (clave, relativo), no por ruta (D62)."""
+    """`FilePath` with `base_dir=ROOT_KEY` memoizes by (key, relative), not by path (D62)."""
     assert models.ROOT_KEY.key == "tepochcalli_root"
     path = localfs.FilePath("materiales/a.md", base_dir=models.ROOT_KEY)
 
-    assert path.base_dir is models.ROOT_KEY  # `base_dir` explícito, nunca un Path pelado
+    assert path.base_dir is models.ROOT_KEY  # explicit `base_dir`, never a bare Path
     assert path.__coco_memo_key__() == (models.ROOT_KEY.key, PurePosixPath("materiales/a.md"))
-    # Mismo relativo + misma clave ⇒ misma clave de memo aunque el vault se mueva.
+    # Same relative + same key ⇒ same memo key even if the vault moves.
     assert (
         localfs.FilePath("materiales/a.md", base_dir=models.ROOT_KEY).__coco_memo_key__()
         == path.__coco_memo_key__()
     )
 
 
-# --- (n) la exclusión PODA los directorios-punto ----------------------------------
+# --- (n) exclusion PRUNES dot-directories ----------------------------------
 
 
 def test_walk_sources_pruning_excludes_dot_directories_when_indexing_the_vault_root(
     tmp_path: Path,
 ) -> None:
-    """Raíz = vault: `.tepochcalli/` y `.obsidian/` no producen filas (ADR-010 §4.9)."""
+    """Root = vault: `.tepochcalli/` and `.obsidian/` produce no rows (ADR-010 §4.9)."""
     vault = tmp_path / "vault"
     (vault / ".tepochcalli").mkdir(parents=True)
     (vault / ".obsidian").mkdir()
@@ -224,18 +224,18 @@ def test_walk_sources_pruning_excludes_dot_directories_when_indexing_the_vault_r
     assert not [item for item in items if isinstance(item, source.SkippedSource)]
 
 
-# --- (o) los bucles de symlink los corta el conector ------------------------------
+# --- (o) symlink loops are cut by the connector ------------------------------
 
 
 def test_a_symlink_directory_loop_terminates_without_a_visited_set(tmp_path: Path) -> None:
-    """Un directorio con un link a sí mismo termina el walk (cadena de ancestros, D62)."""
+    """A directory with a link to itself ends the walk (ancestor chain, D62)."""
     vault = tmp_path / "vault"
     recursos = vault / citation.RESOURCES_DIR
     recursos.mkdir(parents=True)
     (recursos / "nota.md").write_text("# Nota\n\nprosa.\n", encoding="utf-8")
     try:
         (recursos / "loop").symlink_to(recursos, target_is_directory=True)
-    except (OSError, NotImplementedError) as exc:  # pragma: no cover - FS sin symlinks
+    except (OSError, NotImplementedError) as exc:  # pragma: no cover - FS with no symlinks
         pytest.skip(f"el filesystem no soporta symlinks: {exc}")
 
     items = source.walk_sources(vault)

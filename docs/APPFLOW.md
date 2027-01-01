@@ -1,274 +1,274 @@
 # Navigation Flow — Tepochcalli v1
 
-**Date:** 2026-10-21 | **Author:** Arquitecto (entrevista /spec)
+**Date:** 2026-10-21 | **Author:** Architect (interview /spec)
 
-## 1. Actores y roles
+## 1. Actors and roles
 
-| Rol | Descripción | Superficies | Inicial |
+| Role | Description | Surfaces | Trigger |
 | --- | --- | --- | --- |
-| Investigador (humano) | Dueño del vault | Obsidian (notas/PDFs) + terminal OpenCode | abrir vault |
-| Itzamná | Orquestador del workspace | enrutamiento, estado, sugerencias | conversación |
-| Especialistas | Nezahualcóyotl · Pochteca · Chilam · Tlacuilo | comandos `/rubric…/update` | vía Itzamná |
-| tepochcalli-rag | MCP tools (7) | `search`, `index_refresh()`, `add_source`, `rag_status`, `convert_document`, `convert_base64`, `list_formats` | tool-call del agente |
-| markitdown | biblioteca en proceso | conversión a Markdown dentro de `tepochcalli-rag` (motor + tools del conversor) | `add_source` / `convert_*` |
+| Researcher (human) | Vault owner | Obsidian (notes/PDFs) + OpenCode terminal | opening the vault |
+| Kukulkán | Workspace orchestrator | routing, state, suggestions | conversation |
+| Specialists | Nezahualcóyotl · Pochteca · Chilam · Tlacuilo | commands `/rubric…/update` | via Kukulkán |
+| tepochcalli-rag | MCP tools (7) | `search`, `index_refresh()`, `add_source`, `rag_status`, `convert_document`, `convert_base64`, `list_formats` | agent tool-call |
+| markitdown | in-process library | conversion to Markdown inside `tepochcalli-rag` (engine + converter tools) | `add_source` / `convert_*` |
 
-Nota: la UI del producto dentro del vault es Obsidian + OpenCode; no hay pantallas propias ahí
-(out of scope PRD §5). El instalador sí las tiene: consola V-01…V-19, en §5.
+Note: the product UI inside the vault is Obsidian + OpenCode; there are no own screens there
+(out of scope PRD §5). The installer does have them: console V-01…V-19, in §5.
 
-## 2. Journey (a) — flujo diario de investigación (9 comandos)
+## 2. Journey (a) — daily research flow (9 commands)
 
 ```mermaid
 flowchart TD
-    A["Usuario abre vault y describe tema a Itzamná"] --> B["/rubric (Nezahualcóyotl)<br/>matriz: pregunta, alcance, criterios"]
-    B --> C["/research (Pochteca)<br/>index_refresh + search en 00-resources + web<br/>escribe solo 01-tasks/research/ (frontmatter obligatorio)"]
-    C --> D["/validate (Chilam)<br/>informe de calidad en 04-review/, contradicciones"]
+    A["User opens the vault and describes a topic to Kukulkán"] --> B["/rubric (Nezahualcóyotl)<br/>matrix: question, scope, criteria"]
+    B --> C["/research (Pochteca)<br/>index_refresh + search in 00-resources + web<br/>writes only to 01-tasks/research/ (mandatory frontmatter)"]
+    C --> D["/validate (Chilam)<br/>quality report in 04-review/, contradictions"]
     D -->|No| C
-    D -->|Sí| E["/synthesize (Nezahualcóyotl)<br/>ejes temáticos + outline"]
-    E --> F["/cite (Chilam)<br/>referencias APA/MLA/Chicago + trazabilidad"]
-    E --> G["/draft (Tlacuilo) en 02-drafts/<br/>redacción con citas de /cite"]
-    G --> H["/review (Chilam)<br/>revisión por pares simulada en 04-review/"]
-    H -->|Correcciones| E
-    H -->|Aprobado| I["documento final en 02-drafts/ (+ citas en 03-citations/)"]
-    I --> J["/transform (Tlacuilo)<br/>artefactos en 05-outputs/: CSV/Excel · Jupyter · presentación · mapa mental"]
-    I --> K["/update (Tlacuilo)<br/>correcciones puntuales posteriores"]
+    D -->|Yes| E["/synthesize (Nezahualcóyotl)<br/>thematic axes + outline"]
+    E --> F["/cite (Chilam)<br/>APA/MLA/Chicago references + traceability"]
+    E --> G["/draft (Tlacuilo) in 02-drafts/<br/>writing with citations from /cite"]
+    G --> H["/review (Chilam)<br/>simulated peer review in 04-review/"]
+    H -->|Corrections| E
+    H -->|Approved| I["final document in 02-drafts/ (+ citations in 03-citations/)"]
+    I --> J["/transform (Tlacuilo)<br/>artifacts in 05-outputs/: CSV/Excel · Jupyter · presentation · mind map"]
+    I --> K["/update (Tlacuilo)<br/>later pinpoint corrections"]
 ```
 
-Regla transversal: todo paso que consulte material propio pasa primero por `search`
-(MCP-first, spec-agent-workflow §AGENTS.md); los resultados citan `source_path`+`heading`.
+Cross-cutting rule: every step that queries own material first goes through `search`
+(MCP-first, spec-agent-workflow §AGENTS.md); the results cite `source_path`+`heading`.
 
-## 3. Journey (b) — "añado un PDF y pregunto 30s después"
+## 3. Journey (b) — "I add a PDF and ask 30s later"
 
-1. Usuario arrastra `paper.pdf` a `00-resources/lit/` en Obsidian (o por gestor de archivos).
-2. Pregunta en OpenCode: "¿qué dice paper.pdf sobre X?"
-3. El agente (regla AGENTS.md) invoca `tepochcalli-rag.index_refresh()` →
-   respuesta `{scanned, indexed:1, skipped, elapsed_ms}` (Δ<30s para material típico;
-   PDF grande puede tardar más — progreso visible).
-4. Agente invoca `search("X", path_filter="00-resources/lit/**")` (<500ms).
-5. Respuesta generada con citas: `00-resources/lit/paper.pdf » 2.3 Medidas de resultado (chars 4120-5088)`.
-6. Usuario navega en Obsidian al PDF y ve el pasaje exacto — bucle completo sin salir del vault.
+1. The user drags `paper.pdf` into `00-resources/lit/` in Obsidian (or via a file manager).
+2. They ask in OpenCode: "what does paper.pdf say about X?"
+3. The agent (AGENTS.md rule) invokes `tepochcalli-rag.index_refresh()` →
+   response `{scanned, indexed:1, skipped, elapsed_ms}` (Δ<30s for typical material;
+   a large PDF may take longer — visible progress).
+4. The agent invokes `search("X", path_filter="00-resources/lit/**")` (<500ms).
+5. Generated answer with citations: `00-resources/lit/paper.pdf » 2.3 Outcome measures (chars 4120-5088)`.
+6. The user navigates in Obsidian to the PDF and sees the exact passage — full loop without leaving the vault.
 
-## 4. Journey (c) — "convierte esta URL a mis fuentes"
+## 4. Journey (c) — "convert this URL into my sources"
 
-1. Usuario: "guarda https://…/informe como fuente en `lit-clima/`".
-2. Agente: `add_source(uri="https://…/informe", subdir="lit-clima/")`.
-3. Server `add_source`: markitdown **en proceso** convierte el URI a Markdown; escribe
-   `00-resources/lit-clima/informe.md` con frontmatter `source_uri`/`converted_at`; ejecuta
-   `index_refresh` y devuelve `{ok, written_to, indexed}`.
-4. Agente confirma ruta citable; la fuente ya entra en futuras `search`.
-5. (Conversión sin indexar: `convert_document`/`convert_base64` escriben el `.md` dentro del
-   vault y devuelven **solo el resumen de 5 claves** — nunca el cuerpo; el `index_refresh` se
-   pide aparte cuando el usuario quiera buscar en él.)
+1. User: "save https://…/report as a source in `lit-clima/`".
+2. Agent: `add_source(uri="https://…/report", subdir="lit-clima/")`.
+3. `add_source` server: in-process markitdown converts the URI to Markdown; writes
+   `00-resources/lit-clima/report.md` with `source_uri`/`converted_at` frontmatter; runs
+   `index_refresh` and returns `{ok, written_to, indexed}`.
+4. The agent confirms the citable path; the source now enters future `search` queries.
+5. (Conversion with no indexing: `convert_document`/`convert_base64` write the `.md` inside the
+   vault and return **only the 5-key summary** — never the body; `index_refresh` is
+   requested separately when the user wants to search in it.)
 
-## 5. Journey (d) — primer arranque con wizard (mecánica heredada, canal sustituido 2026-11-19)
+## 5. Journey (d) — first start with the wizard (inherited mechanics, channel replaced 2026-11-19)
 
-> **Estado:** el canal y la TUI de este journey quedaron **sustituidos el 2026-11-19** por el
-> journey destino de abajo (ADR-014 `Accepted`); la mecánica de las 8 fases F1-F8 del install
-> sigue vigente por debajo. **Nota 2026-12-07:** F1–F8 quedan retiradas de la nomenclatura viva
-> (etapas I/U/C/D/R, Enmienda 2026-12-07 — ver journey v2); este bloque se conserva como historia.
+> **Status:** the channel and TUI of this journey were **replaced on 2026-11-19** by the
+> target journey below (ADR-014 `Accepted`); the mechanics of the 8 F1-F8 install phases
+> remain in force below. **Note 2026-12-07:** F1–F8 are retired from the live nomenclature
+> (stages I/U/C/D/R, Amendment 2026-12-07 — see journey v2); this block is preserved as history.
 
-1. **Paso 1 — instalar el binario (heredado):** `cargo binstall tepochcalli` (canal de
-   ADR-013, sustituido por ADR-014). El usuario ve a binstall resolver el crate en crates.io, descargar el asset de la
-   release y dejarlo en `~/.cargo/bin/tepochcalli`; **no ejecuta ningún `.sh`** y no compila si
-   hay asset para su target (`x86_64`/`aarch64` Linux GNU, `x86_64`/`aarch64` macOS, `x86_64`
-   Windows MSVC). Requisito del host: `cargo` + `cargo-binstall`
-   (`cargo install cargo-binstall --locked`). Fallback sin toolchain:
-   `curl -L https://github.com/Fisherk2/…/install.sh | sh` (o `install.ps1`), inspeccionando el
-   script antes de ejecutarlo.
-2. **Paso 2 — configurar el vault:** `tepochcalli install --vault <ruta>`. Son dos comandos
-   porque **binstall no reenvía flags al binario**: `--vault`, `--offline` y `--skip-model` van
-   aquí, no en el `cargo binstall`. El usuario veía la TUI line-based (`dialoguer`, luego
-   `ratatui`+`crossterm` con el menú H5 entre 2026-11-19 y 2026-12-01, de nuevo `dialoguer` desde
-   el journey v2; sin TTY con `--non-interactive`): detección de prereqs F1 (SO/arch, RAM ≥ 8 GB, disco ≥ 4 GB;
-   Obsidian y OpenCode V2 solo se detectan, no se instalan) → F2 elige/crea el
-   directorio del vault (reutiliza si existe, nunca borra).
-3. F3 copia el payload `obsidian-workspace/` **embebido en la misma rueda** de `uvx`
-   (`[tool.maturin] data = "wheel-data"`, §Enmienda 2026-12-01): **regla one-version** sin
-   descargar `tar.gz`/sidecar de Releases (`--payload-url` queda solo como compatibilidad
-   con releases antiguas), con merge sin sobreescribir
-   (lo existente queda intacto y se anota), sin tocar `.obsidian/`; crea `00-resources/`
-   con 2 placeholders (1 `.md` + 1 `.pdf` válido) y escribe `.install-intent`.
-4. F4 bootstrap de `uv` en `.tepochcalli/bin/` (SHA-256 verificado, sin scripts remotos)
-   → F5 `uv venv` + `uv sync --frozen` en `.tepochcalli/venv/` → F6 menú
-   "Embedding provider" (5 salidas, sin modelo preseleccionado: el usuario teclea un ID de HF
-   o elige API; cada fila con
-   💾/🧠/🎮 y etiqueta `medido`/`estimado`/`declarado` + badges; gate test-embed con
-   RSS pico medido) → F7 escribe `index-meta.json` con `model`/`dims` **sin indexar**
-   (el harness construye el índice con `index_refresh`; 2.ª corrida ⇒ `INDEX_EMPTY` se
-   resuelve con un refresh idempotente) → F8 merge conservador de `mcp.servers`
-   (staging atómico, comando portable por SO, sin registrar `markitdown`) + verificación
-   estructural en Rust, sin arrancar Python.
-5. Fin: "abre Obsidian en `<ruta>`, ejecuta `opencode`, prueba /rubric". El usuario NO
-   instaló Python/Node ni tecleó comandos de dependencias.
-6. Smoke: usuario añade una nota a `00-resources/` → journey (b) funciona.
+1. **Step 1 — install the binary (inherited):** `cargo binstall tepochcalli` (channel of
+   ADR-013, replaced by ADR-014). The user saw binstall resolve the crate on crates.io, download the
+   release asset and leave it in `~/.cargo/bin/tepochcalli`; **it runs no `.sh`** and does not compile if
+   there is an asset for their target (`x86_64`/`aarch64` Linux GNU, `x86_64`/`aarch64` macOS, `x86_64`
+   Windows MSVC). Host requirement: `cargo` + `cargo-binstall`
+   (`cargo install cargo-binstall --locked`). Fallback with no toolchain:
+   `curl -L https://github.com/Fisherk2/…/install.sh | sh` (or `install.ps1`), inspecting the
+   script before running it.
+2. **Step 2 — configure the vault:** `tepochcalli install --vault <path>`. There are two commands
+   because **binstall does not forward flags to the binary**: `--vault`, `--offline` and `--skip-model` go
+   here, not into the `cargo binstall`. The user saw the line-based TUI (`dialoguer`, then
+   `ratatui`+`crossterm` with the H5 menu between 2026-11-19 and 2026-12-01, `dialoguer` again from
+   journey v2; no TTY with `--non-interactive`): F1 prereq detection (OS/arch, RAM ≥ 8 GB, disk ≥ 4 GB;
+   Obsidian and OpenCode V2 are only detected, not installed) → F2 chooses/creates the
+   vault directory (reuses it if it exists, never deletes).
+3. F3 copies the payload `obsidian-workspace/` **embedded in the same `uvx` wheel**
+   (`[tool.maturin] data = "wheel-data"`, §Amendment 2026-12-01): **one-version rule** with no
+   download of the Releases `tar.gz`/sidecar (`--payload-url` remains only as compatibility
+   with old releases), with a merge that does not overwrite
+   (what exists stays intact and is noted), without touching `.obsidian/`; creates `00-resources/`
+   with 2 placeholders (1 valid `.md` + 1 `.pdf`) and writes `.install-intent`.
+4. F4 `uv` bootstrap in `.tepochcalli/bin/` (SHA-256 verified, no remote scripts)
+   → F5 `uv venv` + `uv sync --frozen` in `.tepochcalli/venv/` → F6 "Embedding provider" menu
+   (5 exits, no preselected model: the user types an HF ID
+   or chooses an API; each row with
+   💾/🧠/🎮 and a `measured`/`estimated`/`declared` label + badges; test-embed gate with
+   measured peak RSS) → F7 writes `index-meta.json` with `model`/`dims` **without indexing**
+   (the harness builds the index with `index_refresh`; 2nd run ⇒ `INDEX_EMPTY` is
+   resolved with an idempotent refresh) → F8 conservative merge of `mcp.servers`
+   (atomic staging, per-OS portable command, with no `markitdown` registration) + structural
+   verification in Rust, without starting Python.
+5. End: "open Obsidian at `<path>`, run `opencode`, try /rubric". The user did NOT
+   install Python/Node or type dependency commands.
+6. Smoke: the user adds a note to `00-resources/` → journey (b) works.
 
-**Windows está soportado con verificación pendiente (decisión firmada, 2026-11-13,
-etiqueta `declarado`).** El journey anterior asume Linux o macOS. En el repo existen el target
-`x86_64-pc-windows-msvc` (`dist.toml` y `release.yml`), el `install.ps1`, el layout
-`venv/Scripts/python.exe` (D20) y las ramas `cfg!(windows)` del wizard, pero **nada de ese camino
-se ejecutó nunca en Windows**: ni el instalador, ni el smoke path-5, ni la matriz CI
-(la matriz era ubuntu+macos; `release.yml` no ha corrido — M6). **Consecuencia para el
-usuario:** puede instalarlo en Windows por ese camino, pero nadie ha verificado que funcione; si
-falla, no hay soporte comprometido.
-La coletilla «verificación pendiente» cae con un smoke path-5 (`--non-interactive --skip-model`)
-ejecutado en un runner `windows-latest` sobre una release real, el layout `Scripts/` verificado en
-el vault instalado, la evidencia archivada y una fila de Windows en la matriz CI. Detalle:
-[docs/TRD.md](TRD.md) §2 y [docs/TECH_DEBT.md](TECH_DEBT.md) §D-b.
+**Windows is supported with verification pending (signed decision, 2026-11-13,
+`declared` label).** The preceding journey assumes Linux or macOS. In the repo there exist the target
+`x86_64-pc-windows-msvc` (`dist.toml` and `release.yml`), `install.ps1`, the
+`venv/Scripts/python.exe` layout (D20) and the wizard's `cfg!(windows)` branches, but **none of that path
+was ever run on Windows**: neither the installer, nor the path-5 smoke, nor the CI matrix
+(the matrix was ubuntu+macos; `release.yml` has never run — M6). **Consequence for the
+user:** you can install it on Windows by that path, but nobody has verified that it works; if it
+fails, no support is committed.
+The "verification pending" caveat drops with a path-5 smoke (`--non-interactive --skip-model`)
+run on a `windows-latest` runner over a real release, the `Scripts/` layout verified in the
+installed vault, the archived evidence and a Windows row in the CI matrix. Detail:
+[docs/TRD.md](TRD.md) §2 and [docs/TECH_DEBT.md](TECH_DEBT.md) §D-b.
 
-Flags: `--offline` (re-instalación con cachés; sin red), `--skip-model` = salida
-"Configurar después" del menú de embedder (ADR-007 D7.1-5): el vault se instala completo, la
-indexación inicial se omite y el RAG queda en estado `degraded`;
-`search`/`index_refresh`/`add_source` devuelven `E_NO_EMBEDDER` con `fix_hint`, y `rag_status()`
-reporta `degraded` con la solución; re-entrada vía `tepochcalli config embedder` (flujo D8.4).
+Flags: `--offline` (re-installation with caches; no network), `--skip-model` = the embedder menu's
+"Configure later" exit (ADR-007 D7.1-5): the vault is fully installed, the
+initial indexing is skipped and the RAG is left in `degraded` state;
+`search`/`index_refresh`/`add_source` return `E_NO_EMBEDDER` with `fix_hint`, and `rag_status()`
+reports `degraded` with the remedy; re-entry via `uvx tepochcalli config embedder` (D8.4 flow).
 
-### Journey destino de 2026-11-19 (Phase 6.5 completada — mecánica vigente, interfaz sustituida el 2026-12-01)
+### Target journey of 2026-11-19 (Phase 6.5 completed — mechanics in force, interface replaced on 2026-12-01)
 
-> **Estado:** este bloque queda como **histórico-vigente**: la mecánica (gating H5 por versión,
-> H6-H11, fases F1-F8, códigos de salida) sigue siendo el estado del wizard; su capa de
-> **interfaz** —TUI full-screen con botones, `ratatui`/`crossterm` y cancelación «desde la
-> pantalla»— quedó **sustituida el 2026-12-01** por el journey v2 (wizard CLI de consola)
-> de abajo, como se hizo con el journey (d).
+> **Status:** this block remains as **current-historical**: the mechanics (H5 gating by version,
+> H6-H11, F1-F8 phases, exit codes) remain the wizard's state; its **interface** layer
+> —full-screen TUI with buttons, `ratatui`/`crossterm` and cancellation "from the
+> screen"— was **replaced on 2026-12-01** by journey v2 (console CLI wizard)
+> below, as was done with journey (d).
 
-Requisito: [docs/BACKLOG.md §"Wizard de instalación: flujo destino"](BACKLOG.md) (H5-H11); diseño:
-[../specs/spec-installer-wizard.md](../specs/spec-installer-wizard.md) §Enmienda 2026-11-18 —
-flujo destino (Accepted 2026-11-19) y [ADR-014](adr/adr-014-distribucion-uvx-pypi.md) /
-[adr-015](adr/adr-015-dispositivo-inferencia-wizard.md) (**Accepted 2026-11-19**). Este journey
-**sigue siendo** el estado vigente de la **mecánica** del wizard; el journey (d) describe la
-instalación que vive por debajo, y el journey v2 de abajo reemplaza solo la capa de interfaz.
+Requirement: [docs/BACKLOG.md §"Wizard de instalación: flujo destino"](BACKLOG.md) (H5-H11); design:
+[../specs/spec-installer-historial.md](../specs/spec-installer-historial.md) §Amendment 2026-11-18 —
+target flow (Accepted 2026-11-19) and [ADR-014](adr/adr-014-distribucion-uvx-pypi.md) /
+[adr-015](adr/adr-015-dispositivo-inferencia-wizard.md) (**Accepted 2026-11-19**). This journey
+**remains** the current state of the wizard's **mechanics**; journey (d) describes the
+installation living below it, and journey v2 below replaces only the interface layer.
 
-1. **Arranque:** `uvx tepochcalli` — un solo comando, sin binario del proyecto en PATH y sin
-   descargas en runtime (canal único, ADR-014 Accepted). Refresco: `uvx --refresh tepochcalli`.
-2. **Menú con botones según la versión (H5; interfaz de entonces: TUI full-screen, hoy prompt de
-   consola con el mismo gating — ver journey v2):** cabecera con la versión del
-   wizard, la instalada (leída de `.tepochcalli/pyproject.toml`) y el estado del embedder — API
-   key externa o modelo local en `.tepochcalli/models/`, o `sin configurar`; verificado en TTY
-   real con `Tepochcalli 0.1.0 · instalada: — · embedder: sin configurar`. Los **5 botones** son
-   🔵Install · 🟢Update · 🟣Change Embedder · 🔴Desinstall · 🟠Exit, y todo bloqueo es un botón
-   deshabilitado con razón visible:
-   * **no instalado** → único disponible 🔵Install (🟢Update, 🟣Change Embedder, 🔴Desinstall
-     deshabilitados);
-   * **instalada == wizard** → deshabilitados 🟢Update y 🔵Install;
-   * **instalada < wizard** → deshabilitado 🔵Install;
-   * **instalada > wizard** → todos deshabilitados **salvo 🟠Exit**, con el comando exacto a
-     copiar para refrescar la caché de `uvx`: `uvx --refresh tepochcalli`.
-3. **🔵 Install (H6):** confirma qué y dónde (incluido el runtime `.tepochcalli/` con `cocoindex`
-   y `markitdown`) → fase del embedder con extracción de requisitos y detección de hardware →
-   barra de progreso.
-4. **🟢 Update (H7):** sobrescribe `.opencode/` y `.tepochcalli/` y **advierte** que también se
-   pisarán `.gitignore`, `opencode.json` y `AGENTS.md`; **staging atómico antes de escribir**
-   ([ADR-022](adr/adr-022-instalacion-staging-atomico.md), Accepted 2026-12-04; sustituye el backup
-   obligatorio de la excepción del dueño 2026-11-18); muestra el directorio
-   objetivo y progresa.
-5. **🔴 Remove (H8):** remueve `.opencode/`, `.tepochcalli/` y `opencode.json` — nada más —
-   tras advertencia y confirmación, dejando `AGENTS.md` y `00-resources/` intactos (medido:
-   1,44 s con el backup antiguo; sin copia previa tras ADR-022, pendiente de re-medición).
-6. **🟣 Change Embedder (H9):** catálogo **sugerido** de `presets.toml` (filas sin preselección,
-   p. ej. `paraphrase-multilingual-MiniLM-L12-v2` o `BAAI/bge-m3`) e ID libre de
-   HuggingFace con gate `test-embed` y `HF_TOKEN` opcional; requisitos 💾/🧠/🎮 etiquetados
-   `declarado`/`estimado`/`medido` antes de elegir; badge `no recomendado` es **advertencia, nunca
-   bloqueo**; **device explícito** `cpu` (preseleccionado) / `cuda`/`cuda:N` — GPU sin sonda ⇒ botón
-   deshabilitado con la razón `GPU no detectada`; forzarlo solo advierte con procedencia `medido`
-   (autoselección en runtime: rechazada). La re-entrada `tepochcalli config embedder` **preserva**
-   el device existente como preselección ([ADR-015](adr/adr-015-dispositivo-inferencia-wizard.md) Accepted 2026-11-19). **Verificación e2e de este journey: no ejecutada** (exige descargar ~470 MB y reindexar); se cubre con integración de fakes (`e2e_swap`, `int_ui_menu`) — ver [WORKFLOW.md](WORKFLOW.md) §Phase 6.5.
-7. **🟠 Exit (H10):** sale sin materializar ni modificar nada.
-8. **Cierre (H11):** tras cualquier opción salvo Exit, cualquier tecla confirma y el mensaje de
-   agradecimiento despide el instalador.
+1. **Startup:** `uvx tepochcalli` — a single command, with no project binary in PATH and no
+   runtime downloads (single channel, ADR-014 Accepted). Refresh: `uvx --refresh tepochcalli`.
+2. **Menu with buttons according to the version (H5; interface of the time: full-screen TUI, today a console prompt
+   with the same gating — see journey v2):** header with the wizard's version, the
+   installed one (read from `.tepochcalli/pyproject.toml`) and the embedder status — external API
+   key or local model in `.tepochcalli/models/`, or `not configured`; verified on a real TTY
+   with `Tepochcalli 0.1.0 · installed: — · embedder: not configured`. The **5 buttons** are
+   🔵Install · 🟢Update · 🟣Change Embedder · 🔴Desinstall · 🟠Exit, and every block is a
+   disabled button with a visible reason:
+   * **not installed** → the only available one is 🔵Install (🟢Update, 🟣Change Embedder, 🔴Desinstall
+     disabled);
+   * **installed == wizard** → 🟢Update and 🔵Install disabled;
+   * **installed < wizard** → 🔵Install disabled;
+   * **installed > wizard** → all disabled **except 🟠Exit**, with the exact command to
+     copy in order to refresh the `uvx` cache: `uvx --refresh tepochcalli`.
+3. **🔵 Install (H6):** confirms what and where (including the `.tepochcalli/` runtime with `cocoindex`
+   and `markitdown`) → embedder phase with requirements extraction and hardware detection →
+   progress bar.
+4. **🟢 Update (H7):** overwrites `.opencode/` and `.tepochcalli/` and **warns** that it will also overwrite
+   `.gitignore`, `opencode.json` and `AGENTS.md`; **atomic staging before writing**
+   ([ADR-022](adr/adr-022-instalacion-staging-atomico.md), Accepted 2026-12-04; it replaces the
+   mandatory backup of the owner's 2026-11-18 exception); shows the target
+   directory and progresses.
+5. **🔴 Remove (H8):** removes `.opencode/`, `.tepochcalli/` and `opencode.json` — nothing else —
+   after warning and confirmation, leaving `AGENTS.md` and `00-resources/` intact (measured:
+   1,44 s with the old backup; with no prior copy after ADR-022, pending re-measurement).
+6. **🟣 Change Embedder (H9):** **suggested** catalog from `presets.toml` (rows with no preselection,
+   e.g. `paraphrase-multilingual-MiniLM-L12-v2` or `BAAI/bge-m3`) and free ID from
+   HuggingFace with `test-embed` gate and optional `HF_TOKEN`; 💾/🧠/🎮 requirements labelled
+   `declared`/`estimated`/`measured` before choosing; a `not recommended` badge is a **warning, never a
+   block**; **explicit device** `cpu` (preselected) / `cuda`/`cuda:N` — GPU with no probe ⇒ button
+   disabled with the `GPU not detected` reason; forcing it only warns with `measured`
+   provenance (runtime auto-selection: rejected). Re-entry via `uvx tepochcalli config embedder` **preserves**
+   the existing device as the preselection ([ADR-015](adr/adr-015-dispositivo-inferencia-wizard.md) Accepted 2026-11-19). **e2e verification of this journey: not run** (it requires downloading ~470 MB and rebuilding the index); covered with fake integration (`e2e_swap`, `int_ui_menu`) — see [WORKFLOW.md](WORKFLOW.md) §Phase 6.5.
+7. **🟠 Exit (H10):** exits without materializing or modifying anything.
+8. **Close (H11):** after any option except Exit, any key confirms and the thank-you
+   message dismisses the installer.
 
-### Journey destino v2 (2026-12-01 — wizard CLI de consola)
+### Target journey v2 (2026-12-01 — console CLI wizard)
 
-> **Estado:** reemplaza al bloque de arriba **solo en la capa de interfaz**. Diseño:
-> [ADR-019](adr/adr-019-asistente-cli-consola.md) (interfaz), [ADR-020](adr/adr-020-catalogo-embedders-sin-default.md)
-> (embedders) y [ADR-021](adr/adr-021-config-tepochcalli-toml.md) (config) — los tres
-> **Accepted 2026-12-01**. Pantallas V-01…V-19 (norma visual):
-> [wizard-cli-vistas.md](backlog/wizard-cli-vistas.md) · historias formales:
+> **Status:** it replaces the block above **only in the interface layer**. Design:
+> [ADR-019](adr/adr-019-asistente-cli-consola.md) (interface), [ADR-020](adr/adr-020-catalogo-embedders-sin-default.md)
+> (embedders) and [ADR-021](adr/adr-021-config-tepochcalli-toml.md) (config) — all three
+> **Accepted 2026-12-01**. Screens V-01…V-19 (visual standard):
+> [wizard-cli-vistas.md](backlog/wizard-cli-vistas.md) · formal stories:
 > [wizard-cli-flujo-consola.md](backlog/wizard-cli-flujo-consola.md).
 >
-> **Enmienda 2026-12-07 (Accepted 2026-12-07 — ADR-023/ADR-024):** las 8 fases F1–F8 quedan **RETIRADAS de
-> la nomenclatura viva** por la Enmienda 2026-12-07 (etapas I/U/C/D/R de
-> [wizard-etapas-instalacion.md](backlog/wizard-etapas-instalacion.md) §6); los bloques Accepted
-> 2026-11-xx se conservan como historia.
+> **Amendment 2026-12-07 (Accepted 2026-12-07 — ADR-023/ADR-024):** the 8 F1–F8 phases are **RETIRED from
+> the live nomenclature** by the 2026-12-07 Amendment (stages I/U/C/D/R of
+> [wizard-etapas-instalacion.md](backlog/wizard-etapas-instalacion.md) §6); the Accepted 2026-11-xx
+> blocks are preserved as history.
 
-1. **Motor de interfaz:** `dialoguer 0.12` + `indicatif` (nueva, **autorizada por el dueño el
-   2026-12-01**) sustituyen a `ratatui 0.30`/`crossterm 0.29` (**retiro completado en S7**). `libc`/`signal-hook` se
-   quedan (SIGINT + `killpg`). Render en **bloques secuenciales con limpieza entre pantallas**
-   (enmienda 2026-12-04 de [ADR-019](adr/adr-019-asistente-cli-consola.md)): `\x1b[H\x1b[2J\x1b[3J`
-   sobre la misma terminal, sin alternate-screen ni `wait_key`; no-op en pipe
-   (`NO_COLOR` gatea solo el color, no el borrado — F5, 2026-12-10).
-2. **Arranque:** `uvx tepochcalli` (canal único, ADR-014). Menú principal como prompt de
-   consola: V-01 (sin instalar) · V-02 (versión antigua) · V-03 (versión actual) · V-04 (versión
-   futura, con el comando exacto `uvx --refresh tepochcalli` o `uvx tepochcalli@latest`). El
-   gating H5 sobrevive íntegro: todo bloqueo es opción deshabilitada con razón visible.
-3. **Acciones (5):** 🔵 Install · 🟢 Update · 🟣 Change Embedder · 🔴 Remove · 🟠 Exit.
-   Subcomando canónico `tepochcalli remove` (primera release **target declarada** `0.1.0-beta.7`,
-   no publicada); `uninstall`/`desinstall` quedan como alias deprecados que **nombran `remove`** en
-   su aviso y **caducan en `0.1.0` estable** (ADR-019 §4.5).
-4. **Flujos (grafo vigente — copia de las vistas 2026-12-07, con V-19):**
-   * 🔵 Install: V-14 -> V-11/12 -> V-05 -> V-15 -> V-19 -> V-15 -> V-17 — **etapas I1–I5 corren
-     en V-15/V-19** (V-19 es la puerta de I4).
-   * 🟣 Change Embedder (cambiar modelo): V-07 -> V-10 -> V-11/12 -> V-05 -> V-13 -> V-17 — C1–C3.
-   * 🟣 Change Embedder (borrar modelo): V-07 -> V-05 -> V-09 -> V-17 — D1–D3.
-   * 🟣 Change Embedder (cambiar ejecución): V-07 -> V-08 -> V-17 — sin etapas de payload/venv.
-   * 🟢 Update: V-05 -> V-06 -> V-19 -> V-06 -> V-17 — U1–U5 (V-19 puerta de U4; backup U1, D-017).
-   * 🔴 Remove: V-05 -> V-16 -> V-17 — R1–R4; borra `.opencode/`, `.tepochcalli/`, `opencode.json`
-     y `MODEL_DIR`, deja `AGENTS.md`, `00-resources/`, `.obsidian/` y las notas del usuario.
-5. **Ctrl+C (regla congelada):** en prompt (menú, confirmación, selección) aborta con **exit 41**
-   (`UserAborted`) **sin rollback** — nada escrito todavía; durante una fase que escribe o
-   descarga dispara el **rollback V-18**: **aviso antes de compensar + salida forzada posible**
-   (segundo SIGINT/Esc, `EXIT=130`), que puede dejar restos; «sin restos» y ≤15 s solo si la
-   compensación se completa; si tarda, el log explica el porqué; al terminar regresa al menú
-   principal (enmienda 2026-12-02 de ADR-019).
-6. **Config (ADR-021 Accepted 2026-12-01):** `.tepochcalli/tepochcalli.toml` en la raíz del runtime — la
-   carpeta `.tepochcalli/config/` desaparece; `api_key` en claro con permisos `600` y gitignore
-   **por fichero** (el staging de la rueda es `git ls-files -z -- obsidian-workspace`: lo no
-   ignorado viajaría a PyPI). Modelo en `MODEL_DIR` (default `.tepochcalli/models`, D-015) vía
-   subprocess `uvx --from "huggingface_hub==1.33.0" hf download` (D-016, ADR-023 Accepted 2026-12-07; era
-   `huggingface_hub` 1.33.0 en proceso).
-7. **Embedders (ADR-020 Accepted 2026-12-01):** **sin default de modelo** — catálogo sugerido + ID libre de
-   HuggingFace saneado a modelos con etiquetas de embedding; gate `test-embed`; `--skip-model`
-   sigue mapeando a `degraded` con `fix_hint` en runtime. Progreso honesto: `%` **solo** con
-   total real obtenido del `dry_run`; en otro caso, contadores de bytes/entradas sin porcentaje.
+1. **Interface engine:** `dialoguer 0.12` + `indicatif` (new, **authorized by the owner on
+   2026-12-01**) replace `ratatui 0.30`/`crossterm 0.29` (**retirement completed in S7**). `libc`/`signal-hook` stay
+   (SIGINT + `killpg`). Rendering in **sequential blocks with cleanup between screens**
+   (2026-12-04 amendment of [ADR-019](adr/adr-019-asistente-cli-consola.md)): `\x1b[H\x1b[2J\x1b[3J`
+   on the same terminal, with no alternate-screen or `wait_key`; no-op on a pipe
+   (`NO_COLOR` gates only the colour, not the erase — F5, 2026-12-10).
+2. **Startup:** `uvx tepochcalli` (single channel, ADR-014). Main menu as a console prompt:
+   V-01 (not installed) · V-02 (old version) · V-03 (current version) · V-04 (future
+   version, with the exact command `uvx --refresh tepochcalli` or `uvx tepochcalli@latest`). The
+   H5 gating survives intact: every block is a disabled option with a visible reason.
+3. **Actions (5):** 🔵 Install · 🟢 Update · 🟣 Change Embedder · 🔴 Remove · 🟠 Exit.
+   Canonical subcommand `uvx tepochcalli remove` (first **declared target** release `0.1.0-beta.7`,
+   not published); `uninstall`/`desinstall` remain as deprecated aliases that **name `remove`** in
+   their notice and **expire in stable `0.1.0`** (ADR-019 §4.5).
+4. **Flows (current graph — copy of the 2026-12-07 views, with V-19):**
+   * 🔵 Install: V-14 -> V-11/12 -> V-05 -> V-15 -> V-19 -> V-15 -> V-17 — **stages I1–I5 run
+     in V-15/V-19** (V-19 is the gate of I4).
+   * 🟣 Change Embedder (change model): V-07 -> V-10 -> V-11/12 -> V-05 -> V-13 -> V-17 — C1–C3.
+   * 🟣 Change Embedder (delete model): V-07 -> V-05 -> V-09 -> V-17 — D1–D3.
+   * 🟣 Change Embedder (change execution): V-07 -> V-08 -> V-17 — no payload/venv stages.
+   * 🟢 Update: V-05 -> V-06 -> V-19 -> V-06 -> V-17 — U1–U5 (V-19 gate of U4; U1 backup, D-017).
+   * 🔴 Remove: V-05 -> V-16 -> V-17 — R1–R4; deletes `.opencode/`, `.tepochcalli/`, `opencode.json`
+     and `MODEL_DIR`, leaves `AGENTS.md`, `00-resources/`, `.obsidian/` and the user's notes.
+5. **Ctrl+C (frozen rule):** at a prompt (menu, confirmation, selection) it aborts with **exit 41**
+   (`UserAborted`) **with no rollback** — nothing written yet; during a phase that writes or
+   downloads it triggers the **V-18 rollback**: **warning before compensating + forced exit possible**
+   (second SIGINT/Esc, `EXIT=130`), which may leave remnants; "no remnants" and ≤15 s only if
+   the compensation completes; if it takes longer, the log explains why; on finishing it returns to the main
+   menu (2026-12-02 amendment of ADR-019).
+6. **Config (ADR-021 Accepted 2026-12-01):** `.tepochcalli/tepochcalli.toml` at the runtime root — the
+   `.tepochcalli/config/` folder disappears; plaintext `api_key` with `600` permissions and **per-file** gitignore
+   (the wheel staging is `git ls-files -z -- obsidian-workspace`: whatever is not
+   ignored would travel to PyPI). Model in `MODEL_DIR` (default `.tepochcalli/models`, D-015) via
+   subprocess `uvx --from "huggingface_hub==2.7.0" hf download` (D-016, ADR-023 Accepted 2026-12-07; formerly
+   in-process `huggingface_hub` 1.33.0).
+7. **Embedders (ADR-020 Accepted 2026-12-01):** **no default model** — suggested catalog + free ID from
+   HuggingFace sanitized to models with embedding tags; `test-embed` gate; `--skip-model`
+   continues to map to `degraded` with `fix_hint` at runtime. Honest progress: `%` **only** with a
+   real total obtained from the `dry_run`; otherwise, byte/entry counters with no percentage.
 
-#### Tabla V↔Etapas (19 pantallas; Enmienda 2026-12-07, Accepted 2026-12-07)
+#### V↔Stages table (19 screens; Amendment 2026-12-07, Accepted 2026-12-07)
 
-| V | Pantalla | Acción disparadora | Etapa(s) (I1–I5…) | Resultado visible | Camino de cancelación |
+| V | Screen | Triggering action | Stage(s) (I1–I5…) | Visible result | Cancellation path |
 | --- | --- | --- | --- | --- | --- |
-| V-01 | Menú principal (sin instalar) | `uvx tepochcalli` | ninguna (lee estado) | solo 🔵 Install hábil; 🟢🟣🔴 bloqueadas con razón | Ctrl+C → exit 41 |
-| V-02 | Menú (versión antigua) | arranque con install previa | ninguna | 🟢 Update hábil con la versión del wizard; 🔵 bloqueada | Ctrl+C → exit 41 |
-| V-03 | Menú (versión actual) | arranque | ninguna | 🔵🟢 bloqueadas con razón; 🟣🔴 hábiles | Ctrl+C → exit 41 |
-| V-04 | Menú (versión futura) | arranque | ninguna | comando exacto para refrescar `uvx`; 🔵 bloqueada; 🟢 no bloqueada (permite bajar de versión) | Ctrl+C → exit 41 |
-| V-05 | Confirmación | toda acción que escribe (🔵🟢🔴, 🟣 cambiar o borrar modelo) | preflight de red antes del primer escrito (sin red ⇒ exit 20-22) | resumen de cambios; «No» regresa al menú | «No» → menú; Ctrl+C → exit 41 sin rollback |
-| V-06 | Update en curso | «Sí» en V-05 (🟢) | U1–U5 con V-19 como puerta de U4/U5: U1 backup `.tepochcalli-backup-<UTC>/` + `tepochcalli.toml`/`opencode.json`; alcance = solo los 3 gestionados, `MODEL_DIR` intacto (D-017; histórico: staging atómico ADR-022 sobre 5 rutas) | barra + cronómetro + trail (D-018) | Ctrl+C → V-18 (P2: conserva el modelo) |
-| V-07 | 🟣 Change Embedder | elegir 🟣 | ninguna (lectura en forma `rag_status`) | modelo, peso, ID HF, ejecución, RAM/VRAM/CPU, Recomendable ✅/⚠️/⛔ | Cancelar → menú; Ctrl+C → exit 41 |
-| V-08 | Cambiar ejecución | «Cambiar modo de ejecución» en V-07 (requiere modelo local) | ninguna: persiste `[embedding].device` en `.tepochcalli/tepochcalli.toml` — no toca payload ni venv ni `MODEL_DIR` (mismo modelo y dims: el índice sigue válido) | elección CPU/CUDA persistida | Cancelar → V-07; Ctrl+C → exit 41 |
-| V-09 | Borrar modelo en curso | «Sí» en V-05 tras «Eliminar Modelo Local» | D1 List models (badge `delete`) → D2 Delete model → D3 Clear config | borra el snapshot de `MODEL_DIR`; limpia las variables del TOML; embedder queda `degraded` con `fix_hint` | Ctrl+C → V-18 |
-| V-10 | Cambiar modelo (CPU/CUDA/API Key) | «Cambiar Modelo» en V-07 | ninguna (subselección del embedder: insumos de C2/C3 o I2/I3) | selector a tres vías, bloqueos con razón | Cancelar → menú; Ctrl+C → exit 41 |
-| V-11 | ID de modelo HuggingFace | elegir CPU/CUDA en V-10 (🟣) o en V-14 (🔵) | captura insumo de C2 (🟣) / I2 (🔵) | input de una línea saneado: solo IDs con etiquetas de embedding en HF | Cancelar → menú; Ctrl+C → exit 41 |
-| V-12 | API key | elegir API Key en V-10 (🟣) o en V-14 (🔵) | captura insumo de C3 (🟣) / I3 (🔵) | ID del modelo + secret (input oculto); clave al toml con `600` | Cancelar → menú; Ctrl+C → exit 41 |
-| V-13 | Descarga del modelo en curso | «Sí» en V-05 (🟣 cambiar modelo) | C1 List models (badge `update`/`install`) → C2 Download model (`hf download` al HEAD o id nuevo, acumulación sin auto-GC) → C3 Write config; **el re-index NO es del wizard** (D-019) | `%` solo con total real del `--dry-run`; velocidad; trail | Ctrl+C → V-18 (`killpg` corta la descarga; P2: purga solo parciales) |
-| V-14 | Install — hardware y ejecución | elegir 🔵 | ninguna (prepara I2/I3) | listado de ficheros del payload + RAM/VRAM/CPU detectados | Cancelar → menú; Ctrl+C → exit 41 |
-| V-15 | Install en curso | «Sí» en V-05 (🔵) | **I1–I3 e I5 aquí; I4 tras V-19** — I1 Copy workspace (merge, F8-merge `mcp.servers` dentro) → I2 Download model → I3 Write config → I4 Create venv → I5 Install dependencies (gate `test-embed` + `index-meta.json` con `revision` + verificación cierran I5) | progreso por etapa + cronómetro + trail | Ctrl+C → V-18 (P2: conserva el snapshot completo) |
-| V-16 | Remove en curso | «Sí» en V-05 (🔴) | R1 List models (badge `delete`) → R2 Remove harness → R3 Remove models (`MODEL_DIR`) → R4 Remove runtime (`.tepochcalli/`) | borra `.opencode/`, `.tepochcalli/`, `opencode.json` y `MODEL_DIR`; deja `AGENTS.md` y `00-resources/` | Ctrl+C → V-18 (P6: sin restore, queda staging; menú ofrece `Finish removal`) |
-| V-17 | Resumen final | fin de cualquier acción | ninguna | ficheros modificados + «Gracias por usar Tepochcalli»; en 🟣 avisa «índice obsoleto hasta `index_refresh`» y lista `MODEL_DIR` (nombre, directorio, peso GB); en 🟢 nombra el backup; «Salir / Ir al menú» | — (operación ya cerrada) |
-| V-18 | Rollback de cancelación | Esc/Ctrl+C o «No» en V-06/V-09/V-13/V-15/V-16/V-19 | descarta el staging de la operación (ADR-022); **conserva el snapshot del modelo** (P2) | «sin restos» y ≤15 s solo si se completa, demora explicada en el trail | aviso antes de compensar + salida forzada posible; al terminar → menú |
-| V-19 | Gestión de dependencias | «Sí» en V-05 (🔵/🟢), tras I3/U3 | puerta de I4 `Create venv` / U4 `Update venv` | listado de dependencias a descargar; aviso de que el `.venv` queda en `.tepochcalli/`; «No» o Esc ⇒ V-18 conservando el modelo (P2); sin TTY ⇒ sí implícito con WARN (P3) | «No»/Esc/Ctrl+C → V-18 |
+| V-01 | Main menu (not installed) | `uvx tepochcalli` | none (reads state) | only 🔵 Install enabled; 🟢🟣🔴 blocked with reason | Ctrl+C → exit 41 |
+| V-02 | Menu (old version) | startup with a prior installation | none | 🟢 Update enabled with the wizard's version; 🔵 blocked | Ctrl+C → exit 41 |
+| V-03 | Menu (current version) | startup | none | 🔵🟢 blocked with reason; 🟣🔴 enabled | Ctrl+C → exit 41 |
+| V-04 | Menu (future version) | startup | none | exact command to refresh `uvx`; 🔵 blocked; 🟢 not blocked (allows downgrading) | Ctrl+C → exit 41 |
+| V-05 | Confirmation | every action that writes (🔵🟢🔴, 🟣 change or delete model) | network preflight before the first write (no network ⇒ exit 20-22) | summary of changes; "No" returns to the menu | "No" → menu; Ctrl+C → exit 41 with no rollback |
+| V-06 | Update in progress | "Yes" in V-05 (🟢) | U1–U5 with V-19 as the gate of U4/U5: U1 backup `.tepochcalli-backup-<UTC>/` + `tepochcalli.toml`/`opencode.json`; scope = only the 3 managed entries, `MODEL_DIR` intact (D-017; historical: ADR-022 atomic staging over 5 paths) | bar + stopwatch + trail (D-018) | Ctrl+C → V-18 (P2: keeps the model) |
+| V-07 | 🟣 Change Embedder | choosing 🟣 | none (read in `rag_status` form) | model, weight, HF ID, execution, RAM/VRAM/CPU, Recommendable ✅/⚠️/⛔ | Cancel → menu; Ctrl+C → exit 41 |
+| V-08 | Change execution | "Change execution mode" in V-07 (requires a local model) | none: persists `[embedding].device` in `.tepochcalli/tepochcalli.toml` — touches neither payload nor venv nor `MODEL_DIR` (same model and dims: the index stays valid) | persisted CPU/CUDA choice | Cancel → V-07; Ctrl+C → exit 41 |
+| V-09 | Delete model in progress | "Yes" in V-05 after "Delete Local Model" | D1 List models (badge `delete`) → D2 Delete model → D3 Clear config | deletes the `MODEL_DIR` snapshot; clears the TOML variables; embedder left `degraded` with `fix_hint` | Ctrl+C → V-18 |
+| V-10 | Change model (CPU/CUDA/API Key) | "Change Model" in V-07 | none (embedder sub-selection: inputs of C2/C3 or I2/I3) | three-way selector, blocks with reason | Cancel → menu; Ctrl+C → exit 41 |
+| V-11 | HuggingFace model ID | choosing CPU/CUDA in V-10 (🟣) or in V-14 (🔵) | captures the input of C2 (🟣) / I2 (🔵) | sanitized one-line input: only IDs with embedding tags on HF | Cancel → menu; Ctrl+C → exit 41 |
+| V-12 | API key | choosing API Key in V-10 (🟣) or in V-14 (🔵) | captures the input of C3 (🟣) / I3 (🔵) | model ID + secret (hidden input); key to the toml with `600` | Cancel → menu; Ctrl+C → exit 41 |
+| V-13 | Model download in progress | "Yes" in V-05 (🟣 change model) | C1 List models (badge `update`/`install`) → C2 Download model (`hf download` to HEAD or new id, accumulation with no auto-GC) → C3 Write config; **re-index is NOT the wizard's** (D-019) | `%` only with a real `--dry-run` total; speed; trail | Ctrl+C → V-18 (`killpg` cuts the download; P2: purges only partials) |
+| V-14 | Install — hardware and execution | choosing 🔵 | none (prepares I2/I3) | listing of payload files + detected RAM/VRAM/CPU | Cancel → menu; Ctrl+C → exit 41 |
+| V-15 | Install in progress | "Yes" in V-05 (🔵) | **I1–I3 and I5 here; I4 after V-19** — I1 Copy workspace (merge, F8-merge of `mcp.servers` inside) → I2 Download model → I3 Write config → I4 Create venv → I5 Install dependencies (`test-embed` gate + `index-meta.json` with `revision` + verification close I5) | per-stage progress + stopwatch + trail | Ctrl+C → V-18 (P2: keeps the complete snapshot) |
+| V-16 | Remove in progress | "Yes" in V-05 (🔴) | R1 List models (badge `delete`) → R2 Remove harness → R3 Remove models (`MODEL_DIR`) → R4 Remove runtime (`.tepochcalli/`) | deletes `.opencode/`, `.tepochcalli/`, `opencode.json` and `MODEL_DIR`; leaves `AGENTS.md` and `00-resources/` | Ctrl+C → V-18 (P6: no restore, staging remains; menu offers `Finish removal`) |
+| V-17 | Final summary | end of any action | none | modified files + "Thanks for using Tepochcalli"; on 🟣 warns "index stale until `index_refresh`" and lists `MODEL_DIR` (name, directory, GB weight); on 🟢 names the backup; "Exit / Go to menu" | — (operation already closed) |
+| V-18 | Cancellation rollback | Esc/Ctrl+C or "No" in V-06/V-09/V-13/V-15/V-16/V-19 | discards the operation staging (ADR-022); **keeps the model snapshot** (P2) | "no remnants" and ≤15 s only if it completes, delay explained in the trail | warning before compensating + forced exit possible; on finishing → menu |
+| V-19 | Dependency management | "Yes" in V-05 (🔵/🟢), after I3/U3 | gate of I4 `Create venv` / U4 `Update venv` | listing of dependencies to download; warning that the `.venv` stays in `.tepochcalli/`; "No" or Esc ⇒ V-18 keeping the model (P2); no TTY ⇒ implicit yes with WARN (P3) | "No"/Esc/Ctrl+C → V-18 |
 
-#### Navegación por acción
+#### Navigation by action
 
 ##### 🔵 Install
 
 ```mermaid
 flowchart LR
-    M["Menú V-01 (sin instalar)"] --> V14["V-14 — hardware y ejecución"]
-    V14 --> V11["V-11 — ID modelo HF"]
+    M["Menu V-01 (not installed)"] --> V14["V-14 — hardware and execution"]
+    V14 --> V11["V-11 — HF model ID"]
     V14 --> V12["V-12 — API key"]
-    V11 --> V05["V-05 — confirmación"]
+    V11 --> V05["V-05 — confirmation"]
     V12 --> V05
-    V05 -->|"Sí"| V15["V-15 — I1→I3, reanuda en I4"]
-    V15 -->|"tras I3"| V19["V-19 — puerta de dependencias"]
-    V19 -->|"Sí · I4-I5"| V15
-    V19 -->|"No o Esc"| V18["V-18 — avisa y permite salida forzada"]
+    V05 -->|"Yes"| V15["V-15 — I1→I3, resumes at I4"]
+    V15 -->|"after I3"| V19["V-19 — dependency gate"]
+    V19 -->|"Yes · I4-I5"| V15
+    V19 -->|"No or Esc"| V18["V-18 — warns and allows forced exit"]
     V05 -->|"No"| M
-    V15 --> V17["V-17 — resumen"]
-    V15 -->|"Ctrl+C a mitad"| V18
+    V15 --> V17["V-17 — summary"]
+    V15 -->|"Ctrl+C midway"| V18
     V18 --> M
 ```
 
@@ -276,14 +276,14 @@ flowchart LR
 
 ```mermaid
 flowchart LR
-    M["Menú V-02 a V-04"] --> V05["V-05 — confirmación"]
-    V05 -->|"Sí"| V06["V-06 — Update U1→U3, reanuda en U4"]
-    V06 -->|"tras U3"| V19["V-19 — puerta de dependencias"]
-    V19 -->|"Sí · U4-U5"| V06
-    V19 -->|"No o Esc"| V18["V-18 — avisa y permite salida forzada"]
+    M["Menu V-02 to V-04"] --> V05["V-05 — confirmation"]
+    V05 -->|"Yes"| V06["V-06 — Update U1→U3, resumes at U4"]
+    V06 -->|"after U3"| V19["V-19 — dependency gate"]
+    V19 -->|"Yes · U4-U5"| V06
+    V19 -->|"No or Esc"| V18["V-18 — warns and allows forced exit"]
     V05 -->|"No"| M
-    V06 --> V17["V-17 — resumen"]
-    V06 -->|"Ctrl+C a mitad"| V18
+    V06 --> V17["V-17 — summary"]
+    V06 -->|"Ctrl+C midway"| V18
     V18 --> M
 ```
 
@@ -291,181 +291,181 @@ flowchart LR
 
 ```mermaid
 flowchart LR
-    M["Menú (instalado)"] --> V05["V-05 — confirmación"]
-    V05 -->|"Sí"| V16["V-16 — Remove (R1→R4)"]
+    M["Menu (installed)"] --> V05["V-05 — confirmation"]
+    V05 -->|"Yes"| V16["V-16 — Remove (R1→R4)"]
     V05 -->|"No"| M
-    V16 --> V17["V-17 — resumen"]
-    V16 -->|"Ctrl+C a mitad"| V18["V-18 — avisa y permite salida forzada"]
+    V16 --> V17["V-17 — summary"]
+    V16 -->|"Ctrl+C midway"| V18["V-18 — warns and allows forced exit"]
     V18 --> M
 ```
 
-##### 🟣 Change Embedder — cambiar modelo
+##### 🟣 Change Embedder — change model
 
 ```mermaid
 flowchart LR
-    M["Menú"] --> V07["V-07 — Change Embedder"]
-    V07 --> V10["V-10 — CPU, CUDA o API Key"]
-    V10 --> V11["V-11 — ID modelo HF"]
+    M["Menu"] --> V07["V-07 — Change Embedder"]
+    V07 --> V10["V-10 — CPU, CUDA or API Key"]
+    V10 --> V11["V-11 — HF model ID"]
     V10 --> V12["V-12 — API key"]
-    V11 --> V05["V-05 — confirmación"]
+    V11 --> V05["V-05 — confirmation"]
     V12 --> V05
-    V05 -->|"Sí"| V13["V-13 — C1→C3, descarga sin re-index"]
+    V05 -->|"Yes"| V13["V-13 — C1→C3, download with no re-index"]
     V05 -->|"No"| M
-    V13 --> V17["V-17 — resumen"]
-    V13 -->|"Ctrl+C a mitad"| V18["V-18 — avisa y permite salida forzada"]
+    V13 --> V17["V-17 — summary"]
+    V13 -->|"Ctrl+C midway"| V18["V-18 — warns and allows forced exit"]
     V18 --> M
 ```
 
-##### 🟣 Change Embedder — borrar modelo
+##### 🟣 Change Embedder — delete model
 
 ```mermaid
 flowchart LR
-    M["Menú"] --> V07["V-07 — Change Embedder"]
-    V07 -->|"Eliminar Modelo Local"| V05["V-05 — confirmación"]
-    V05 -->|"Sí"| V09["V-09 — borrado (D1→D3)"]
+    M["Menu"] --> V07["V-07 — Change Embedder"]
+    V07 -->|"Delete Local Model"| V05["V-05 — confirmation"]
+    V05 -->|"Yes"| V09["V-09 — deletion (D1→D3)"]
     V05 -->|"No"| M
-    V09 --> V17["V-17 — resumen"]
-    V09 -->|"Ctrl+C a mitad"| V18["V-18 — avisa y permite salida forzada"]
+    V09 --> V17["V-17 — summary"]
+    V09 -->|"Ctrl+C midway"| V18["V-18 — warns and allows forced exit"]
     V18 --> M
 ```
 
-##### 🟣 Change Embedder — cambiar ejecución (sin etapas de payload/venv)
+##### 🟣 Change Embedder — change execution (no payload/venv stages)
 
 ```mermaid
 flowchart LR
-    M["Menú"] --> V07["V-07 — Change Embedder"]
-    V07 -->|"Cambiar modo de ejecución"| V08["V-08 — CPU o CUDA (solo device)"]
-    V08 -->|"persiste toml, sin re-index"| V17["V-17 — resumen"]
-    V08 -->|"Cancelar"| M
+    M["Menu"] --> V07["V-07 — Change Embedder"]
+    V07 -->|"Change execution mode"| V08["V-08 — CPU or CUDA (device only)"]
+    V08 -->|"persists toml, no re-index"| V17["V-17 — summary"]
+    V08 -->|"Cancel"| M
 ```
 
 ##### Rollback (V-18)
 
 ```mermaid
 flowchart LR
-    E["V-06, V-09, V-13, V-15, V-16 o «No» en V-19"] -->|"Esc/Ctrl+C a mitad de etapa"| V18["V-18 — descarta el staging (ADR-022), conserva el snapshot del modelo (P2)"]
-    V18 -->|"si completa: sin restos de staging, ≤15 s"| M["Menú V-01 a V-04 (estado original)"]
+    E["V-06, V-09, V-13, V-15, V-16 or \"No\" in V-19"] -->|"Esc/Ctrl+C midway through a stage"| V18["V-18 — discards the staging (ADR-022), keeps the model snapshot (P2)"]
+    V18 -->|"if it completes: no staging remnants, ≤15 s"| M["Menu V-01 to V-04 (original state)"]
 ```
 
-> En Remove (V-16) no hay restore: la cancelación deja el staging y el menú ofrece
+> In Remove (V-16) there is no restore: cancellation leaves the staging and the menu offers
 > `Finish removal` (P6).
 
-#### Fases F1-F8 y su punto de compensación (histórico — F1–F8 retiradas de la nomenclatura viva el 2026-12-07; contrato vigente: etapas I/U/C/D/R en [wizard-etapas-instalacion.md](backlog/wizard-etapas-instalacion.md) §6)
+#### F1-F8 phases and their compensation point (historical — F1–F8 retired from the live nomenclature on 2026-12-07; current contract: stages I/U/C/D/R in [wizard-etapas-instalacion.md](backlog/wizard-etapas-instalacion.md) §6)
 
 ```mermaid
 flowchart TD
-    F1["F1 prereqs — SO/arch, RAM, disco"] --> F2["F2 destino — directorio del vault (nunca borra)"]
-    F2 --> F3["F3 payload — embebido en la rueda, merge sin sobreescribir"]
-    F3 --> F4["F4 uv — verificado, ejecutado desde state_dir()"]
+    F1["F1 prereqs — OS/arch, RAM, disk"] --> F2["F2 destination — vault directory (never deletes)"]
+    F2 --> F3["F3 payload — embedded in the wheel, merge with no overwrite"]
+    F3 --> F4["F4 uv — verified, executed from state_dir()"]
     F4 --> F5["F5 venv — uv venv + uv sync --frozen"]
-    F5 --> F6["F6 embedder — modelo local o API key"]
-    F6 --> F7["F7 index-meta — sin indexar; el harness indexa con index_refresh"]
-    F7 --> F8["F8 merge MCP + verificación estructural (sin Python)"]
-    F1 -.->|"abortar aquí: exit 41, cero escritos"| C0["sin compensación necesaria"]
-    F2 -.->|"abortar aquí: exit 41, cero escritos"| C0
-    F3 -.->|"compensa: revoca payload copiado e .install-intent"| RB["V-18 rollback con aviso y salida forzada"]
-    F4 -.->|"compensa: retira .tepochcalli/bin"| RB
-    F5 -.->|"compensa: retira .tepochcalli/venv"| RB
-    F6 -.->|"compensa: retira models y la clave del toml (600)"| RB
-    F7 -.->|"compensa: retira index-meta.json y su .tmp"| RB
-    F8 -.->|"compensa: restaura opencode.json (staging, sin .bak)"| RB
+    F5 --> F6["F6 embedder — local model or API key"]
+    F6 --> F7["F7 index-meta — no indexing; the harness indexes with index_refresh"]
+    F7 --> F8["F8 MCP merge + structural verification (no Python)"]
+    F1 -.->|"abort here: exit 41, zero writes"| C0["no compensation needed"]
+    F2 -.->|"abort here: exit 41, zero writes"| C0
+    F3 -.->|"compensates: undoes copied payload and .install-intent"| RB["V-18 rollback with warning and forced exit"]
+    F4 -.->|"compensates: removes .tepochcalli/bin"| RB
+    F5 -.->|"compensates: removes .tepochcalli/venv"| RB
+    F6 -.->|"compensates: removes models and the toml key (600)"| RB
+    F7 -.->|"compensates: removes index-meta.json and its .tmp"| RB
+    F8 -.->|"compensates: restores opencode.json (staging, no .bak)"| RB
 ```
 
-## 6. Journey (e) — fallo y recuperación
+## 6. Journey (e) — failure and recovery
 
-1. Caída de red durante fase 5 (venv sync): el wizard detecta fallo, **rollback compensado**
-   (`rm -rf .tepochcalli/venv/`), panel en stderr con: fase fallida, causa, comando de
-   reintento (`tepochcalli install --resume`) y ruta del log — hoy **log por niveles
-   `run-<pid>.log` en `state_dir()` + trail en pantalla (D-018, Accepted 2026-12-07)**; histórico:
-   `install-<ts>.log` en `$XDG_STATE_HOME/tepochcalli/` (o `%LOCALAPPDATA%` en Windows),
-   **nunca** dentro del vault; códigos de salida por rangos (10-19 prereqs, 20-29
-   red — `E_OFFLINE_NO_CACHE` = exit 21 —, 30-39 validación, 40+ interno).
-   La clave de API de la salida 4 nunca aparece en log, panel ni `opencode.json`.
-2. Usuario restaura red → `--resume` reanuda desde la fase correcta (artefactos +
-   marker `.tepochcalli/.install-state`), sin re-descargar lo ya válido → completa.
-   `--offline` sin caché ⇒ fallo limpio `E_OFFLINE_NO_CACHE` **antes** de tocar el vault.
-3. Fallo de fase 8 (merge opencode.json): se revierte desde `.bak` byte a byte; el vault ya instalado es
-   usable sin MCP hasta reintentar. La compensación de la etapa del modelo (histórico F6; hoy
-   I2/C2) cae a **salida 5**
-   (instalación COMPLETA degradada), no a "instalación fallida".
-4. Usuario borra el runtime a mano o `tepochcalli remove --vault <ruta>` (alias deprecados
-   `uninstall`/`desinstall`) → `.tepochcalli/` eliminado (runtime: `venv/`, `bin/`, `db/`,
-   `models/`, `tepochcalli.toml`); notas, payload y `opencode.json` intactos — `00-resources/`
-   nunca se borra. Bajo el canal `uvx` (ADR-014) no hay binario en PATH que retirar: se purga
-   la caché de `uv` (el retiro por `cargo uninstall` era del canal heredado ADR-013).
-5. Índice corrupto o cambio de modelo: `tepochcalli reindex --confirm` borra y reconstruye
-   con el modelo actual (sin `--confirm` no hace nada); `E_MODEL_MISMATCH` explica el
-   desajuste dims del modelo vs índice.
-6. **Sin red al instalar, actualizar o cambiar el embedder (2026-11-20, H6/H7/H9):** el usuario
-   elige 🔵/🟢/🟣 y, **antes de que se escriba nada**, ve un error tipado con la razón y la acción
-   correctiva (conectarse a la red y reintentar). Vuelve al menú con el vault **idéntico**: sin
-   `.tepochcalli/` a medias, sin `.bak` nuevo, sin modelo parcial. No hay opción «continuar
-   degradado» en este momento; el `degraded` de `rag_status` es solo de runtime.
-7. **El usuario cancela (Ctrl+C):** la regla congelada (journey v2, §5) gobierna. En un **prompt**
-   (menú, confirmación V-05, selección V-07/V-10/V-14) Ctrl+C aborta con **exit 41**
-   (`UserAborted`) **sin rollback** — todavía no se escribió nada. Durante una **fase que escribe
-   o descarga** (V-06/V-13/V-15, o V-16), el wizard propaga la señal, detiene el trabajo hijo
-   (`libc`/`signal-hook` mantienen SIGINT + `killpg`) y **descarta el staging atómico**
-   ([ADR-022](adr/adr-022-instalacion-staging-atomico.md)); si la compensación se completa, verifica
-   que no quedan restos ni un modelo a
-   medias en `.tepochcalli/models/`. El **rollback (V-18) avisa antes de compensar y permite salida
-   forzada** (segundo SIGINT/Esc, `EXIT=130`; puede dejar restos); «sin restos» y objetivo ≤15 s
-   aplican solo si se completa; si tarda, el log explica el porqué. Mensaje de cancelación, no de
-   éxito: la operación completa se cancela.
-   Notas, PDFs, `.obsidian/` y su configuración siguen intactos. Antes el botón del TUI hacía de
-   disparador; hoy lo hace Ctrl+C en la consola.
+1. Network drop during phase 5 (venv sync): the wizard detects the failure, **compensated rollback**
+   (`rm -rf .tepochcalli/venv/`), panel on stderr with: failed phase, cause, retry
+   command (`uvx tepochcalli install --resume`) and log path — today **leveled log
+   `run-<pid>.log` in `state_dir()` + on-screen trail (D-018, Accepted 2026-12-07)**; historical:
+   `install-<ts>.log` in `$XDG_STATE_HOME/tepochcalli/` (or `%LOCALAPPDATA%` on Windows),
+   **never** inside the vault; exit codes by ranges (10-19 prereqs, 20-29
+   network — `E_OFFLINE_NO_CACHE` = exit 21 —, 30-39 validation, 40+ internal).
+   The API key of exit 4 never appears in the log, panel or `opencode.json`.
+2. The user restores the network → `--resume` resumes from the correct phase (artifacts +
+   `.tepochcalli/.install-state` marker), without re-downloading what is already valid → completes.
+   `--offline` with no cache ⇒ clean failure `E_OFFLINE_NO_CACHE` **before** touching the vault.
+3. Phase 8 failure (opencode.json merge): it reverts from `.bak` byte by byte; the already-installed vault is
+   usable with no MCP until retrying. The compensation of the model stage (historical F6; today
+   I2/C2) falls to **exit 5**
+   (COMPLETE degraded installation), not to "failed installation".
+4. The user manually deletes the runtime or `uvx tepochcalli remove --vault <path>` (deprecated aliases
+   `uninstall`/`desinstall`) → `.tepochcalli/` deleted (runtime: `venv/`, `bin/`, `db/`,
+   `models/`, `tepochcalli.toml`); notes, payload and `opencode.json` intact — `00-resources/`
+   is never deleted. Under the `uvx` channel (ADR-014) there is no binary in PATH to remove: the `uv`
+   cache is purged (removal via `cargo uninstall` belonged to the inherited ADR-013 channel).
+5. Corrupt index or model change: `index_refresh()` (MCP tool) rebuilds
+   with the current model; `E_MODEL_MISMATCH` explains the
+   model-vs-index dims mismatch.
+6. **No network when installing, updating or changing the embedder (2026-11-20, H6/H7/H9):** the user
+   chooses 🔵/🟢/🟣 and, **before anything is written**, sees a typed error with the reason and the
+   corrective action (connect to the network and retry). They return to the menu with the vault **identical**: with no
+   half `.tepochcalli/`, no new `.bak`, no partial model. There is no "continue
+   degraded" option at this point; the `rag_status` `degraded` is runtime-only.
+7. **The user cancels (Ctrl+C):** the frozen rule (journey v2, §5) governs. At a **prompt**
+   (menu, V-05 confirmation, V-07/V-10/V-14 selection) Ctrl+C aborts with **exit 41**
+   (`UserAborted`) **with no rollback** — nothing has been written yet. During a **phase that writes
+   or downloads** (V-06/V-13/V-15, or V-16), the wizard propagates the signal, stops the child work
+   (`libc`/`signal-hook` keep SIGINT + `killpg`) and **discards the atomic staging**
+   ([ADR-022](adr/adr-022-instalacion-staging-atomico.md)); if the compensation completes, it verifies
+   that no remnants or half model remain in
+   `.tepochcalli/models/`. The **rollback (V-18) warns before compensating and allows forced
+   exit** (second SIGINT/Esc, `EXIT=130`; it may leave remnants); "no remnants" and a ≤15 s target
+   apply only if it completes; if it takes longer, the log explains why. Cancellation message, not
+   success message: the whole operation is cancelled.
+   Notes, PDFs, `.obsidian/` and their configuration stay intact. Formerly the TUI button acted as the
+   trigger; today Ctrl+C on the console does.
 
-Regla maestra de journeys e): **ningún fallo pierde datos del usuario** — solo artefactos
-derivados/installables se deshacen. Ver diagrama de fases en
+Master rule of journeys e): **no failure loses user data** — only derived/installable artifacts
+are undone. See the phases diagram in
 [../specs/spec-installer-wizard.md](../specs/spec-installer-wizard.md).
 
-## 7. Journey (f) — "Elegí el modelo equivocado" — cambio sin reinstalar (histórico: D8.4/ADR-008)
+## 7. Journey (f) — "I chose the wrong model" — change with no reinstall (historical: D8.4/ADR-008)
 
-Síntomas típicos: índice lento o con picos de memoria en un host de 4 GB (se ignoró el badge
-`no recomendado` de `BAAI/bge-m3`), o simplemente "cambié de opinión" tras la instalación.
+Typical symptoms: slow index or memory peaks on a 4 GB host (the `BAAI/bge-m3`
+`not recommended` badge was ignored), or simply "I changed my mind" after installation.
 
-> **SUPERSEDED (Enmienda 2026-12-07, ADR-023/ADR-024 Accepted 2026-12-07 — D-015/D-019).** Flujo histórico
-> (D8.4/ADR-008, Accepted 2026-10-21): `tepochcalli config embedder` mostraba el estado (forma
-> `rag_status`) y el menú D7.1 con transparencia D8.1/badges D8.2; el swap descargaba, pasaba el
-> gate `test-embed` (RSS pico medido, D25) y **re-indexaba dentro del wizard** con el índice
-> viejo servible («swap=full»), conmutaba `config.model` atómicamente y hacía **auto-GC** del
-> modelo viejo (`--keep-previous` lo desactivaba); fallo ⇒ rollback con cero cambio de estado.
-> Abajo el flujo vigente: sin re-index ni GC dentro del wizard.
+> **SUPERSEDED (Amendment 2026-12-07, ADR-023/ADR-024 Accepted 2026-12-07 — D-015/D-019).** Historical flow
+> (D8.4/ADR-008, Accepted 2026-10-21): `tepochcalli config embedder` showed the state (in
+> `rag_status` form) and the D7.1 menu with D8.1 transparency/D8.2 badges; the swap downloaded, passed the
+> `test-embed` gate (measured peak RSS, D25) and **re-indexed inside the wizard** with the old
+> index servable ("swap=full"), atomically switched `config.model` and **auto-GC'd** the
+> old model (`--keep-previous` disabled it); failure ⇒ rollback with zero state change.
+> Below, the current flow: no re-index or GC inside the wizard.
 
-**Flujo vigente (Change Embedder 2026-12-07; rutas V-07 → V-10 → V-11/12 → V-05 → V-13 → V-17,
-o re-entrada `tepochcalli config embedder`):**
+**Current flow (Change Embedder 2026-12-07; routes V-07 → V-10 → V-11/12 → V-05 → V-13 → V-17,
+or re-entry via `uvx tepochcalli config embedder`):**
 
-1. 🟣 Change Embedder: V-07 muestra el estado (modelo, peso, ID, ejecución, RAM/VRAM/CPU con
-   badge `Recomendable ✅/⚠️/⛔`) → «Cambiar Modelo» → V-10 → V-11 (ID HF) o V-12 (API) → V-05.
-2. V-13 pinta **C1 `List models`** (todo `MODEL_DIR`; el objetivo lleva badge `update` si existe
-   o `install` si no; HEAD vía `hf models info`) → **C2 `Download model`**
-   (`uvx --from "huggingface_hub==1.33.0" hf download` al HEAD o al id nuevo; los modelos se
-   **acumulan** — sin auto-GC, D-015) → **C3 `Write config`** (`.tepochcalli/tepochcalli.toml`).
-3. V-17: aviso **«índice obsoleto hasta `index_refresh`»** y listado de `MODEL_DIR` (nombre,
-   directorio, peso GB). El re-index pertenece al harness (b10/D-019); `--keep-previous` deja de
-   necesitarce. Volver a un modelo previo = editar el TOML o repetir Change.
-4. Borrar modelo es ruta propia: **V-07 → V-05 → V-09** con **D1 `List models` (badge `delete`) →
-   D2 `Delete model` → D3 `Clear config`**; V-17 nombra el eliminado y su ubicación y lista lo que
-   queda (`Delete model` y Remove son las únicas rutas de borrado, D-015).
+1. 🟣 Change Embedder: V-07 shows the state (model, weight, ID, execution, RAM/VRAM/CPU with
+   badge `Recommendable ✅/⚠️/⛔`) → "Change Model" → V-10 → V-11 (HF ID) or V-12 (API) → V-05.
+2. V-13 renders **C1 `List models`** (all of `MODEL_DIR`; the target carries badge `update` if it exists
+   or `install` if not; HEAD via `hf models info`) → **C2 `Download model`**
+   (`uvx --from "huggingface_hub==2.7.0" hf download` to HEAD or to the new id; models
+   **accumulate** — no auto-GC, D-015) → **C3 `Write config`** (`.tepochcalli/tepochcalli.toml`).
+3. V-17: warning **"index stale until `index_refresh`"** and listing of `MODEL_DIR` (name,
+   directory, GB weight). Re-index belongs to the harness (b10/D-019); `--keep-previous` stops
+   being needed. Returning to a previous model = edit the TOML or repeat Change.
+4. Deleting a model is its own route: **V-07 → V-05 → V-09** with **D1 `List models` (badge `delete`) →
+   D2 `Delete model` → D3 `Clear config`**; V-17 names the deleted one and its location and lists what
+   remains (`Delete model` and Remove are the only deletion routes, D-015).
 
-Variante de higiene (futura, no existe en v1): `tepochcalli models list` /
-`tepochcalli models prune` para inventariar y limpiar caches de modelos huérfanos
-tras varios cambios de modelo.
+Hygiene variant (future, does not exist in v1): `uvx tepochcalli models list` /
+`uvx tepochcalli models prune` to inventory and clean orphan model caches
+after several model changes.
 
-## 8. Mapa de navegación del vault (referencia rápida del usuario)
+## 8. Vault navigation map (quick reference for the user)
 
-Zonas de propiedad (D9.1, specs/spec-vault-structure.md): bandejas del agente = leer/extraer/borrar OK, **no depositar ni editar**; biblioteca personal = carpetas tuyas (no indexadas v1).
+Ownership zones (D9.1, specs/spec-vault-structure.md): agent trays = read/extract/delete OK, **do not deposit or edit**; personal library = your folders (not indexed in v1).
 
 ```text
-00-resources/       → # ENTRADA del usuario — meter aquí todo lo consultable (única fuente indexable; libre subniveles)
-01-tasks/           → # bandeja del agente (Nezahualcóyotl: /rubric, /synthesize) — no depositar/editar; leer/extraer/borrar OK
-01-tasks/research/  → # bandeja del agente (Pochteca: /research) — evidencia con frontmatter {agent, timestamp, fuentes, método}
-02-drafts/          → # bandeja del agente (Tlacuilo: /draft, /update) — no depositar/editar; leer/extraer/borrar OK
-03-citations/       → # bandeja del agente (Chilam: /cite) — no depositar/editar; leer/extraer/borrar OK
-04-review/          → # bandeja del agente (Chilam: /validate, /review) — informes de calidad y revisión por pares
-05-outputs/         → # bandeja del agente (Tlacuilo: /transform) — CSV/Excel, notebooks, presentaciones, mapas mentales
-10+ / 20+ / 30+     → # biblioteca personal del usuario — organiza resultados extraídos; NO indexada v1 (copia a 00-resources/ para buscarla)
-.opencode/          → # agentes/comandos/skills del harness (no tocar sin plan)
-.tepochcalli/       → # runtime RAG (borrable/desinstalable, ver SECURITY/TRD)
-opencode.json       → # config del harness (el wizard administra solo mcp.servers)
+00-resources/       → # USER ENTRY — put here everything consultable (sole indexable source; free sublevels)
+01-tasks/           → # agent tray (Nezahualcóyotl: /rubric, /synthesize) — do not deposit/edit; read/extract/delete OK
+01-tasks/research/  → # agent tray (Pochteca: /research) — evidence with frontmatter {agent, timestamp, sources, method}
+02-drafts/          → # agent tray (Tlacuilo: /draft, /update) — do not deposit/edit; read/extract/delete OK
+03-citations/       → # agent tray (Chilam: /cite) — do not deposit/edit; read/extract/delete OK
+04-review/          → # agent tray (Chilam: /validate, /review) — quality reports and peer review
+05-outputs/         → # agent tray (Tlacuilo: /transform) — CSV/Excel, notebooks, presentations, mind maps
+10+ / 20+ / 30+     → # user's personal library — organize extracted results; NOT indexed in v1 (copy to 00-resources/ to search it)
+.opencode/          → # harness agents/commands/skills (do not touch without a plan)
+.tepochcalli/       → # RAG runtime (deletable/uninstallable, see SECURITY/TRD)
+opencode.json       → # harness config (the wizard manages only mcp.servers)
 ```

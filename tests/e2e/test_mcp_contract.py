@@ -1,55 +1,55 @@
-"""T8: contract tests D7.3 — el contrato de las 4 tools AFIRMADO EN EL WIRE (plan §5/§6).
+"""T8: D7.3 contract tests — the 4 tools' contract ASSERTED ON THE WIRE (plan §5/§6).
 
-Fuentes de verdad (el test se escribe contra LA SPEC, no contra la implementación):
+Sources of truth (the test is written against THE SPEC, not the implementation):
 
-* specs/spec-mcp-server.md §API / Interface Design (las 4 tools y sus
-  ejemplos), §Manejo de errores («isError + payload JSON canónico, nunca
-  texto libre»), §Códigos de error estructurados (los 5 `E_*` con
-  `{error:{code,message,fix_hint}}`), §Presupuesto (`rag_status` <220 desde ADR-025).
-* tasks/plan.md §5 «Contrato de datos» (claves y orden EXACTOS) +
-  «Taxonomía de errores» + §6 T8 AC (incluido CP-D).
-* tasks/todo.md → T8 AC + deuda D6-5 + decisiones ya tomadas (F-T7-1).
+* specs/spec-mcp-server.md §API / Interface Design (the 4 tools and their
+examples), §Error handling (“isError + canonical JSON payload, never
+free text”), §Structured error codes (the 5 `E_*` with
+`{error:{code,message,fix_hint}}`), §Budget (`rag_status` <250 since ADR-030).
+* tasks/plan.md §5 “Data contract” (EXACT keys and order) +
+“Error taxonomy” + §6 T8 AC (including CP-D).
+* tasks/todo.md → T8 AC + debt D6-5 + decisions already taken (F-T7-1).
 
-Decisiones de test, documentadas a propósito:
+Test decisions, documented on purpose:
 
-* **Proceso REAL `python -m tepochcalli_mcp` por stdio con el cliente del
-  SDK** (patrón T1): el contrato se gradúa donde el harness lo ve —
-  `content[0].text`, `is_error`, `structured_content` — no sobre el handler
-  invocado en proceso. Cada test lanza SU proceso con su
-  `TEPOCHCALLI_VAULT_ROOT`: el environment global de cocoindex no admite dos
-  vaults en el mismo proceso (sonda T9) y los escenarios con config PROPIA
-  (degradada, litellm sin clave, modelo ajeno, cache vacío) no pueden
-  contaminarse entre sí ni del vault compartido.
-* **`structured_content is None` se afirma, no se asume** (hallazgo H6 del
-  spike T1, verificado en la fuente del SDK v2): los handlers están anotados
-  `-> CallToolResult`, el SDK trata eso como salida *unstructured*, anula el
-  `outputSchema` y deja `structured_content = None` **también en éxito**.
-  Lo coherente con el shape es ese `None`: el contrato vive SOLO en
-  `content[0].text`. El porqué vive en `support.mcp_server.wire_payload`.
-* **`last_refresh` sin normalizar**: Phase 1 escribe
-  `datetime.now(UTC).isoformat()` ⇒ `"+00:00"`, mientras el ejemplo de la
-  spec muestra `"Z"`. El contrato congela el CAMPO, no el sufijo — mismo
-  instante ISO-8601. El test aserta «ISO-8601 parseable con offset UTC» y
-  deja constancia de la divergencia (decisión del lead 2026-10-26: NO
-  código cosmético de normalización).
-* **Los 5 `E_*` en el wire con escenarios REALES** (config `none`,
-  litellm sin clave, modelo distinto, cache vacío offline, modelo no
-  materializable): su precedencia y sus constructores ya están testeados en
-  unit (`test_mcp_e_dialect.py`, `test_mcp_errors.py`) — aquí se gradúa el
-  MISMO dialecto atravesando el proceso por stdio. D6-5 se paga en
-  `test_api_auth_travels_the_wire_from_search…` (el contract test por
-  código que su RED aislada nunca llegó a observar).
-* **Cero red, cero LLM**: todos los hijos corren con el canario
-  `tests/support/nonet/sitecustomize.py` — cualquier `connect` AF_INET lanza
-  `OSError`, la tool respondería `INTERNAL` y todo test de éxito fallaría
-  solo (auto-exigente). Una llamada LLM por API ES una conexión saliente:
-  UN guard cubre ambos AC.
-* **Ninguna aserción depende del reloj** (regla anti-flake de la gotera T3):
-  aquí SOLO se miden formas y tokens (`budget.estimate_tokens`); la latencia
-  vive en `tests/benchmarks/bench_search.py`, jamás en la suite de
-  corrección. Presupuesto de `search`: no se repite el gate ≤1600 de T7 (y
-  NO se pone un assert de ≤1600 sobre el JSON literal entero: mandaría la
-  fórmula de la spec, decisión F-T7-1 ya tomada).
+* **REAL `python -m tepochcalli_mcp` process over stdio with the SDK client**
+(T1 pattern): the contract is graded where the harness sees it —
+`content[0].text`, `is_error`, `structured_content` — not over the handler
+invoked in-process. Each test launches ITS process with its
+`TEPOCHCALLI_VAULT_ROOT`: cocoindex's global environment admits no two
+vaults in the same process (T9 probe) and scenarios with their OWN config
+(degraded, litellm without a key, foreign model, empty cache) cannot
+contaminate each other nor the shared vault.
+* **`structured_content is None` is asserted, not assumed** (finding H6 of the
+T1 spike, verified in the v2 SDK source): the handlers are annotated
+`-> CallToolResult`, the SDK treats that as *unstructured* output, nulls the
+`outputSchema` and leaves `structured_content = None` **also on success**.
+What is coherent with the shape is that `None`: the contract lives ONLY in
+`content[0].text`. The why lives in `support.mcp_server.wire_payload`.
+* **Un-normalized `last_refresh`**: Phase 1 writes
+`datetime.now(UTC).isoformat()` ⇒ `"+00:00"`, while the spec example
+shows `"Z"`. The contract freezes the FIELD, not the suffix — same
+ISO-8601 instant. The test asserts “parseable ISO-8601 with UTC offset” and
+records the divergence (lead's decision 2026-10-26: NO cosmetic
+normalization code).
+* **The 5 `E_*` on the wire with REAL scenarios** (`none` config,
+litellm without a key, different model, empty offline cache, non-
+materializable model): their precedence and constructors are already tested in
+unit (`test_mcp_e_dialect.py`, `test_mcp_errors.py`) — here the SAME dialect is graded
+crossing the process over stdio. D6-5 is paid in
+`test_api_auth_travels_the_wire_from_search…` (the per-code contract test its
+isolated network never managed to observe).
+* **Zero network, zero LLM**: all children run with the
+`tests/support/nonet/sitecustomize.py` canary — any AF_INET `connect` raises
+`OSError`, the tool would answer `INTERNAL` and every success test would fail
+on its own (self-demanding). An LLM API call IS an outbound connection:
+ONE guard covers both ACs.
+* **No assertion depends on the clock** (T3 drip anti-flake rule):
+here ONLY shapes and tokens are measured (`budget.estimate_tokens`); latency
+lives in `tests/benchmarks/bench_search.py`, never in the correctness
+suite. `search` budget: T7's ≤1600 gate is not repeated (and
+NO ≤1600 assert is put on the whole literal JSON: the spec formula would rule,
+decision F-T7-1 already taken).
 """
 
 from __future__ import annotations
@@ -76,20 +76,20 @@ from support.mcp_server import (
     server_env,
     wire_payload,
 )
-from tepochcalli_flow.config import DEFAULT_API_KEY_ENV, MODEL_DIR_ENV, model_slug
+from tepochcalli_flow.config import DEFAULT_ENV_NAME_API_KEY, MODEL_DIR_ENV, model_slug
 from tepochcalli_mcp import budget, errors
 
 FIXTURE_VAULT = Path(__file__).parents[1] / "fixtures" / "vault_markdown"
-"""Fixture de Phase 1 (md con headings + subárbol + binario descartado)."""
+"""Phase 1 fixture (md with headings + subtree + discarded binary)."""
 
 GOLDEN_QUERY = "whitelist de extensiones indexables"
-"""Consulta dorada determinista sobre el fixture (vocabulario real de `nota.md`)."""
+"""Deterministic golden query over the fixture (real vocabulary of `nota.md`)."""
 
 FILTER_QUERY = "indexación del flujo"
-"""Consulta del test de `path_filter` — misma ancla que T2 sobre este vault."""
+"""`path_filter` test query — same anchor as T2 over this vault."""
 
 STAGING_SOURCE = "# Staging T8\n\nFichero de staging para el contract test de add_source.\n"
-"""Fuente `file:` DENTRO del vault pero fuera de `00-resources/` (patrón T5)."""
+"""`file:` source INSIDE the vault but outside `00-resources/` (T5 pattern)."""
 
 INVALID_SEARCH_ARGUMENTS = {
     "top_k_fuera_de_rango": {"query": GOLDEN_QUERY, "top_k": 99},
@@ -97,23 +97,23 @@ INVALID_SEARCH_ARGUMENTS = {
     "glob_con_escape": {"query": GOLDEN_QUERY, "path_filter": "00-resources/../secreto/*"},
     "glob_vacio": {"query": GOLDEN_QUERY, "path_filter": ""},
 }
-"""Args inválidos del AC: `top_k` fuera de [1,20] y los 3 globs malos (.., absoluto, vacío)."""
+"""AC invalid args: `top_k` outside [1,20] and the 3 bad globs (.., absolute, empty)."""
 
 
 def _write_toml(vault: Path, content: str) -> None:
-    """Escribe `tepochcalli.toml` — la config PROPIA de cada escenario (aislamiento)."""
+    """Write `tepochcalli.toml` — each scenario's OWN config (isolation)."""
     config_dir = vault / ".tepochcalli"
     config_dir.mkdir(parents=True, exist_ok=True)
     (config_dir / "tepochcalli.toml").write_text(content, encoding="utf-8")
 
 
 def _cloned_vault(indexed: Path, dst: Path, *, empty_models: bool = False) -> Path:
-    """Copia del vault indexado para un escenario con entorno PROPIO (F.I.R.S.T.).
+    """Copy of the indexed vault for a scenario with its OWN environment (F.I.R.S.T.).
 
-    `symlinks=True` copia el enlace `.tepochcalli/models` tal cual (mismo
-    cache); `empty_models=True` lo sustituye por un directorio VACÍO — los
-    escenarios de modelo no materializable arrancan sin pesos, sin tocar el
-    vault compartido del módulo.
+    `symlinks=True` copies the `.tepochcalli/models` link as-is (same
+    cache); `empty_models=True` replaces it with an EMPTY directory — the
+    non-materializable-model scenarios start with no weights, without touching the
+    module's shared vault.
     """
     shutil.copytree(indexed, dst, dirs_exist_ok=True, symlinks=True)
     if empty_models:
@@ -125,7 +125,7 @@ def _cloned_vault(indexed: Path, dst: Path, *, empty_models: bool = False) -> Pa
 
 @pytest.fixture(scope="module")
 def contract_vault(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, Path]:
-    """Vault de contrato: fixture md + staging, indexado UNA vez en subproceso (patrón T2)."""
+    """Contract vault: md fixture + staging, indexed ONCE in a subprocess (T2 pattern)."""
     vault = tmp_path_factory.mktemp("vault-t8-contract")
     shutil.copytree(FIXTURE_VAULT, vault, dirs_exist_ok=True)
     staging = vault / "staging"
@@ -135,13 +135,13 @@ def contract_vault(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, Path
     return vault, models_link
 
 
-# --- el shape congelado de las 4 tools, request y response, en el wire --------------------
+# --- the frozen shape of the 4 tools, request and response, on the wire --------------------
 
 
 def test_each_tool_answers_the_frozen_contract_shape_over_the_wire(
     contract_vault: tuple[Path, Path],
 ) -> None:
-    """Las 4 tools: claves y orden EXACTOS de request y response (plan §5, D7.3)."""
+    """The 4 tools: EXACT keys and order of request and response (plan §5, D7.3)."""
     vault, models_link = contract_vault
     env = server_env(vault, models_link)
     staging_uri = (vault / "staging" / "contrato.md").as_uri()
@@ -149,17 +149,17 @@ def test_each_tool_answers_the_frozen_contract_shape_over_the_wire(
     async def journey() -> dict[str, list[str]]:
         shapes: dict[str, list[str]] = {}
         async with running_server(env) as session:
-            # beta.13: el cliente legacy (initialize primero, sin probe
-            # server/discover) negocia una versión de la era handshake, jamás
-            # la moderna 2026-07-28 — es el pin `protocol: "legacy"` de la
-            # entrada gestionada, afirmado aquí en el wire.
+            # beta.13: the legacy client (initialize first, no probe
+            # server/discover) negotiates a handshake-era version, never
+            # the modern 2026-07-28 one — it is the `protocol: "legacy"` pin of the
+            # managed entry, asserted here on the wire.
             assert session.protocol_version in {
                 "2024-11-05",
                 "2025-03-26",
                 "2025-06-18",
                 "2025-11-25",
             }, session.protocol_version
-            # --- request shape: exactamente las 4 tools y sus input schemas ---
+            # --- request shape: exactly the 4 tools and their input schemas ---
             tools = {tool.name: tool for tool in (await session.list_tools()).tools}
             assert sorted(tools) == [
                 "add_source",
@@ -185,16 +185,16 @@ def test_each_tool_answers_the_frozen_contract_shape_over_the_wire(
             ]
             assert tools["convert_base64"].input_schema["required"] == ["data"]
             refresh_schema = tools["index_refresh"].input_schema
-            assert refresh_schema["properties"] == {}, "sin `directories` ni parámetros"
+            assert refresh_schema["properties"] == {}, "no `directories` nor parameters"
             assert refresh_schema.get("required", []) == []
             assert tools["list_formats"].input_schema["properties"] == {}
             assert tools["list_formats"].input_schema.get("required", []) == []
             assert tools["rag_status"].input_schema["properties"] == {}
-            # H6: handlers `-> CallToolResult` ⇒ sin outputSchema; el shape vive
-            # en content[0].text y `structured_content` queda None (lo afirma wire_payload).
+            # H6: handlers `-> CallToolResult` ⇒ no outputSchema; the shape lives
+            # in content[0].text and `structured_content` stays None (wire_payload asserts it).
             assert all(tool.output_schema is None for tool in tools.values())
 
-            # --- index_refresh: el reporte tal cual, con la identidad de cuentas ---
+            # --- index_refresh: the report as-is, with the count identity ---
             result = await session.call_tool("index_refresh", {})
             refresh = wire_payload(result)
             assert not result.is_error, refresh
@@ -203,7 +203,7 @@ def test_each_tool_answers_the_frozen_contract_shape_over_the_wire(
             assert refresh["scanned"] == refresh["indexed"] + refresh["skipped"]
             assert isinstance(refresh["elapsed_ms"], int) and refresh["elapsed_ms"] >= 0
 
-            # --- search: 4 claves de nivel superior + 7 campos por resultado ---
+            # --- search: 4 top-level keys + 7 fields per result ---
             result = await session.call_tool("search", {"query": GOLDEN_QUERY})
             search = wire_payload(result)
             assert not result.is_error, search
@@ -212,49 +212,49 @@ def test_each_tool_answers_the_frozen_contract_shape_over_the_wire(
             assert isinstance(search["took_ms"], int)
             assert isinstance(search["truncated"], bool)
             results = search["results"]
-            assert isinstance(results, list) and results, "el vault indexado debe devolver citas"
+            assert isinstance(results, list) and results, "the indexed vault must return citations"
             scores: list[float] = []
             for item in results:
                 assert list(item) == SEARCH_RESULT_FIELDS
                 assert isinstance(item["text"], str) and item["text"]
                 assert str(item["source_path"]).startswith("00-resources/")
-                assert (vault / str(item["source_path"])).is_file(), "source_path real"
+                assert (vault / str(item["source_path"])).is_file(), "real source_path"
                 assert item["heading"] is None or isinstance(item["heading"], str)  # D13
                 assert isinstance(item["char_start"], int) and isinstance(item["char_end"], int)
                 assert 0 <= item["char_start"] < item["char_end"]
                 assert isinstance(item["score"], float)
                 assert 0.0 <= item["score"] <= 1.0
-                # fixture md-only: los offsets citan el archivo original (spec §search)
+                # md-only fixture: the offsets cite the original file (spec §search)
                 assert item["offsets_ref"] == "source"
                 scores.append(item["score"])
-            assert scores == sorted(scores, reverse=True), "score descendente garantizado"
+            assert scores == sorted(scores, reverse=True), "guaranteed descending score"
 
-            # --- rag_status: 4 bloques, orden interno, salud sana y techo ADR-025 ---
+            # --- rag_status: 4 blocks, internal order, healthy state and ADR-025 ceiling ---
             result = await session.call_tool("rag_status", {})
             status = wire_payload(result)
             assert not result.is_error, status
             shapes["rag_status"] = list(status)
             for block, keys in RAG_STATUS_INNER_KEYS.items():
                 assert list(status[block]) == keys, block
-            # C6 W1: campo aditivo, booleano, sin reordenar el resto del bloque.
+            # C6 W1: additive field, boolean, with no reordering of the rest of the block.
             assert isinstance(status["embedder"]["trust_remote_code"], bool)
             assert status["embedder"]["trust_remote_code"] is False
             assert status["embedder"]["dims"] is None
             assert status["health"] == {"state": "ok", "reason": None, "fix_hint": None}
             last_refresh = status["index"]["last_refresh"]
-            assert isinstance(last_refresh, str) and last_refresh, "derivado de indexed_at real"
-            # ISO-8601 con offset UTC. Phase 1 escribe "+00:00"; el ejemplo de la
-            # spec muestra "Z" — mismo instante, distinto sufijo. El contrato
-            # congela el CAMPO, no el sufijo (decisión del lead 2026-10-26: sin
-            # normalización cosmética; la divergencia queda documentada AQUÍ).
+            assert isinstance(last_refresh, str) and last_refresh, "derived from real indexed_at"
+            # ISO-8601 with UTC offset. Phase 1 writes "+00:00"; the spec example
+            # shows "Z" — same instant, different suffix. The contract
+            # freezes the FIELD, not the suffix (lead decision 2026-10-26: no
+            # cosmetic normalization; the divergence is documented HERE).
             parsed = datetime.fromisoformat(last_refresh)
-            assert parsed.utcoffset() == timedelta(0), "offset UTC en el ISO-8601 del índice"
+            assert parsed.utcoffset() == timedelta(0), "UTC offset in the index ISO-8601"
             assert (
                 budget.estimate_tokens(json.dumps(status, ensure_ascii=False))
                 < budget.RAG_STATUS_TOKEN_CEILING
             )
 
-            # --- add_source al FINAL del viaje: muta el vault y nada depende de su estado ---
+            # --- add_source at the END of the journey: it mutates the vault ---
             result = await session.call_tool("add_source", {"uri": staging_uri})
             added = wire_payload(result)
             assert not result.is_error, added
@@ -265,25 +265,26 @@ def test_each_tool_answers_the_frozen_contract_shape_over_the_wire(
         return shapes
 
     shapes = asyncio.run(journey())
-    # Orden EXACTO de claves por tool — plan §5 «Contrato de datos» (Hyrum/ADR-005).
-    assert shapes["index_refresh"] == REFRESH_FIELDS
+    # EXACT key order per tool — plan §5 “Data contract” (Hyrum/ADR-005).
+    # F4.2 beta.17: final additive `files` only with binaries/problems in the pass.
+    assert shapes["index_refresh"] in (REFRESH_FIELDS, [*REFRESH_FIELDS, "files"])
     assert shapes["search"] == SEARCH_TOP_LEVEL_FIELDS
     assert shapes["rag_status"] == RAG_STATUS_BLOCKS
     assert shapes["add_source"] == ADD_SOURCE_FIELDS
 
 
-# --- en error: is_error + JSON canónico, NUNCA texto libre ---------------------------------
+# --- on error: is_error + canonical JSON, NEVER free text ---------------------------------
 
 
 def test_invalid_search_arguments_return_json_validation_error_on_the_wire(
     contract_vault: tuple[Path, Path],
 ) -> None:
-    """Args inválidos (`top_k`, globs `..`/absoluto/vacío) → `VALIDATION_ERROR` JSON en el wire.
+    """Invalid args (`top_k`, `..`/absolute/empty globs) → `VALIDATION_ERROR` JSON on the wire.
 
-    Cada caso sale con `is_error = true` y `content[0].text` parseable con la
-    forma LEGADA `{error:{code,message,details}}` (plan §Taxonomía) — el
-    resultado de `wire_payload` ya habría hecho fallar el test si el texto
-    fuera prosa.
+    Each case comes out with `is_error = true` and parseable `content[0].text` with the
+    LEGACY shape `{error:{code,message,details}}` (plan §Taxonomy) — the
+    `wire_payload` result would already have failed the test if the text
+    were prose.
     """
     vault, models_link = contract_vault
     env = server_env(vault, models_link)
@@ -307,14 +308,14 @@ def test_invalid_search_arguments_return_json_validation_error_on_the_wire(
 
 
 def test_missing_index_answers_index_empty_as_json_error(tmp_path: Path) -> None:
-    """Vault SIN índice con embedder local declarado → `INDEX_EMPTY` legado en el wire."""
+    """Vault WITHOUT an index with a declared local embedder → legacy `INDEX_EMPTY` on the wire."""
     (tmp_path / "00-resources").mkdir(parents=True)
     _write_toml(
         tmp_path,
         f'[embedding]\nprovider = "local"\nmodel = "{SAMPLE_MODEL}"\n'
         f'revision = "{SAMPLE_REVISION}"\n',
-    )  # sin default: el escenario declara su modelo; INDEX_EMPTY no carga pesos
-    env = server_env(tmp_path)  # sin env de modelo: INDEX_EMPTY no debe cargar pesos
+    )  # no default: the scenario declares its model; INDEX_EMPTY loads no weights
+    env = server_env(tmp_path)  # no model env: INDEX_EMPTY must not load weights
 
     async def call() -> tuple[CallToolResult, dict[str, object]]:
         async with running_server(env) as session:
@@ -327,27 +328,27 @@ def test_missing_index_answers_index_empty_as_json_error(tmp_path: Path) -> None
     error = payload["error"]
     assert list(error) == ["code", "message", "details"]
     assert error["code"] == "INDEX_EMPTY"
-    assert error["message"] == "El índice no existe; ejecute index_refresh()."
+    assert error["message"] == "The index does not exist; run index_refresh()."
     assert error["details"] is None
 
 
 @pytest.mark.parametrize("tool", ["search", "index_refresh", "add_source", "rag_status"])
 def test_escaping_model_dir_returns_validation_error_on_the_wire(tmp_path: Path, tool: str) -> None:
-    """`MODEL_DIR` con `..` ⇒ `VALIDATION_ERROR` en el wire para las CUATRO tools (B′).
+    """`MODEL_DIR` with `..` ⇒ `VALIDATION_ERROR` on the wire for all FOUR tools (B′).
 
-    Gap S1 e2e: la env `MODEL_DIR` del hijo escapa del vault y `load_config`
-    lanza `ModelDirError` (`ValueError`) en toda tool que lo consulte — `search`
-    vía `embedder_available`, `index_refresh`/`add_source` vía las raíces,
-    `rag_status` vía el seam de config. La guarda compartida (`internal_guard`)
-    debe traducirlo a `VALIDATION_ERROR` canónico antes del `except Exception`
-    genérico — nunca `INTERNAL`: JSON parseable en `content[0].text` con
-    `is_error = true`, sin texto libre.
+    S1 e2e gap: the child's `MODEL_DIR` env escapes the vault and `load_config`
+    raises `ModelDirError` (`ValueError`) in every tool that consults it — `search`
+    via `embedder_available`, `index_refresh`/`add_source` via the roots,
+    `rag_status` via the config seam. The shared guard (`internal_guard`)
+    must translate it to canonical `VALIDATION_ERROR` before the generic
+    `except Exception` — never `INTERNAL`: parseable JSON in `content[0].text` with
+    `is_error = true`, no free text.
     """
     (tmp_path / "00-resources").mkdir()
     source = tmp_path / "00-resources" / "origen.md"
     source.write_text("# Origen\n", encoding="utf-8")
     env = server_env(tmp_path)
-    env[MODEL_DIR_ENV] = "../fuera"  # segmentos `..`: escape del vault (B′)
+    env[MODEL_DIR_ENV] = "../fuera"  # `..` segments: vault escape (B′)
     arguments: dict[str, object] = {
         "search": {"query": GOLDEN_QUERY},
         "index_refresh": {},
@@ -373,15 +374,16 @@ def test_escaping_model_dir_returns_validation_error_on_the_wire(tmp_path: Path,
 def test_canonical_model_dir_symlink_is_accepted_on_the_wire(
     contract_vault: tuple[Path, Path],
 ) -> None:
-    """`MODEL_DIR=".tepochcalli/models"` con ese path symlink a otro disco ⇒ no es escape.
+    """`MODEL_DIR=".tepochcalli/models"` with that path as a symlink to another disk ⇒ not an.
 
-    Regresión S1: el payload declara el default canónico y el fixture lo cumple
-    por symlink (benchmarks y modelos que el usuario mueve fuera del vault);
-    `rag_status` responde `valid: true` con el `model_dir` canónico, nunca
-    `VALIDATION_ERROR`.
+    escape.
+
+    S1 regression: the payload declares the canonical default and the fixture meets it by symlink
+    (benchmarks and models the user moves outside the vault); `rag_status` answers `valid: true`
+    with the canonical `model_dir`, never `VALIDATION_ERROR`.
     """
     vault, models_link = contract_vault
-    assert models_link.is_symlink(), "el fixture enlaza .tepochcalli/models fuera del vault"
+    assert models_link.is_symlink(), "the fixture links .tepochcalli/models outside the vault"
     env = server_env(vault, models_link)
     env[MODEL_DIR_ENV] = ".tepochcalli/models"
 
@@ -398,23 +400,28 @@ def test_canonical_model_dir_symlink_is_accepted_on_the_wire(
         "valid": True,
         "problems": [],
         "unknown_env": [],
+        "extraction": {
+            "max_file_bytes": 104_857_600,
+            "max_total_chars": 20_000_000,
+            "max_output_chars": 10_000_000,
+        },
     }
 
 
-# --- instalación degradada (salida 5 / D15): el AC end-to-end de T8 ------------------------
+# --- degraded installation (output 5 / D15): T8's end-to-end AC ------------------------
 
 
 def test_degraded_install_returns_e_no_embedder_and_degraded_rag_status(tmp_path: Path) -> None:
-    """`provider = "none"` ⇒ `search`/`index_refresh` = `E_NO_EMBEDDER` y `rag_status` degraded.
+    """`provider = "none"` ⇒ `search`/`index_refresh` = `E_NO_EMBEDDER` and degraded `rag_status`.
 
-    El `health.fix_hint` es el literal de spec §rag_status. End-to-end sobre
-    el proceso real: la precedencia `E_NO_EMBEDDER` >
-    `INDEX_EMPTY` se demuestra AQUÍ (el vault ni siquiera tiene db) — la
-    regla del vault obliga al agente a reportar la guía, no el error crudo.
+    The `health.fix_hint` is the literal of spec §rag_status. End-to-end over
+    the real process: the precedence `E_NO_EMBEDDER` >
+    `INDEX_EMPTY` is proven HERE (the vault has not even a db) — the
+    vault rule forces the agent to report the guide, not the raw error.
     """
     _write_toml(tmp_path, '[embedding]\nprovider = "none"\n')
-    (tmp_path / "00-resources").mkdir()  # el default `index_refresh()` exige la raíz (T8)
-    env = server_env(tmp_path)  # la degradación jamás debe cargar pesos
+    (tmp_path / "00-resources").mkdir()  # the default `index_refresh()` requires the root (T8)
+    env = server_env(tmp_path)  # degradation must never load weights
 
     async def journey() -> tuple[
         CallToolResult,
@@ -435,7 +442,7 @@ def test_degraded_install_returns_e_no_embedder_and_degraded_rag_status(tmp_path
 
     status_result, status, search_result, search, refresh_result, refresh = asyncio.run(journey())
 
-    # rag_status: 4 bloques exactos, degraded con su guía y techo ADR-025 (D7.3).
+    # rag_status: 4 exact blocks, degraded with its guide and ADR-030 ceiling (D7.3).
     assert not status_result.is_error
     assert list(status) == RAG_STATUS_BLOCKS
     for block, keys in RAG_STATUS_INNER_KEYS.items():
@@ -459,28 +466,28 @@ def test_degraded_install_returns_e_no_embedder_and_degraded_rag_status(tmp_path
     assert status["health"] == {
         "state": "degraded",
         "reason": "E_NO_EMBEDDER",
-        # Literal del ejemplo «instalación con Configurar después» de
-        # spec-mcp-server §rag_status — la regla del vault obliga a reportar
-        # ESTE texto (anclado en la spec, no en `errors.FIX_NO_EMBEDDER`).
-        "fix_hint": "Ejecuta `tepochcalli config embedder` y luego `index_refresh()`",
+        # Literal of the “install with Configure later” example of
+        # spec-mcp-server §rag_status — the vault rule forces reporting
+        # THIS text (anchored in the spec, not in `errors.FIX_NO_EMBEDDER`).
+        "fix_hint": "Run `uvx tepochcalli config embedder` and then `index_refresh()`",
     }
     assert (
         budget.estimate_tokens(json.dumps(status, ensure_ascii=False))
         < budget.RAG_STATUS_TOKEN_CEILING
     )
 
-    # search: E_NO_EMBEDDER en el wire — precede a INDEX_EMPTY (vault sin db).
+    # search: E_NO_EMBEDDER on the wire — it precedes INDEX_EMPTY (vault with no db).
     assert search_result.is_error
-    assert search == errors.no_embedder(), "payload byte a byte igual al constructor del dominio"
+    assert search == errors.no_embedder(), "payload byte for byte equal to the domain constructor"
     assert list(search["error"]) == ["code", "message", "fix_hint"]
 
-    # index_refresh: también emisor (spec §Códigos) — sin embedder no hay ciclo Δ.
+    # index_refresh: also an emitter (spec §Codes) — with no embedder there is no Δ cycle.
     assert refresh_result.is_error
     assert refresh == errors.no_embedder()
 
 
 def _resources_paths(vault: Path) -> set[str]:
-    """Snapshot de rutas bajo `00-resources/` (relativas al vault) — prueba de NO escritura."""
+    """Snapshot of paths under `00-resources/` (vault-relative) — proof of NO writing."""
     resources = vault / "00-resources"
     if not resources.is_dir():
         return set()
@@ -490,15 +497,15 @@ def _resources_paths(vault: Path) -> set[str]:
 def test_degraded_install_add_source_returns_e_no_embedder_and_writes_nothing(
     tmp_path: Path,
 ) -> None:
-    """`provider = "none"` ⇒ `add_source` = `E_NO_EMBEDDER` y CERO escritura (spec §Códigos).
+    """`provider = "none"` ⇒ `add_source` = `E_NO_EMBEDDER` and ZERO writing (spec §Codes).
 
-    Spec-mcp-server.md:151 exige `E_NO_EMBEDDER` para `search`, `index_refresh`
-    **y `add_source`**; el test vecino recorre las dos primeras y deja fuera la
-    tercera. End-to-end contra el proceso real, con una fuente `file:`
-    DENTRO del vault que SÍ existe: si el corte faltara, la conversión real
-    escribiría el `.md` y el refresh fallaría más tarde (enmascarando el
-    código correcto con `INTERNAL`). Por eso aquí se afirman las dos mitades:
-    el dialecto en el wire Y el efecto secundario ausente.
+    spec-mcp-server.md:151 requires `E_NO_EMBEDDER` for `search`, `index_refresh`
+    **and `add_source`**; the neighbouring test walks the first two and leaves out the
+    third. End-to-end against the real process, with a `file:` source
+    INSIDE the vault that DOES exist: if the cut were missing, the real conversion
+    would write the `.md` and the refresh would fail later (masking the
+    correct code with `INTERNAL`). Hence both halves are asserted here:
+    the dialect on the wire AND the absent side effect.
     """
     _write_toml(tmp_path, '[embedding]\nprovider = "none"\n')
     staging = tmp_path / "staging"
@@ -506,7 +513,7 @@ def test_degraded_install_add_source_returns_e_no_embedder_and_writes_nothing(
     source = staging / "degradado.md"
     source.write_text("# Degradado\n\nfuente real dentro del vault\n", encoding="utf-8")
     before = _resources_paths(tmp_path)
-    env = server_env(tmp_path)  # la degradación jamás debe cargar pesos
+    env = server_env(tmp_path)  # degradation must never load weights
 
     async def call() -> tuple[CallToolResult, dict[str, object]]:
         async with running_server(env) as session:
@@ -516,12 +523,12 @@ def test_degraded_install_add_source_returns_e_no_embedder_and_writes_nothing(
     result, payload = asyncio.run(call())
 
     assert result.is_error
-    assert payload == errors.no_embedder(), "payload byte a byte igual al constructor del dominio"
-    assert _resources_paths(tmp_path) == before, "sin embedder no se escribe NADA en 00-resources/"
-    assert not (tmp_path / "00-resources" / "_inbox").exists(), "ni siquiera se crea el destino"
+    assert payload == errors.no_embedder(), "payload byte for byte equal to the domain constructor"
+    assert _resources_paths(tmp_path) == before, "with no embedder NOTHING written in 00-resources/"
+    assert not (tmp_path / "00-resources" / "_inbox").exists(), "not even the destination exists"
 
 
-# --- los E_* RECORRIENDO el proceso: escenario real por código y por stdio -----------------
+# --- the E_* CROSSING the process: real scenario by code and by stdio -----------------
 
 
 def test_api_auth_travels_the_wire_from_search_on_litellm_without_key(
@@ -529,20 +536,20 @@ def test_api_auth_travels_the_wire_from_search_on_litellm_without_key(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """D6-5 pagada: `E_API_AUTH` EN EL WIRE — proceso real, litellm SIN clave, cero red.
+    """D6-5 paid: `E_API_AUTH` ON THE WIRE — real process, litellm WITHOUT a key, zero network.
 
-    El contract test por código que la deuda D6-5 declaró sin RED aislada (el
-    patrón `-k` de T6 no matcheó nada): aquí la llamada sale por stdio contra
-    `python -m tepochcalli_mcp` y se afirma el dialecto tal cual lo recibe el
-    harness — JSON en `content[0].text`, `is_error = true`, SOLO el nombre de
-    la env var y jamás un valor de clave. El chequeo de clave es local: el
-    hijo arranca con el canario `nonet` y no diala nada.
+    The per-code contract test debt D6-5 declared with no isolated RED (T6's
+    `-k` pattern matched nothing): here the call goes out over stdio against
+    `python -m tepochcalli_mcp` and the dialect is asserted exactly as the
+    harness receives it — JSON in `content[0].text`, `is_error = true`, ONLY the
+    name of the env var and never a key value. The key check is local: the
+    child starts with the `nonet` canary and dials nothing.
     """
     vault, models_link = contract_vault
     clone = _cloned_vault(vault, tmp_path)
     _write_toml(clone, f'[embedding]\nprovider = "litellm"\nmodel = "{SAMPLE_MODEL}"\n')
-    # ANTES de montar la env: el hijo hereda `os.environ` sin la clave.
-    monkeypatch.delenv(DEFAULT_API_KEY_ENV, raising=False)
+    # BEFORE mounting the env: the child inherits `os.environ` without the key.
+    monkeypatch.delenv(DEFAULT_ENV_NAME_API_KEY, raising=False)
     env = server_env(clone, models_link)
 
     async def call() -> tuple[CallToolResult, dict[str, object]]:
@@ -556,16 +563,16 @@ def test_api_auth_travels_the_wire_from_search_on_litellm_without_key(
     error = payload["error"]
     assert list(error) == ["code", "message", "fix_hint"]
     assert error["code"] == "E_API_AUTH"
-    assert DEFAULT_API_KEY_ENV in error["message"], "nombra QUÉ clave (accionable)"
+    assert DEFAULT_ENV_NAME_API_KEY in error["message"], "names WHICH key (actionable)"
     assert error["fix_hint"] == errors.FIX_API_AUTH
-    assert "sk-" not in result.content[0].text, "jamás un valor de clave en el wire"
+    assert "sk-" not in result.content[0].text, "never a key value on the wire"
 
 
 def test_model_mismatch_travels_the_wire_without_crossing_dims(
     contract_vault: tuple[Path, Path],
     tmp_path: Path,
 ) -> None:
-    """`E_MODEL_MISMATCH` en el wire + alias legado en `details` — search NO cruza dims."""
+    """`E_MODEL_MISMATCH` on the wire + legacy alias in `details` — search does NOT cross dims."""
     vault, _models_link = contract_vault
     clone = _cloned_vault(vault, tmp_path)
     _write_toml(
@@ -573,8 +580,8 @@ def test_model_mismatch_travels_the_wire_without_crossing_dims(
         f'[embedding]\nprovider = "local"\nmodel = "modelo-de-otra-vida"\n'
         f'revision = "{SAMPLE_REVISION}"\n',
     )
-    # SIN env de modelo: el mismatch precede a cualquier embed — si cargara pesos,
-    # la ausencia de cache lo dejaría en `E_OFFLINE_NO_CACHE` y el test fallaría.
+    # NO model env: the mismatch precedes any embed — if it loaded weights,
+    # the missing cache would leave it at `E_OFFLINE_NO_CACHE` and the test would fail.
     env = server_env(clone)
 
     async def call() -> tuple[CallToolResult, dict[str, object]]:
@@ -590,10 +597,11 @@ def test_model_mismatch_travels_the_wire_without_crossing_dims(
     assert "modelo-de-otra-vida" in error["message"]
     assert SAMPLE_MODEL in error["message"]
     assert error["fix_hint"] == errors.FIX_MODEL_MISMATCH
-    # Ancla a la spec §INDEX_STALE_MODEL («requiere `tepochcalli reindex --confirm`»):
-    # sin esto el texto del fix viaja auto-referenciado y una derivación silenciosa
-    # del literal pasaría inadvertida (la unidad solo leía no-vacío para este código).
-    assert "reindex --confirm" in error["fix_hint"]
+    # Anchor to spec §INDEX_STALE_MODEL (beta.23: `index_refresh()` rebuilds):
+    # without this the fix text travels self-referenced and a silent derivation
+    # of the literal would pass unnoticed (the unit read only non-empty for this code).
+    assert "index_refresh()" in error["fix_hint"]
+    assert "reindex --confirm" not in error["fix_hint"]
     assert error["details"] == {"legacy_code": "INDEX_STALE_MODEL"}
 
 
@@ -601,22 +609,22 @@ def test_offline_without_cache_travels_the_wire_as_e_offline_no_cache(
     contract_vault: tuple[Path, Path],
     tmp_path: Path,
 ) -> None:
-    """Snapshot con los ficheros esperados pero ILEGIBLE + offline ⇒ `E_OFFLINE_NO_CACHE`.
+    """Snapshot with the expected files but UNREADABLE + offline ⇒ `E_OFFLINE_NO_CACHE`.
 
-    T6: la ausencia o la falta de pesos del snapshot es `E_MODEL_INVALID` (más
-    precisa, TD-29); este caso conserva el contrato de `E_OFFLINE_NO_CACHE` para un
-    snapshot que **pasa** la comprobación barata (manifiesto + fichero de pesos) y
-    aun así no se puede cargar sin red: los pesos son basura, no un modelo. El hijo
-    corre con `HF_HUB_OFFLINE=1` y un `HF_HOME` vacío.
+    T6: the snapshot's absence or missing weights is `E_MODEL_INVALID` (more
+    precise, TD-29); this case keeps the `E_OFFLINE_NO_CACHE` contract for a
+    snapshot that **passes** the cheap check (manifest + weights file) and
+    still cannot be loaded with no network: the weights are garbage, not a model. The child
+    runs with `HF_HUB_OFFLINE=1` and an empty `HF_HOME`.
     """
     vault, _models_link = contract_vault
     clone = _cloned_vault(vault, tmp_path, empty_models=True)
     stable = clone / ".tepochcalli" / "models" / f"{model_slug(SAMPLE_MODEL)}@{SAMPLE_REVISION}"
     stable.mkdir()
     (stable / "config.json").write_text("{}", encoding="utf-8")
-    (stable / "model.safetensors").write_bytes(b"no es un safetensors")  # no es un modelo válido
-    # HF_HOME vacío + HF_HUB_OFFLINE=1 (server_env lo fija con model_cache):
-    # la carga local falla contra un cache sin modelo cargable y SIN intento de red.
+    (stable / "model.safetensors").write_bytes(b"no es un safetensors")  # it is not a valid model
+    # empty HF_HOME + HF_HUB_OFFLINE=1 (server_env sets it with model_cache):
+    # the local load fails against a cache with no loadable model and NO network attempt.
     env = server_env(clone, clone / ".tepochcalli" / "models")
 
     async def call() -> tuple[CallToolResult, dict[str, object]]:
@@ -636,15 +644,15 @@ def test_model_that_cannot_be_materialized_travels_the_wire_as_e_model_invalid(
     contract_vault: tuple[Path, Path],
     tmp_path: Path,
 ) -> None:
-    """Cache VACÍO sin modo offline ⇒ `E_MODEL_INVALID` — y cero sockets por construcción.
+    """EMPTY cache with no offline mode ⇒ `E_MODEL_INVALID` — and zero sockets by construction.
 
-    Es la otra mitad del par T6 (offline vs inválido): con los flags offline
-    retirados el clasificador debe caer en `E_MODEL_INVALID`. Para no depender
-    del backoff wall-clock de huggingface_hub (reintentos de hasta ~25 s que
-    romperían la regla anti-flake de la suite) ni abrir ni un solo socket, el
-    hijo arranca con `HF_ENDPOINT` en un esquema no-http: httpx lanza
-    `UnsupportedProtocol` ANTES de cualquier I/O — determinismo sin sleeps y
-    cero red más fuerte que el propio canario.
+    It is the other half of the T6 pair (offline vs invalid): with the offline flags
+    removed the classifier must land on `E_MODEL_INVALID`. So as not to depend
+    on huggingface_hub's wall-clock backoff (retries of up to ~25 s that
+    would break the suite's anti-flake rule) nor open a single socket, the
+    child starts with `HF_ENDPOINT` on a non-http scheme: httpx raises
+    `UnsupportedProtocol` BEFORE any I/O — determinism with no sleeps and
+    zero network stronger than the canary itself.
     """
     vault, _models_link = contract_vault
     clone = _cloned_vault(vault, tmp_path, empty_models=True)
@@ -666,13 +674,13 @@ def test_model_that_cannot_be_materialized_travels_the_wire_as_e_model_invalid(
     assert error["fix_hint"] == errors.FIX_MODEL_INVALID
 
 
-# --- path_filter: globs VÁLIDOS con prefijo 00-resources/ ---------------------------------
+# --- path_filter: VALID globs with the 00-resources/ prefix ---------------------------------
 
 
 def test_valid_path_filter_globs_prefilter_results_on_the_wire(
     contract_vault: tuple[Path, Path],
 ) -> None:
-    """Glob válido bajo `00-resources/` prefiltra de verdad; sin match ⇒ vacío SIN error."""
+    """Valid glob under `00-resources/` really prefilters; no match ⇒ empty WITHOUT error."""
     vault, models_link = contract_vault
     env = server_env(vault, models_link)
 
@@ -696,14 +704,14 @@ def test_valid_path_filter_globs_prefilter_results_on_the_wire(
     payloads = asyncio.run(calls())
 
     general = payloads["general"]["results"]
-    assert general, "sin filtro, el vault indexado responde"
+    assert general, "with no filter, the indexed vault answers"
     assert any(not str(item["source_path"]).startswith("00-resources/sub/") for item in general), (
-        "sin filtro debe haber resultados fuera de sub/ (si no, el prefiltra sería vacío)"
+        "with no filter, results must exist outside sub/ (otherwise prefilter is vacuous)"
     )
 
     filtered = payloads["filtered"]["results"]
-    assert filtered, "00-resources/sub/* debe devolver la nota anidada"
+    assert filtered, "00-resources/sub/* must return the nested note"
     assert all(str(item["source_path"]).startswith("00-resources/sub/") for item in filtered)
 
-    assert payloads["no_match"]["results"] == [], "glob válido sin match: vacío, no error"
+    assert payloads["no_match"]["results"] == [], "valid glob with no match: empty, not an error"
     assert "error" not in payloads["no_match"]

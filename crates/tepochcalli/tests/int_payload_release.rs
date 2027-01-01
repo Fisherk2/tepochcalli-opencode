@@ -16,8 +16,8 @@ use std::net::TcpListener;
 use common::helpers::sha256_hex;
 use tepochcalli::adapters::{is_loopback_base, mirror_http_non_loopback, ReleasePayload};
 
-/// L4-2: clasificación de host — loopback (127/::1/localhost) y mirror
-/// http no-loopback.
+/// L4-2: host classification — loopback (127/::1/localhost) and non-loopback http
+/// mirror.
 #[test]
 fn loopback_and_mirror_classification() {
     assert!(is_loopback_base("http://127.0.0.1:9/dl"));

@@ -91,8 +91,8 @@ pub(crate) fn ensure_private_dir(dir: &Path) -> std::io::Result<()> {
     }
 }
 
-/// Timestamped log path under `base`: `run-<pid>.log` (S7: un solo log por
-/// corrida para el log por niveles + trail, también para mantenimiento).
+/// Timestamped log path under `base`: `run-<pid>.log` (S7: a single log
+/// per run for the leveled + trail log, also for maintenance).
 #[must_use]
 pub fn run_log_path_in(base: &Path, pid: u32) -> PathBuf {
     base.join(format!("run-{pid}.log"))
@@ -109,14 +109,14 @@ pub fn now_secs() -> u64 {
 
 /// Best-effort append of one failure entry; never fails the install further.
 ///
-/// Única costura de append a disco de los hitos y los informes: el contenido
-/// pasa por el MISMO redactor que el escritor del trail
-/// ([`crate::domain::failure::scrub_line`]) ANTES del `writeln`, porque el
-/// gate S7 exige cero `hf_`/`sk-` en el archivo y `log_milestone` mete rutas
-/// de vault en crudo (`preamble: target <ruta>`). Redacta además con los
-/// secretos anotados (`note_secrets`): el `report` tapa los suyos, pero un
-/// secreto sin prefijo que llega por el stderr del hijo solo lo anotado lo
-/// borra.
+/// Unique append-to-disk seam of milestones and reports: the content goes
+/// through the SAME editor as the trail writer
+/// ([`crate::domain::failure::scrub_line`]) BEFORE the `writeln`, because
+/// the S7 gate requires zero `hf_`/`sk-` in the file and `log_milestone`
+/// puts raw vault paths (`preamble: target <path>`). It also writes with the
+/// annotated secrets (`note_secrets`): the `report` covers its own, but a
+/// secret without a prefix that arrives through the child's stderr only
+/// deletes the annotated ones.
 pub fn write_failure_log(path: &Path, entry: &str) {
     if let Some(parent) = path.parent() {
         let _ = ensure_private_dir(parent);
@@ -135,21 +135,22 @@ pub fn write_failure_log(path: &Path, entry: &str) {
 }
 
 thread_local! {
-    /// Log de la corrida abierto al arrancar: `(ruta, instante de apertura)`.
-    /// Es el MISMO fichero que el panel de fallo publica, así que los hitos
-    /// medidos sobreviven al fallo en vez de nacer con él.
+    /// Run log opened at startup: `(path, opening time)`. It is the SAME file
+    /// that the bug panel publishes, so the measured milestones survive the
+    /// bug instead of being born with it.
     static RUN_LOG: RefCell<Option<(PathBuf, std::time::Instant)>> = const { RefCell::new(None) };
 }
 
-/// Abre (una sola vez por corrida) el log bajo el state dir:
+/// Opens (only once per run) the log under the state dir:
 /// `run-<pid>.log`.
 #[must_use]
 pub fn begin_run_log() -> PathBuf {
     begin_run_log_in(&state_dir(), std::process::id())
 }
 
-/// Igual que [`begin_run_log`] con base e id explícitos (tests sin tocar el
-/// state dir real). Abrir dos veces devuelve la misma ruta y no trunca.
+/// Same as [`begin_run_log`] with explicit base and id (tests without
+/// touching the current state dir). Opening twice returns the same path and
+/// does not truncate.
 pub fn begin_run_log_in(base: &Path, pid: u32) -> PathBuf {
     RUN_LOG.with(|cell| {
         let mut slot = cell.borrow_mut();
@@ -160,9 +161,10 @@ pub fn begin_run_log_in(base: &Path, pid: u32) -> PathBuf {
         if let Some(parent) = path.parent() {
             let _ = ensure_private_dir(parent);
         }
-        // El fichero existe desde el arranque: el panel no anuncia un log que
-        // todavía no se escribió. Append (nunca truncar): el mismo
-        // `run-<pid>.log` que `init_logging` ya abrió conserva sus líneas.
+        // The file exists since startup: the panel does not announce a log
+        // that has not yet been written. Append (never truncate): The same
+        // `run-<pid>.log` that `init_logging` already opened retains its
+        // lines.
         let _ = std::fs::OpenOptions::new()
             .create(true)
             .append(true)
@@ -172,9 +174,9 @@ pub fn begin_run_log_in(base: &Path, pid: u32) -> PathBuf {
     })
 }
 
-/// `[{HH:MM:SS.mmm} +{elapsed}ms] {line}` en el log de la corrida: el
-/// reloj del trail (UTC propio de `domain::clock`, S2) más el elapsed
-/// acumulado. Sin log abierto es un no-op (comandos sin `install`).
+/// `[{HH:MM:SS.mmm} +{elapsed}ms] {line}` in the run log: the trail
+/// clock (UTC of `domain::clock`, S2) plus the accumulated elapsed.
+/// Without log open it is a no-op (commands without `install`).
 pub fn log_milestone(line: &str) {
     RUN_LOG.with(|cell| {
         if let Some((path, started)) = cell.borrow().as_ref() {
@@ -191,13 +193,13 @@ pub fn log_milestone(line: &str) {
     });
 }
 
-/// Ruta del log de esta corrida; el panel de fallo publica exactamente esta.
+/// Log path for this run; The bug panel publishes exactly this.
 #[must_use]
 pub fn current_run_log() -> Option<PathBuf> {
     RUN_LOG.with(|cell| cell.borrow().as_ref().map(|(path, _)| path.clone()))
 }
 
-/// Cierra el log de la corrida (solo tests: producción vive hasta el exit).
+/// Closes the run log (tests only: production lives until exit).
 pub fn end_run_log() {
     RUN_LOG.with(|cell| {
         *cell.borrow_mut() = None;
@@ -229,30 +231,30 @@ mod tests {
 
     #[test]
     fn config_value_unescapes_what_the_writer_escaped() {
-        // Forma que `embedder_menu::external_config` produce para una clave
-        // con comilla y barra: el secreto tiene que leerse exacto para que el
-        // redactor pueda borrarlo entero (un fragmento sobrevive al log).
+        // Shape `embedder_menu::external_config` produces for a key with a quote
+        // and a backslash: the secret must read back exact so the redactor can
+        // delete it whole (a fragment survives into the log otherwise).
         let body = "[embedding]\nprovider = \"litellm\"\n\
                     model = \"openai/text-embedding-3-small\"\n\
                     api_key = \"sk-\\\"a\\\\b\"\n";
         assert_eq!(
             config_value(body, "api_key").as_deref(),
             Some("sk-\"a\\b"),
-            "leer la clave debe devolver el valor original"
+            "reading the key must return the original value"
         );
     }
 
-    /// El log nace al arrancar y acumula una línea por hito con su
-    /// timestamp y el tiempo transcurrido desde la apertura.
+    /// The log is born at startup and accumulates one line per milestone with its
+    /// timestamp and the time elapsed since opening.
     #[test]
     fn the_run_log_records_each_milestone_with_timestamp_and_elapsed() {
         end_run_log();
-        let dir = tempfile::tempdir().expect("base del state dir");
+        let dir = tempfile::tempdir().expect("state dir base");
         let path = begin_run_log_in(dir.path(), 42);
         assert_eq!(current_run_log().as_deref(), Some(path.as_path()));
         log_milestone("I1 workspace files");
         log_milestone("I5 deps + index-meta");
-        // Abrir de nuevo no trunca ni cambia de fichero.
+        // Reopening neither truncates nor changes file.
         assert_eq!(begin_run_log_in(dir.path(), 42), path);
         end_run_log();
         assert_eq!(current_run_log(), None, "cerrado tras end_run_log");
@@ -261,7 +263,7 @@ mod tests {
         assert_eq!(name, "run-42.log");
         let body = std::fs::read_to_string(&path).expect("log escrito");
         let lines: Vec<&str> = body.lines().collect();
-        assert_eq!(lines.len(), 2, "una línea por hito: {body}");
+        assert_eq!(lines.len(), 2, "one line per milestone: {body}");
         for (line, expected) in lines
             .iter()
             .zip(["I1 workspace files", "I5 deps + index-meta"])
@@ -271,18 +273,18 @@ mod tests {
             assert!(line.contains("ms] "), "milisegundos: {line}");
             assert!(line.ends_with(expected), "{line}");
         }
-        // Sin log abierto, escribir un hito es un no-op.
+        // With no open log, writing a milestone is a no-op.
         log_milestone("sin log");
     }
 
-    /// S7 (regresión TDD 2026-12-08): el gate `grep -E 'hf_[A-Za-z]|sk-'` = 0
-    /// es sobre el `.log`, y `preamble: target <ruta del vault>` viaja por
-    /// `log_milestone` — una ruta con componente `hf_…` no puede aterrizar
-    /// en crudo en el archivo aunque la capa del trail sí redactaría.
+    /// S7 (TDD regression 2026-12-08): the `grep -E 'hf_[A-Za-z]|sk-'` = 0 gate
+    /// is over the `.log`, and `preamble: target <vault path>` travels via
+    /// `log_milestone` — a path with an `hf_…` component cannot land raw
+    /// in the file even though the trail layer would redact it.
     #[test]
     fn los_hitos_se_escriben_redactados_en_el_log_de_la_corrida() {
         end_run_log();
-        let dir = tempfile::tempdir().expect("base del state dir");
+        let dir = tempfile::tempdir().expect("state dir base");
         begin_run_log_in(dir.path(), 43);
         log_milestone("preamble: target /tmp/vaults/hf_A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6");
         log_milestone("preamble: target /tmp/vaults/sk-live-3f8a/path4");
@@ -291,22 +293,22 @@ mod tests {
         let body = std::fs::read_to_string(run_log_path_in(dir.path(), 43)).expect("log escrito");
         assert!(
             body.contains("[redacted]"),
-            "evidencia de que la redacción corrió: {body}"
+            "evidence that redaction ran: {body}"
         );
-        assert!(!body.contains("hf_"), "hf_ crudo en el log: {body}");
-        assert!(!body.contains("sk-"), "sk- crudo en el log: {body}");
+        assert!(!body.contains("hf_"), "raw hf_ in the log: {body}");
+        assert!(!body.contains("sk-"), "raw sk- in the log: {body}");
     }
 
-    /// P1 (regresión TDD 2026-12-08): un secreto SIN prefijo (`sk-`/`hf_`) que
-    /// solo se conoce por `note_secrets` (la clave viva del vault) no puede
-    /// quedar en claro en el `.log`: `write_failure_log` redacta con la lista
-    /// anotada, no con `&[]`.
+    /// P1 (TDD regression 2026-12-08): a prefix-less secret (`sk-`/`hf_`) known
+    /// only via `note_secrets` (the vault's live key) cannot stay in plaintext
+    /// in the `.log`: `write_failure_log` redacts with the noted list,
+    /// noted, not with `&[]`.
     #[test]
     fn los_secretos_anotados_se_redactan_en_el_log_de_la_corrida() {
         use crate::domain::failure::note_secrets;
 
         end_run_log();
-        let dir = tempfile::tempdir().expect("base del state dir");
+        let dir = tempfile::tempdir().expect("state dir base");
         begin_run_log_in(dir.path(), 45);
         note_secrets(&["S3cr3t-sin-prefijo"]);
         log_milestone("preamble: api S3cr3t-sin-prefijo fin");
@@ -315,21 +317,21 @@ mod tests {
         let body = std::fs::read_to_string(run_log_path_in(dir.path(), 45)).expect("log escrito");
         assert!(
             !body.contains("S3cr3t-sin-prefijo"),
-            "secreto anotado sin prefijo en claro: {body}"
+            "noted prefix-less secret in plaintext: {body}"
         );
         assert!(
             body.contains("[redacted]"),
-            "evidencia de que la redacción corrió: {body}"
+            "evidence that redaction ran: {body}"
         );
     }
 
-    /// P1-3 (fiel del no-truncado): `begin_run_log_in` abre el MISMO
-    /// `run-<pid>.log` en append, así que lo que `init_logging` ya escribió
-    /// no se pierde al abrir el log de la corrida.
+    /// P1-3 (faithful to the non-truncation): `begin_run_log_in` opens the SAME
+    /// `run-<pid>.log` in append, so what `init_logging` already wrote
+    /// is not lost when opening the run log.
     #[test]
     fn begin_run_log_in_no_trunca_un_log_ya_escrito() {
         end_run_log();
-        let dir = tempfile::tempdir().expect("base del state dir");
+        let dir = tempfile::tempdir().expect("state dir base");
         let path = run_log_path_in(dir.path(), 46);
         std::fs::write(&path, "antes\n").expect("log previo");
         begin_run_log_in(dir.path(), 46);
@@ -337,14 +339,14 @@ mod tests {
         end_run_log();
 
         let body = std::fs::read_to_string(&path).expect("log escrito");
-        assert!(body.contains("antes"), "línea previa truncada: {body}");
-        assert!(body.contains("después"), "hito no escrito: {body}");
+        assert!(body.contains("antes"), "previous line truncated: {body}");
+        assert!(body.contains("después"), "milestone not written: {body}");
     }
 
     #[test]
     fn config_value_returns_none_for_an_empty_secret() {
-        // Divergencia deliberada con las otras tres copias (que devuelven
-        // `Some("")`): una clave vacía no es un secreto que borrar.
+        // Deliberate divergence from the other three copies (returning
+        // `Some("")`): an empty key is not a secret to delete.
         assert_eq!(config_value("api_key = \"\"\n", "api_key"), None);
         assert_eq!(config_value("provider = \"none\"\n", "api_key"), None);
     }

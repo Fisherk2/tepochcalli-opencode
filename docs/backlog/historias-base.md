@@ -1,89 +1,89 @@
-# Historias base — §2 (US-001…US-010, US-H1…US-H4), §3 y §6
+# Base stories — §2 (US-001…US-010, US-H1…US-H4), §3 and §6
 
-> Índice y fuentes: [docs/BACKLOG.md](../BACKLOG.md). El texto de estas secciones es la
-> instantánea congelada de `docs/UH.md` (345 líneas) migrada el 2026-11-19, sin resumen.
-> US-H5…US-H11 (flujo destino TUI) viven en [wizard-flujo-destino.md](wizard-flujo-destino.md);
-> el flujo consola 2026-12-01 (US-V01…US-V18) en [wizard-cli-flujo-consola.md](wizard-cli-flujo-consola.md).
+> Index and sources: [docs/BACKLOG.md](../BACKLOG.md). The text of these sections is the
+> frozen snapshot of `docs/UH.md` (345 lines) migrated on 2026-11-19, without summary.
+> US-H5…US-H11 (target TUI flow) live in [wizard-flujo-destino.md](wizard-flujo-destino.md);
+> the 2026-12-01 console flow (US-V01…US-V18) in [wizard-cli-flujo-consola.md](wizard-cli-flujo-consola.md).
 
 ## 2. User stories
 
 | ID | As [role] | I want [action] | So that [benefit] | Priority [high/mid/low] | Complexity [S/M/L] | Status [open/accepted/deferred] | Source [question N] |
 | ---- | ---------- | ---------------- | ------------------- | ------------------------- | -------------------- | --------------------------------- | -------------------- |
-| US-001 | investigador | un vault Obsidian que no interfiera con mi flujo y con carpetas numeradas | trabajar con notas y PDFs con indexación automática de `00-Resources/` | high | M | accepted | UH §1 / C1, C2 |
-| US-002 | investigador | indexación incremental de mis materiales | consultas semánticas con consumo mínimo de tokens | high | L | accepted | UH §1 / C2, C3 |
-| US-003 | agente | el servidor MCP `tepochcalli-rag` | consultar el índice vectorial desde Opencode | high | M | accepted | UH §1 / C3, C4 |
-| US-004 | usuario | Opencode V2 orquestando el LLM con contexto enriquecido | respuestas citadas sobre mis fuentes | high | M | accepted | UH §1 / C5 |
-| US-005 | usuario | un wizard TUI Rust, atómico y versionado | instalar el workspace sin interferir con la meta-configuración del harness | high | L | accepted | Wizard de instalación |
-| US-006 | usuario | un convertidor a Markdown vía MCP | convertir recursos propios o URLs a markdown y añadirlos al índice | mid | M | accepted | UH §1 / C7 |
-| US-007 | usuario | que el wizard gestione las dependencias automáticamente | empezar a usar el workspace sin instalar nada en el host | high | L | deferred | Q-003, Q-004 |
-| US-008 | investigador | los 9 comandos del workflow de investigación | cubrir definición, recolección, evaluación, análisis, citas, redacción, revisión, diseminación y mantenimiento | high | L | accepted | Agent Workflow |
-| US-009 | investigador | 5 agentes primarios con roles y permisos definidos | delegar cada fase del workflow a un agente especializado | high | L | accepted | Agent Workflow |
-| US-010 | agente | skills de investigación instaladas localmente | tener capacidades de research, OSINT, síntesis, gráficos y Obsidian | mid | M | accepted | UH §skills (14 categorías) |
-| US-H1 | investigador | convertir documentos a Markdown con la misma semántica que `local-doc-to-markdown` | reutilizar la conversión conocida con anydoc como fallback | high | M | accepted | H1 (2026-10-30) |
-| US-H2 | usuario | respuestas de conversión que no inunden el contexto del LLM | mantener ~200 tokens por respuesta de conversión | high | S | accepted | H2 (2026-10-30) |
-| US-H3 | usuario | indicar qué directorio escanear o dónde escribir el resultado | dar órdenes directas de escaneo y conversión dentro del vault | high | M | accepted | H3 / B′ (2026-10-30) |
-| US-H4 | agente | una skill espejo de `local-doc-to-markdown` | decidir cuándo y cómo convertir sin adivinar | high | M | accepted | H4 (2026-10-30) |
-| US-H5 | usuario | ver versión, estado e instalación del embedder antes de actuar | saber qué gestiona el wizard y qué opciones tengo | high | M | deferred | H5 (2026-11-18) |
-| US-H6 | usuario | instalar limpiamente el payload en mi workspace destino | tener el runtime `.tepochcalli/` listo con `cocoindex` y `markitdown` | high | M | deferred | H6 (2026-11-18) |
-| US-H7 | usuario | actualizar un workspace con versión anterior | conservar mi trabajo mientras se actualiza el payload | high | M | deferred | H7 (2026-11-18) |
-| US-H8 | usuario | remover solo los artefactos del instalador | limpiar el workspace sin tocar mis notas | mid | S | deferred | H8 (2026-11-18) |
-| US-H9 | usuario | reinstalar o cambiar el modelo embedder sin reinstalar el workspace | gestionar modelos locales y API keys con transparencia de hardware | high | L | deferred | H9 (2026-11-18) |
-| US-H10 | usuario | salir del wizard sin cambios | abortar sin materializar ni modificar nada | low | S | deferred | H10 (2026-11-18) |
-| US-H11 | usuario | que el instalador se cierre de forma confirmada y amable | terminar la operación con agradecimiento a Tepochcalli | low | S | deferred | H11 (2026-11-18) |
+| US-001 | researcher | an Obsidian vault that does not interfere with my flow and with numbered folders | work with notes and PDFs with automatic indexing of `00-Resources/` | high | M | accepted | UH §1 / C1, C2 |
+| US-002 | researcher | incremental indexing of my materials | semantic queries with minimal token consumption | high | L | accepted | UH §1 / C2, C3 |
+| US-003 | agent | the MCP server `tepochcalli-rag` | query the vector index from Opencode | high | M | accepted | UH §1 / C3, C4 |
+| US-004 | user | Opencode V2 orchestrating the LLM with enriched context | cited answers about my sources | high | M | accepted | UH §1 / C5 |
+| US-005 | user | an atomic, versioned Rust TUI wizard | install the workspace without interfering with the harness meta-configuration | high | L | accepted | Installation wizard |
+| US-006 | user | a Markdown converter via MCP | convert my own resources or URLs to markdown and add them to the index | mid | M | accepted | UH §1 / C7 |
+| US-007 | user | the wizard to manage dependencies automatically | start using the workspace without installing anything on the host | high | L | deferred | Q-003, Q-004 |
+| US-008 | researcher | the 9 commands of the research workflow | cover definition, collection, evaluation, analysis, citations, drafting, review, dissemination and maintenance | high | L | accepted | Agent Workflow |
+| US-009 | researcher | 5 primary agents with defined roles and permissions | delegate each phase of the workflow to a specialized agent | high | L | accepted | Agent Workflow |
+| US-010 | agent | research skills installed locally | have research, OSINT, synthesis, graphics and Obsidian capabilities | mid | M | accepted | UH §skills (14 categories) |
+| US-H1 | researcher | convert documents to Markdown with the same semantics as `local-doc-to-markdown` | reuse the known conversion with anydoc as fallback | high | M | accepted | H1 (2026-10-30) |
+| US-H2 | user | conversion responses that do not flood the LLM context | keep ~200 tokens per conversion response | high | S | accepted | H2 (2026-10-30) |
+| US-H3 | user | indicate which directory to scan or where to write the result | give direct scanning and conversion orders inside the vault | high | M | accepted | H3 / B′ (2026-10-30) |
+| US-H4 | agent | a mirror skill of `local-doc-to-markdown` | decide when and how to convert without guessing | high | M | accepted | H4 (2026-10-30) |
+| US-H5 | user | see version, state and embedder installation before acting | know what the wizard manages and what options I have | high | M | deferred | H5 (2026-11-18) |
+| US-H6 | user | cleanly install the payload in my target workspace | have the `.tepochcalli/` runtime ready with `cocoindex` and `markitdown` | high | M | deferred | H6 (2026-11-18) |
+| US-H7 | user | update a workspace with an older version | keep my work while the payload is updated | high | M | deferred | H7 (2026-11-18) |
+| US-H8 | user | remove only the installer's artifacts | clean the workspace without touching my notes | mid | S | deferred | H8 (2026-11-18) |
+| US-H9 | user | reinstall or change the embedder model without reinstalling the workspace | manage local models and API keys with hardware transparency | high | L | deferred | H9 (2026-11-18) |
+| US-H10 | user | leave the wizard without changes | abort without materializing or modifying anything | low | S | deferred | H10 (2026-11-18) |
+| US-H11 | user | the installer to close in a confirmed and friendly way | finish the operation with thanks to Tepochcalli | low | S | deferred | H11 (2026-11-18) |
 
-Los detalles literales de cada historia se conservan en las subsecciones siguientes; el texto de H1–H11 y de las tablas y diagramas del workflow es el de la fuente original, sin resumen. (Split 2026-12-01: las subsecciones US-H5…US-H11 viven en [wizard-flujo-destino.md](wizard-flujo-destino.md); las filas US-V01…US-V18 del flujo consola 2026-12-01, en [wizard-cli-flujo-consola.md](wizard-cli-flujo-consola.md).)
+The literal details of each story are preserved in the following subsections; the text of H1–H11 and of the workflow tables and diagrams is that of the original source, without summary. (Split 2026-12-01: subsections US-H5…US-H11 live in [wizard-flujo-destino.md](wizard-flujo-destino.md); the US-V01…US-V18 rows of the 2026-12-01 console flow, in [wizard-cli-flujo-consola.md](wizard-cli-flujo-consola.md).)
 
-### US-005 — Wizard de instalación
+### US-005 — Installation wizard
 
-Utilizaremos un TUI en forma de instalador atomico y versionado para descargar el workspace de obsidian, en el cual incluirá todo lo mencionado anteriormente, desarrollado en Rust.
-Esto con el fin de no interferir con la meta-configuración del harness de desarrollo, tengo un proyecto con la misma arquitectura de instalación con un gestor de paquetes:
+We will use a TUI in the form of an atomic, versioned installer to download the Obsidian workspace, which will include everything mentioned above, developed in Rust.
+For the purpose of not interfering with the meta-configuration of the development harness, I have a project with the same installation architecture with a package manager:
 
 <https://github.com/Fisherk2/codice-opencode>
 
-En el, los archivos que se instalan están en un directorio llamado `template/`, nosotros haremos lo mismo, todo el contenido que este en `obsidian-workspace/` se instalara al usuario con los requisitos mencionados
+In it, the files that are installed are in a directory called `template/`, we will do the same, all the content in `obsidian-workspace/` will be installed to the user with the mentioned requirements
 
-El directorio `obsidian-workspace/` debe contener obligatoriamente los siguientes directorios:
+The `obsidian-workspace/` directory must mandatorily contain the following directories:
 
-- `00-Resources/`: Es donde el usuario debe añadir sus recursos que deben ser embebidos, podríamos dejarlo vacio o con un markdown y un PDF con información de muestra para testear el RAG, es mas que nada un placeholder
-- `.opencode/`: Es donde se configurara el harness, debe incluir el directorio de skills, comandos y agentes (Proximamente un [plugin](https://opencode.ai/v2/docs/build/plugins/) o tool para asegurar la utilizacion del MCP)
-- `opencode.json`: Es el archivo de configuración general del harness, solo de tu parte, me vas a ayudar como añadir el [MCP](https://opencode.ai/v2/docs/mcp-servers/) de forma local.
-- `.<Directorio con el nombre del motor RAG>/`: Es donde estará el motor RAG.
-- `AGENTS.md`: Es el archivo de instrucciones para los agentes de IA, que servirá como system prompt. En el debe estar establecido como usar el Vault, que herramientas debe utilizar y que recursos debe consultar para entregarle al usuario la mejor respuesta a sus peticiones. Debe priorizar primero usar el MCP que se diseñara para conectar el motor RAG con Opencode, después puede utilizar las herramientas restantes u otros MCPs que el usuario pueda configurar. Este archivo puede ser modificable por el usuario al gusto, así que en ese sentido no podemos restringir su modificación (Para implementaciones futuras, dejaremos este fichero solo con un placeholder cuando añadamos un [plugin](https://opencode.ai/v2/docs/build/plugins/) o tool que pueda utilizar el RAG con Opencode)
+- `00-Resources/`: It is where the user must add their resources that must be embedded, we could leave it empty or with a markdown and a PDF with sample information to test the RAG, it is basically a placeholder
+- `.opencode/`: It is where the harness will be configured, it must include the directory of skills, commands and agents (Soon a [plugin](https://opencode.ai/v2/docs/build/plugins/) or tool to ensure the use of the MCP)
+- `opencode.json`: It is the general configuration file of the harness, only from your part, you are going to help me how to add the [MCP](https://opencode.ai/v2/docs/mcp-servers/) locally.
+- `.<Directory with the name of the RAG engine>/`: It is where the RAG engine will be.
+- `AGENTS.md`: It is the instruction file for the AI agents, which will serve as system prompt. In it must be established how to use the Vault, which tools to use and which resources to consult to give the user the best answer to their requests. It must prioritize first using the MCP that will be designed to connect the RAG engine with Opencode, afterwards it can use the remaining tools or other MCPs that the user may configure. This file may be modifiable by the user at will, so in that sense we cannot restrict its modification (For future implementations, we will leave this file only with a placeholder when we add a [plugin](https://opencode.ai/v2/docs/build/plugins/) or tool that can use the RAG with Opencode)
 
-### US-007 — Instalación de dependencias
+### US-007 — Dependency installation
 
-La gestión de dependencias y su instalación automática por el wizard se plantea en la deuda cognitiva (Q-003 y Q-004, §3): el usuario no debe instalar dependencias en su host nativamente y el instalador debe ser ready-to-use para Opencode. La fuente no cierra estas preguntas, por lo que la historia queda `deferred`; las decisiones de canal y runtime que sí están documentadas se registran en §4.
+Dependency management and its automatic installation by the wizard is raised in the cognitive debt (Q-003 and Q-004, §3): the user must not natively install dependencies on their host and the installer must be ready-to-use for Opencode. The source does not close these questions, so the story remains `deferred`; the channel and runtime decisions that are documented are recorded in §4.
 
-### US-008 — Agent Workflow: 9 comandos del workflow de investigación
+### US-008 — Agent Workflow: 9 commands of the research workflow
 
-Para enriquecer el flujo de trabajo del workspace tenemos que diseñar estos comandos y agentes para la metodologia de investigacion general
+To enrich the workspace workflow we have to design these commands and agents for the general research methodology
 
-| Comando       | Fase Metodológica         | Descripción y Propósito Formal                                                                                                                                                  |
-| :------------ | :------------------------ | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `/rubric`     | **Definición**            | Genera la matriz de investigación: define la pregunta central, objetivos, alcance, criterios de inclusión/exclusión de fuentes y la metodología a aplicar.                      |
-| `/research`   | **Recolección**           | Ejecuta la búsqueda exhaustiva de información en fuentes autorizadas, extrayendo datos, citas y contextos relevantes según la rúbrica.                                          |
-| `/validate`   | **Evaluación Crítica**    | Analiza la información recopilada para detectar contradicciones, sesgos, obsolescencia y verifica la autoridad de las fuentes. Genera un informe de calidad de datos.           |
-| `/synthesize` | **Análisis**              | Estructura la información validada en ejes temáticos, identifica patrones y genera el esquema lógico (outline) que guiará la redacción.                                         |
-| `/cite`       | **Gestión Bibliográfica** | Compila, formatea (APA, MLA, Chicago, etc.) y vincula todas las referencias utilizadas, asegurando la trazabilidad de cada afirmación.                                          |
-| `/draft`      | **Redacción**             | Redacta el documento inicial siguiendo el esquema de `/synthesize`, integrando las citas gestionadas por `/cite`.                                                               |
-| `/review`     | **Refinamiento**          | Simula una revisión por pares. Evalúa el borrador en busca de faltas ortográficas, coherencia argumentativa, claridad y sugiere mejoras sustantivas.                            |
-| `/transform`  | **Diseminación**          | Convierte la investigación en formatos específicos solicitados: hoja de cálculo (CSV/Excel para datos), cuaderno de Python (Jupyter para análisis), presentación o mapa mental. |
-| `/update`     | **Mantenimiento**         | Permite inyectar nueva información o corregir datos específicos en el documento final sin tener que reiniciar todo el flujo de trabajo.                                         |
+| Command | Methodological Phase | Description and Formal Purpose |
+| :--- | :--- | :--- |
+| `/rubric` | **Definition** | Generates the research matrix: defines the central question, objectives, scope, source inclusion/exclusion criteria and the methodology to apply. |
+| `/research` | **Collection** | Runs the exhaustive search of information in authorized sources, extracting relevant data, citations and contexts according to the rubric. |
+| `/validate` | **Critical Evaluation** | Analyzes the collected information to detect contradictions, biases, obsolescence and verifies the authority of the sources. Generates a data quality report. |
+| `/synthesize` | **Analysis** | Structures the validated information into thematic axes, identifies patterns and generates the logical outline that will guide the drafting. |
+| `/cite` | **Bibliographic Management** | Compiles, formats (APA, MLA, Chicago, etc.) and links all the references used, ensuring the traceability of each claim. |
+| `/draft` | **Drafting** | Writes the initial document following the `/synthesize` outline, integrating the citations managed by `/cite`. |
+| `/review` | **Refinement** | Simulates a peer review. Evaluates the draft for spelling mistakes, argumentative coherence, clarity and suggests substantive improvements. |
+| `/transform` | **Dissemination** | Converts the research into specific requested formats: spreadsheet (CSV/Excel for data), Python notebook (Jupyter for analysis), presentation or mind map. |
+| `/update` | **Maintenance** | Allows injecting new information or correcting specific data in the final document without having to restart the whole workflow. |
 
 ```mermaid
 graph TD
-    A[Usuario: Define tema] -->|/rubric| B(Matriz de Investigación)
-    B -->|/research| C[Recolección Exhaustiva de Datos]
-    C -->|/validate| D{¿Datos válidos y sin contradicciones?}
+    A[User: Define topic] -->|/rubric| B(Research Matrix)
+    B -->|/research| C[Exhaustive Data Collection]
+    C -->|/validate| D{Valid data with no contradictions?}
     D -->|No| C
-    D -->|/synthesize| E[Estructuración y Análisis]
-    E -->|/cite| F[Gestión de Referencias Bibliográficas]
-    E -->|/draft| G[Redacción del Borrador Inicial]
-    G -->|/review| H{¿Cumple estándares de calidad?}
-    H -->|No: Correcciones| E
-    H -->|Sí| I[Documento Final Validado]
-    I -->|/transform| J[Salidas Múltiples: CSV, Python, Markdown, PDF]
-    I -->|/update| K[Actualización Puntual de Contenido]
+    D -->|/synthesize| E[Structuring and Analysis]
+    E -->|/cite| F[Bibliographic Reference Management]
+    E -->|/draft| G[Initial Draft Writing]
+    G -->|/review| H{Meets quality standards?}
+    H -->|No: Corrections| E
+    H -->|Yes| I[Validated Final Document]
+    I -->|/transform| J[Multiple Outputs: CSV, Python, Markdown, PDF]
+    I -->|/update| K[Punctual Content Update]
 
     style B fill:#e1f5fe,stroke:#01579b
     style D fill:#fff9c4,stroke:#fbc02d
@@ -93,16 +93,16 @@ graph TD
 
 ```mermaid
 graph TD
-    subgraph "Fases de la Revisión Sistemática (Metodología Profunda)"
-        F1[1. Definición del Protocolo]
-        F2[2. Búsqueda Exhaustiva de Literatura]
-        F3[3. Selección y Evaluación Crítica]
-        F4[4. Extracción y Síntesis de Datos]
-        F5[5. Redacción y Reporte]
-        F6[6. Revisión por Pares y Publicación]
+    subgraph "Phases of the Systematic Review (Deep Methodology)"
+        F1[1. Protocol Definition]
+        F2[2. Exhaustive Literature Search]
+        F3[3. Selection and Critical Evaluation]
+        F4[4. Data Extraction and Synthesis]
+        F5[5. Writing and Reporting]
+        F6[6. Peer Review and Publication]
     end
 
-    subgraph "Comandos del Workspace Opencode"
+    subgraph "Opencode Workspace Commands"
         C1(/rubric)
         C2(/research)
         C3(/validate)
@@ -127,109 +127,109 @@ graph TD
     style F6 fill:#f3e5f5,stroke:#4a148c
 ```
 
-### US-009 — Agentes Primarios
+### US-009 — Primary Agents
 
-| Nombre del Agente Primario                      | Justificación Histórica                                                                                                                                                                                                                    | Propósito en el Workflow                                                                                                                                                                                                                 | Comandos Asignados                                               | Permisos                                                                                                                                                                                                            |
-| :---------------------------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :--------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| **Itzamná**<br>*(Agente General / Orquestador)* | En la mitología maya, es el dios supremo, creador y patrono del conocimiento, la escritura y la sabiduría. Actúa como la fuente primordial de guía y el puente entre lo divino (el sistema) y los sacerdotes (los agentes especializados). | Es la interfaz principal con el usuario. Resuelve dudas generales, ofrece sugerencias contextuales, explica el estado del workspace y enruta las solicitudes hacia los agentes especializados sin ejecutar el pipeline de investigación. | **Ninguno**<br>*(Gestión de interacción general y enrutamiento)* | **Lectura/Escritura (Contexto):** Puede leer el estado general del workspace para ofrecer sugerencias informadas y hacer revisiones.                                                                                |
-| **Nezahualcóyotl**<br>*(El Arquitecto)*         | Rey poeta de Texcoco, reconocido por su profunda filosofía, su genialidad en la ingeniería hidráulica y la codificación de leyes. Representa la visión estratégica, el diseño estructural y el orden lógico.                               | Define el alcance de la investigación, diseña la metodología y estructura el esqueleto lógico (outline) del conocimiento antes de su ejecución.                                                                                          | `/rubric`<br>`/synthesize`                                       | **Lectura/Escritura (Planificación):** Puede crear y modificar documentos de planificación (rúbricas, esquemas, planes de estructura). Sin acceso a la web ni a la redacción final.                                 |
-| **Pochteca**<br>*(El Explorador)*               | Mercaderes de larga distancia del Imperio Mexica. Su función secundaria y más crítica era actuar como los "ojos y oídos" del Tlatoani, recopilando inteligencia y datos de territorios lejanos sin alterar su propio entorno.              | Navega la web, busca información y extrae datos crudos de fuentes externas según los parámetros estrictos definidos por Nezahualcóyotl.                                                                                                  | `/research`                                                      | **Solo Lectura (Workspace) / Navegación (Externo):** Acceso total a MCPs y herramientas de búsqueda, navegadores y lectores de documentos. **Estrictamente sin permisos de escritura** en el workspace del usuario. |
-| **Chilam**<br>*(El Auditor)*                    | Título del sumo sacerdote y profeta maya. Los *Chilam Balam* eran los libros sagrados donde estos sabios compilaban, validaban y preservaban el conocimiento histórico, astronómico y médico, filtrando la verdad.                         | Evalúa la calidad de los datos, detecta contradicciones, formatea las citas bibliográficas y realiza la revisión por pares del contenido para asegurar su veracidad y coherencia.                                                        | `/validate`<br>`/cite`<br>`/review`                              | **Lectura (Total) / Escritura (Auditoría):** Lee todos los datos y borradores. Solo puede escribir en archivos de registro de auditoría, bases de datos de citas o notas de revisión.                               |
-| **Tlacuilo**<br>*(El Ingeniero)*                | El escriba y artesano náhuatl (*tlacuiloa*: escribir/pintando). Era el maestro de los formatos, los pigmentos y el plasmar físicamente el conocimiento en los códices, adaptándolo a la materia (piedra, papel amate, piel).               | Materializa la investigación. Redacta el texto final, formatea los documentos y transforma los datos en los artefactos técnicos solicitados (Markdown, CSV, cuadernos de Python).                                                        | `/draft`<br>`/transform`<br>`/update`                            | **Lectura/Escritura (Workspace):** Permisos exclusivos para crear, sobrescribir y modificar los archivos finales en el workspace (documentos, hojas de cálculo, código). Sin acceso a la navegación web.            |
+| Primary Agent Name | Historical Justification | Purpose in the Workflow | Assigned Commands | Permissions |
+| :--- | :--- | :--- | :--- | :--- |
+| **Kukulkán**<br>*(General Agent / Orchestrator)* | In Maya mythology, he is the supreme god, creator and patron of knowledge, writing and wisdom. He acts as the primordial source of guidance and the bridge between the divine (the system) and the priests (the specialized agents). | He is the main interface with the user. He resolves general doubts, offers contextual suggestions, explains the state of the workspace and routes requests to the specialized agents without executing the research pipeline. | **None**<br>*(General interaction management and routing)* | **Read/Write (Context):** He can read the general state of the workspace to offer informed suggestions and make reviews. |
+| **Nezahualcóyotl**<br>*(The Architect)* | Poet-king of Texcoco, recognized for his profound philosophy, his genius in hydraulic engineering and the codification of laws. He represents the strategic vision, structural design and logical order. | Defines the scope of the research, designs the methodology and structures the logical skeleton (outline) of the knowledge before its execution. | `/rubric`<br>`/synthesize` | **Read/Write (Planning):** He can create and modify planning documents (rubrics, outlines, structure plans). No access to the web or to final drafting. |
+| **Pochteca**<br>*(The Explorer)* | Long-distance merchants of the Mexica Empire. Their secondary and most critical function was to act as the “eyes and ears” of the Tlatoani, gathering intelligence and data from distant territories without altering their own environment. | Navigates the web, searches for information and extracts raw data from external sources according to the strict parameters defined by Nezahualcóyotl. | `/research` | **Read-Only (Workspace) / Navigation (External):** Total access to MCPs and search tools, browsers and document readers. **Strictly no write permissions** in the user's workspace. |
+| **Chilam**<br>*(The Auditor)* | Title of the Maya high priest and prophet. The *Chilam Balam* were the sacred books where these sages compiled, validated and preserved historical, astronomical and medical knowledge, filtering the truth. | Evaluates data quality, detects contradictions, formats bibliographic citations and performs peer review of the content to ensure its veracity and coherence. | `/validate`<br>`/cite`<br>`/review` | **Read (Total) / Write (Audit):** Reads all data and drafts. He can only write to audit log files, citation databases or review notes. |
+| **Tlacuilo**<br>*(The Engineer)* | The Nahuatl scribe and craftsman (*tlacuiloa*: writing/painting). He was the master of formats, pigments and physically shaping knowledge in the codices, adapting it to the material (stone, amate paper, skin). | Materializes the research. Writes the final text, formats the documents and transforms the data into the requested technical artifacts (Markdown, CSV, Python notebooks). | `/draft`<br>`/transform`<br>`/update` | **Read/Write (Workspace):** Exclusive permissions to create, overwrite and modify the final files in the workspace (documents, spreadsheets, code). No access to web navigation. |
 
-### US-010 — Skills de investigación (14 categorías)
+### US-010 — Research skills (14 categories)
 
-Para las skills, necesitamos que cargues la skill `find-skills` para encontrar las skills mas apropiadas:
+For the skills, we need you to load the `find-skills` skill to find the most appropriate skills:
 
 - Research
-- Investigacion
-- OSINT de busqueda exhaustiva de información y recursos
-- Seleccion y evaluacion critica
-- Extraccion y sintesis de datos
-- Redacción y Reporte de investigación
-- Definición de protocolo de investigación
-- Revisión por pares
-- Transformación de datos a hojas de calculo
-- Graficación y Analisis de datos (Jupyter Notebook y R)
+- Research
+- Exhaustive OSINT search for information and resources
+- Critical selection and evaluation
+- Data extraction and synthesis
+- Research writing and reporting
+- Research protocol definition
+- Peer review
+- Data transformation to spreadsheets
+- Data plotting and analysis (Jupyter Notebook and R)
 - LaTeX
-- Administración de Vaults de Obsidian
-- Sintaxis Markdown
-- Diagramas Mermaid, Graphviz y PlantUML
+- Obsidian Vault Administration
+- Markdown Syntax
+- Mermaid, Graphviz and PlantUML diagrams
 
-Instala las skills de forma local, no global, en el proyecto y lo que se descargo muevelo al directorio `obsidian-workspace/.opencode/skills`.
+Install the skills locally, not globally, in the project and move what was downloaded to the `obsidian-workspace/.opencode/skills` directory.
 
-Revisa que no halla skills redundantes o duplicadas.
+Check that there are no redundant or duplicated skills.
 
-### Historias de conversión Markdown + skill tepochcalli-mcp (2026-10-30)
+### Markdown conversion stories + tepochcalli-mcp skill (2026-10-30)
 
-### US-H1 — Paridad anydoc
+### US-H1 — anydoc parity
 
-Como investigador quiero convertir documentos a Markdown con la misma semántica que la skill `local-doc-to-markdown`.
+As a researcher I want to convert documents to Markdown with the same semantics as the `local-doc-to-markdown` skill.
 
-- La tool expone `convert_document(path[, output_path, format])`, `convert_base64` y `list_formats` con la misma semántica que `local-doc-to-markdown`.
-- La conversión masiva (bulk) escribe a disco vía `output_path` y por el wire viaja solo un resumen.
-- anydoc actúa como FALLBACK del conversor.
-- Documento escaneado sin capa de texto ⇒ respuesta «OCR no soportado».
+- The tool exposes `convert_document(path[, output_path, format])`, `convert_base64` and `list_formats` with the same semantics as `local-doc-to-markdown`.
+- Bulk conversion writes to disk via `output_path` and only a summary travels over the wire.
+- anydoc acts as the FALLBACK of the converter.
+- Scanned document with no text layer ⇒ “OCR not supported” response.
 
 ### US-H2 — Summary-only
 
-Como usuario quiero respuestas de conversión que no inunden el contexto del LLM.
+As a user I want conversion responses that do not flood the LLM context.
 
-- La tool devuelve solo `{written_to, source_uri, bytes/chars, preview≤500, truncated}`.
-- Coste aproximado de ~200 tokens por respuesta.
-- Fallo de fuente ⇒ `SOURCE_UNREACHABLE` con guía de solución, sin parciales al LLM.
+- The tool returns only `{written_to, source_uri, bytes/chars, preview≤500, truncated}`.
+- Approximate cost of ~200 tokens per response.
+- Source failure ⇒ `SOURCE_UNREACHABLE` with a solution guide, no partials to the LLM.
 
-### US-H3 — Directorios parametrizados
+### US-H3 — Parameterized directories
 
-Como usuario quiero indicar qué directorio escanear o dónde escribir el resultado.
+As a user I want to indicate which directory to scan or where to write the result.
 
-- «Escanea `sources/` e indexa» e «convierte `prueba.docx` a `convertidos/prueba.md`» funcionan como órdenes directas.
-- `00-Resources/` sigue siendo el convenio default cuando no se indica otro directorio.
-- Decisión de Fisherk2 (2026-10-30, por question tool): **B′ — frontera = el vault completo, nada fuera.** El conversor escanea/escribe en CUALQUIER directorio del vault, jamás en directorios externos; fuera del vault ⇒ error tipado (`VALIDATION_ERROR`, mismo estilo D16). `00-Resources/` sigue siendo el convenio default para fuentes indexables (MCP-first/D9.1); la escritura con `output_path` explícito puede apuntar a cualquier ruta interna del vault. La extensión del dominio D16 al OUTPUT del conversor se formaliza como enmienda spec (`spec-markitdown` §Security + `spec-mcp-server` §Security, cuyo wording D16 sigue pendiente del FTR) o ADR nuevo al aterrizar en Phase 3.5 — las HU se implementan en esa fase.
+- “Scan `sources/` and index” and “convert `prueba.docx` to `convertidos/prueba.md`” work as direct orders.
+- `00-Resources/` remains the default convention when no other directory is indicated.
+- Fisherk2 decision (2026-10-30, by question tool): **B′ — boundary = the full vault, nothing outside.** The converter scans/writes in ANY directory of the vault, never in external directories; outside the vault ⇒ typed error (`VALIDATION_ERROR`, same D16 style). `00-Resources/` remains the default convention for indexable sources (MCP-first/D9.1); writing with an explicit `output_path` can point to any internal vault path. The extension of the D16 domain to the OUTPUT of the converter is formalized as a spec amendment (`spec-markitdown` §Security + `spec-mcp-server` §Security, whose D16 wording remains pending FTR) or a new ADR when it lands in Phase 3.5 — the stories are implemented in that phase.
 
 ### US-H4 — Skill `tepochcalli-mcp`
 
-Como agente quiero una skill espejo de `local-doc-to-markdown` para decidir cuándo y cómo convertir.
+As an agent I want a mirror skill of `local-doc-to-markdown` to decide when and how to convert.
 
-- La skill incluye Tools, Workflow, Defaults, Error, Rules, tabla de decisión, fallback y summary-only.
-- Aterriza local-first; el payload congelado (`obsidian-workspace/`, Phase 4/5) no se toca.
-- Catálogo completo de tools que la skill debe indexar (conversor = estado objetivo H1; el standalone se retiró — ver `spec-markitdown.md:58`):
+- The skill includes Tools, Workflow, Defaults, Error, Rules, decision table, fallback and summary-only.
+- It lands local-first; the frozen payload (`obsidian-workspace/`, Phase 4/5) is not touched.
+- Full catalog of tools the skill must index (converter = H1 target state; the standalone was retired — see `spec-markitdown.md:58`):
 
-| MCP / servidor | Tool | Para qué sirve |
+| MCP / server | Tool | What it is for |
 | :------------- | :--- | :------------- |
-| `tepochcalli-rag` | `search` | Búsqueda semántica citada sobre el índice |
-| `tepochcalli-rag` | `index_refresh` | Reindexar deltas (solo archivos nuevos/modificados) |
-| `tepochcalli-rag` | `add_source` | Convertir URI→markdown, escribir en `00-Resources/` e indexar |
-| `tepochcalli-rag` | `rag_status` | Diagnóstico de embedder e índice |
-| conversor markitdown (objetivo H1) | `convert_document` | Convertir por ruta (`path` + `output_path`; el MCP escribe a disco) |
-| conversor markitdown (objetivo H1) | `convert_base64` | Convertir bytes ya en contexto (requiere `format` o nombre) |
-| conversor markitdown (objetivo H1) | `list_formats` | Consultar formatos soportados |
-| fallback | anydoc | Solo si el conversor propio falla |
+| `tepochcalli-rag` | `search` | Cited semantic search over the index |
+| `tepochcalli-rag` | `index_refresh` | Re-index deltas (only new/modified files) |
+| `tepochcalli-rag` | `add_source` | Convert URI→markdown, write to `00-Resources/` and index |
+| `tepochcalli-rag` | `rag_status` | Embedder and index diagnostics |
+| markitdown converter (H1 target) | `convert_document` | Convert by path (`path` + `output_path`; the MCP writes to disk) |
+| markitdown converter (H1 target) | `convert_base64` | Convert bytes already in context (requires `format` or name) |
+| markitdown converter (H1 target) | `list_formats` | Query supported formats |
+| fallback | anydoc | Only if the own converter fails |
 
-- La sección Tools de la skill lista el catálogo completo anterior con una regla de decisión por tool (cuándo usar cada una sin adivinar); todo futuro MCP/tool del proyecto debe añadirse a esa tabla (única fuente de verdad para el agente).
+- The Tools section of the skill lists the full catalog above with a decision rule per tool (when to use each one without guessing); every future project MCP/tool must be added to that table (single source of truth for the agent).
 
 ## 3. Open questions and answers
 
 | ID | Question | Answer | Asked by | Resolved [yes/no] | Date | Affects [story ID] |
 | ---- | --------- | ------- | --------- | ------------------- | ----- | ------------------- |
-| Q-001 | ¿Que gestor de paquetes me recomiendas utilizar? el en repositorio que te proporcione, he utilizado bunx ya que el instalador funciona con Typescript, pero me gustaria saber si puedo usar el mismo, pnpm, o cargo. | Canal único `uvx tepochcalli` (ADR-014, Accepted 2026-11-19; refresco `uvx --refresh tepochcalli`), en sustitución de bunx/pnpm/cargo; publicado en PyPI: `0.1.0b1` (2026-11-24), `0.1.0b2` (2026-11-25) y `0.1.0b3` (2026-11-25, latest). | Fisherk2 | yes | 2026-10-21 | US-005, US-H5 |
-| Q-002 | En caso de utilizar cargo, ¿que condiciones extra debo tener para utilizar su gestor de paquetes? ¿Debo registrarme en algun sitio web para hostear el paquete como lo que se hace con Bunx con npmjs? | Sin objeto: la duda nació de cargo, canal retirado por D-005/ADR-014; el hosting pasó a PyPI (paquete `tepochcalli`, owner Fisherk2), así que no hay registro de cargo que responder. | Fisherk2 | yes | 2026-10-21 | US-005, US-H5 |
-| Q-003 | Tanto el MCP como el motor RAG en si mismo puede contener o es en si mismo, una dependencia, ¿Que podemos hacer para gestionar las dependencias a la hora de el usuario instale el workspace? Mi intencion es evitar lo maximo posible que el usuario tenga que instalar dependencias en su host nativamente, preferiblemente como lo que se hace con .venv cuando se desarrolla con Python, pero tampoco hay que hacer que el usuario ejecute comandos extras para comenzar a utilizar el workspace. | uv + venv aislado en `<vault>/.tepochcalli/venv/` con deps pineadas (`uv sync --frozen`); ADR-004 y ADR-017: el usuario no instala Python ni dependencias en el host. | Fisherk2 | yes | 2026-10-21 | US-007 |
-| Q-004 | ¿Podemos hacer que el wizard de instalación gestione las dependencias que se instalan de forma automatica sin que el usuario intervenga o instale manualmente las dependencias necesarias para ejecutar el MCP o el motor RAG? El instalador debe ser ready-to-use para Opencode, ¿Es posible que el wizard realiza esa instalacion incluyendo las dependencias o tendremos que establecer en el README del proyecto el paso extra de instalar las dependencias en un entorno seguro (o directamente en el host)? te lo menciono en caso de que el punto anterior no se pueda implementar un entorno virtual y seguro | Sí: F4/F5 instalan y validan Python gestionado, venv y dependencias, y F8 deja el MCP apuntando al venv; único paso del usuario: `uvx tepochcalli`, sin paso extra en el README. | Fisherk2 | yes | 2026-10-21 | US-007 |
-| Q-005 | El MCP ¿En que directorio lo estariamos añadiendo en `obsidian-workspace/`? ¿Dentro de `.<Directorio con el nombre del motor RAG>/`? Si es asi, me gustaria que ese directorio estuviera dividido en 2, uno para el mcp, otro para el motor del RAG. No es opcion crear un directorio llamado `.mcp/` o similar en la raiz del directorio `obsidian-workspace/` para que el usuario final no manipule su contenido. | Sí: `.tepochcalli/mcp/tepochcalli_mcp/` (servidor) y `.tepochcalli/flow/tepochcalli_flow/` (motor), bajo el directorio oculto engine-neutral D2 de spec-vault-structure; no existe `.mcp/` en la raíz (verificado en checkout y `git ls-files`). | Fisherk2 | yes | 2026-10-21 | US-003, US-005 |
-| Q-006 | ¿Como podemos gestionar los embebidos para que procese los documentos en el RAG? ¿Donde podemos hacer que el usuario configure y coloque sus modelos locales para embebidos? ¿Es posible hacerlo en un directorio llamado `.<Directorio con el nombre del motor RAG>/models`? si es asi ¿Es posible crear un archivo de configuración donde el usuario pueda añadir una API key de modelos para embebidos externos? ¿Si el modelo es local, cual seria los requisitos minimos para que el usuario pueda utilizar el workspace? | Sí: modelos locales en `.tepochcalli/models/` desde `presets.toml`, API key externa por `api_key_env` y `[embedding].device` electivo aplicado a indexación y búsqueda (ADR-015). | Fisherk2 | yes | 2026-10-21 | US-H9 |
+| Q-001 | What package manager do you recommend I use? in the repository you provided me, I have used bunx since the installer works with Typescript, but I would like to know if I can use the same, pnpm, or cargo. | Single channel `uvx tepochcalli` (ADR-014, Accepted 2026-11-19; refresh `uvx --refresh tepochcalli`), replacing bunx/pnpm/cargo; published on PyPI: `0.1.0b1` (2026-11-24), `0.1.0b2` (2026-11-25) and `0.1.0b3` (2026-11-25, latest). | Fisherk2 | yes | 2026-10-21 | US-005, US-H5 |
+| Q-002 | In case of using cargo, what extra conditions must I meet to use its package manager? Must I register on some website to host the package as is done with Bunx with npmjs? | Moot: the doubt arose from cargo, a channel retired by D-005/ADR-014; hosting moved to PyPI (package `tepochcalli`, owner Fisherk2), so there is no cargo registration to answer about. | Fisherk2 | yes | 2026-10-21 | US-005, US-H5 |
+| Q-003 | Both the MCP and the RAG engine itself may contain or be, in itself, a dependency. What can we do to manage dependencies when the user installs the workspace? My intention is to avoid as much as possible that the user has to install dependencies natively on their host, preferably as is done with .venv when developing with Python, but neither should the user have to run extra commands to start using the workspace. | uv + isolated venv at `<vault>/.tepochcalli/venv/` with pinned deps (`uv sync --frozen`); ADR-004 and ADR-017: the user installs neither Python nor dependencies on the host. | Fisherk2 | yes | 2026-10-21 | US-007 |
+| Q-004 | Can we make the installation wizard manage the dependencies that are installed automatically without the user intervening or manually installing the dependencies needed to run the MCP or the RAG engine? The installer must be ready-to-use for Opencode. Is it possible that the wizard performs that installation including the dependencies or will we have to establish in the project README the extra step of installing the dependencies in a safe environment (or directly on the host)? I mention this in case the previous point cannot implement a virtual and safe environment | Yes: F4/F5 install and validate managed Python, venv and dependencies, and F8 leaves the MCP pointing at the venv; the user's only step: `uvx tepochcalli`, no extra step in the README. | Fisherk2 | yes | 2026-10-21 | US-007 |
+| Q-005 | The MCP — in which directory would we be adding it in `obsidian-workspace/`? Inside `.<Directory with the name of the RAG engine>/`? If so, I would like that directory to be divided into 2, one for the mcp, another for the RAG engine. It is not an option to create a directory called `.mcp/` or similar at the root of the `obsidian-workspace/` directory so that the end user does not manipulate its content. | Yes: `.tepochcalli/mcp/tepochcalli_mcp/` (server) and `.tepochcalli/flow/tepochcalli_flow/` (engine), under the engine-neutral hidden directory D2 of spec-vault-structure; there is no `.mcp/` at the root (verified in checkout and `git ls-files`). | Fisherk2 | yes | 2026-10-21 | US-003, US-005 |
+| Q-006 | How can we manage embeddings so that it processes documents in the RAG? Where can we make the user configure and place their local models for embeddings? Is it possible to do it in a directory called `.<Directory with the name of the RAG engine>/models`? if so, is it possible to create a configuration file where the user can add an API key for external embedding models? If the model is local, what would be the minimum requirements for the user to be able to use the workspace? | Yes: local models in `.tepochcalli/models/` from `presets.toml`, external API key by `env_name_api_key` and elective `[embedding].device` applied to indexing and search (ADR-015). | Fisherk2 | yes | 2026-10-21 | US-H9 |
 
-> Estado revisado 2026-11-25 contra ADRs, código y registro público de PyPI: las seis preguntas están cerradas.
-> Lo que queda abierto es operativo (Windows/VM limpia y e2e real de Change Embedder), no conceptual; se registra en `docs/TECH_DEBT.md`.
+> Status reviewed 2026-11-25 against ADRs, code and the public PyPI registry: the six questions are closed.
+> What remains open is operational (Windows/clean VM and real Change Embedder e2e), not conceptual; it is recorded in `docs/TECH_DEBT.md`.
 
-Las siguientes cuestiones son dudas mías acerca de como tenemos que llevar el proyecto, la experiencia de usuario y como es que el wizard de instalación se presentará:
+The following questions are my doubts about how we have to run the project, the user experience and how the installation wizard will present itself:
 
-Las preguntas surgieron en la sección «Deuda cognitiva» de la fuente: «Me gustaría que respondieras estas preguntas primero antes de tomar decisiones concretas y continuar, investiga en la web para que me proporciones respuestas actualizadas.»
+The questions arose in the “Cognitive debt” section of the source: “I would like you to answer these questions first before making concrete decisions and continuing, research on the web to provide me with up-to-date answers.”
 
 ## 6. FAQs
 
-Sin FAQs aún: la fuente no contiene preguntas frecuentes con respuesta estable. Las preguntas abiertas y sus respuestas (o su estado `pending`) están en §3.
+No FAQs yet: the source contains no frequently asked questions with a stable answer. Open questions and their answers (or their `pending` status) are in §3.
 
 | ID | Question | Answer | Last reviewed |
 | ---- | --------- | ------- | -------------- |
-| — | Sin FAQs con respuesta estable en la fuente; véanse las preguntas de §3 | — | 2026-11-19 |
+| — | No FAQs with a stable answer in the source; see the questions of §3 | — | 2026-11-19 |

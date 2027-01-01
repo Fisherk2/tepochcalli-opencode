@@ -1,32 +1,32 @@
-"""Resolución del cache de modelo estable FUERA del repo (patrón T6/T8/T9/T10).
+"""Resolution of the stable model cache OUTSIDE the repo (T6/T8/T9/T10 pattern).
 
-Fuentes de verdad:
+Sources of truth:
 
-* specs/spec-embeddings.md + ADR-006 — el binario del embedder
-  (`paraphrase-multilingual-MiniLM-L12-v2`, ~470 MB) vive en un cache
-  estable, jamás en `obsidian-workspace/.tepochcalli/models/` (payload, D14).
-* tasks/todo.md → T11 — «caché HF por revisión pineada» en CI. Corolario
-  probado por simulación EN ESTE T11: una ruta hardcodeada en el `/tmp` de un
-  solo desarrollador no puede ser un REQUISITO de la suite — un runner de
-  GitHub Actions no tiene `/tmp/opencode/tepochcalli-t1-spike/` y la suite
-  debe poder correr en verde allí (primera corrida en frío incluida).
+* specs/spec-embeddings.md + ADR-006 — the embedder binary
+(`paraphrase-multilingual-MiniLM-L12-v2`, ~470 MB) lives in a stable
+cache, never in `obsidian-workspace/.tepochcalli/models/` (payload, D14).
+* tasks/todo.md → T11 — “HF cache by pinned revision” in CI. Corollary
+proven by simulation IN THIS T11: a hardcoded path in a single developer's
+`/tmp` cannot be a REQUIREMENT of the suite — a GitHub Actions runner
+has no `/tmp/opencode/tepochcalli-t1-spike/` and the suite
+must be able to run green there (first cold run included).
 
-Cadena de resolución (en este orden):
+Resolution chain (in this order):
 
-1. `HF_HOME` externo si está fijado — CI fija `~/.cache/huggingface` y lo
-   persiste con `actions/cache` (clave derivada de `uv.lock`); una máquina
-   ajena manda sobre el spike del host de desarrollo.
-2. El cache del spike T1 SOLO si ya existe (`is_dir`): evita la re-descarga
-   en el host donde se desarrolló; jamás se crea desde cero (antes `mkdir`
-   + symlink incondicional reproducía el spike en cada máquina limpia).
-3. `~/.cache/huggingface` (el `HF_HOME` nativo de huggingface_hub):
-   fallback neutro de máquina para una corrida sin env y sin spike.
+1. External `HF_HOME` if set — CI sets `~/.cache/huggingface` and persists it
+with `actions/cache` (key derived from `uv.lock`); an external machine
+wins over the development host's spike.
+2. The T1 spike cache ONLY if it already exists (`is_dir`): avoids re-downloading
+on the host where it was developed; never created from scratch (before, an unconditional
+`mkdir` + symlink reproduced the spike on every clean machine).
+3. `~/.cache/huggingface` (the native `HF_HOME` of huggingface_hub):
+neutral machine fallback for a run with no env and no spike.
 
-`offline_env()` fuerza `HF_HUB_OFFLINE=1` SOLO cuando el snapshot del modelo
-ya vive en el cache resuelto: en frío (primera corrida de CI) se permite UNA
-descarga —justo la que `actions/cache` persiste— y a partir de ahí la suite
-corre sin red, preservando el sello de hermeticidad de M3(b)
-(test_pipeline_integration). Un `HF_HUB_OFFLINE` externo se respeta tal cual.
+`offline_env()` forces `HF_HUB_OFFLINE=1` ONLY when the model snapshot
+already lives in the resolved cache: cold (first CI run) ONE download is allowed
+—exactly the one `actions/cache` persists— and from then on the suite
+runs with no network, preserving the hermetic seal of M3(b)
+(test_pipeline_integration). An external `HF_HUB_OFFLINE` is respected as-is.
 """
 
 from __future__ import annotations
@@ -39,17 +39,17 @@ from tepochcalli_flow.config import CONFIG_RELPATH, model_slug
 
 SAMPLE_MODEL: Final = "paraphrase-multilingual-MiniLM-L12-v2"
 SAMPLE_REVISION: Final = "e8f8c211226b894fcb81acc59f3b34ba3efd5f42"
-"""Modelo de muestra de los fixtures — declarado explícitamente, NO un default del producto."""
+"""Sample model of the fixtures — stated explicitly, NOT a product default."""
 
 SPIKE_MODEL_CACHE = Path("/tmp/opencode/tepochcalli-t1-spike/models")
-"""Cache estable del spike T1 (MiniLM ~470 MB); solo existe en el host de desarrollo."""
+"""Stable cache of the T1 spike (MiniLM ~470 MB); exists only on the development host."""
 
 DEFAULT_HF_CACHE = Path.home() / ".cache" / "huggingface"
-"""Cache nativo de huggingface_hub — fallback neutro de máquina (HF_HOME por defecto)."""
+"""Native huggingface_hub cache — neutral machine fallback (default HF_HOME)."""
 
 
 def resolve_model_cache() -> Path:
-    """Cadena `HF_HOME` externo → spike T1 si existe → cache HF nativo."""
+    """Chain: external `HF_HOME` → T1 spike if it exists → native HF cache."""
     external = os.environ.get("HF_HOME")
     if external:
         return Path(external)
@@ -59,13 +59,13 @@ def resolve_model_cache() -> Path:
 
 
 def link_model_cache(vault: Path, cache: Path) -> Path:
-    """Symlink `<vault>/.tepochcalli/models` → `cache` y materializa el path estable.
+    """Symlink `<vault>/.tepochcalli/models` → `cache` and materializes the stable path.
 
-    T6: el write/read path resuelven `<models>/<slug>@<sha>/`. En la suite, si
-    el snapshot HF del default ya vive en `cache` (corrida caliente), se crea
-    ese directorio como **symlink al snapshot** —así no se descarga nada ni se
-    duplica el modelo—; en frío se deja ausente y el write path lo materializa
-    (la única descarga permitida, la que CI persiste). El repo jamás se toca.
+    T6: the write/read path resolves `<models>/<slug>@<sha>/`. In the suite, if
+    the default's HF snapshot already lives in `cache` (warm run), that
+    directory is created as a **symlink to the snapshot** —so nothing is downloaded nor
+    the model duplicated—; cold it is left absent and the write path materializes it
+    (the only allowed download, the one CI persists). The repo is never touched.
     """
     _configure_sample_model(vault)
     cache.mkdir(parents=True, exist_ok=True)
@@ -77,10 +77,10 @@ def link_model_cache(vault: Path, cache: Path) -> Path:
 
 
 def _configure_sample_model(vault: Path) -> None:
-    """Declara el modelo de muestra en el toml: la fixture lo elige, sin default."""
+    """Declare the sample model in the toml: the fixture chooses it, with no default."""
     config_path = vault / CONFIG_RELPATH
     if config_path.exists():
-        return  # escenarios con config propia no se pisan
+        return  # scenarios with their own config are not overwritten
     config_path.parent.mkdir(parents=True, exist_ok=True)
     config_path.write_text(
         f'[embedding]\nprovider = "local"\nmodel = "{SAMPLE_MODEL}"\n'
@@ -90,7 +90,7 @@ def _configure_sample_model(vault: Path) -> None:
 
 
 def _link_stable_snapshot(models_link: Path, cache: Path) -> None:
-    """Crea `<models>/<slug>@<sha>` → snapshot HF si el snapshot está cacheado."""
+    """Create `<models>/<slug>@<sha>` → HF snapshot if the snapshot is cached."""
     snapshot = _find_snapshot(cache)
     if snapshot is None:
         return
@@ -101,7 +101,7 @@ def _link_stable_snapshot(models_link: Path, cache: Path) -> None:
 
 
 def _find_snapshot(cache: Path) -> Path | None:
-    """Localiza el snapshot HF del modelo/revisión default en el cache resuelto."""
+    """Locates the HF snapshot of the default model/revision in the resolved cache."""
     model = SAMPLE_MODEL.replace("/", "--")
     slugs = (f"models--{model}", f"models--sentence-transformers--{model}")
     for root in (cache, cache / "hub"):
@@ -113,11 +113,11 @@ def _find_snapshot(cache: Path) -> Path | None:
 
 
 def offline_env(cache: Path) -> dict[str, str]:
-    """`{"HF_HUB_OFFLINE": "1"}` si el modelo ya está en `cache`; `{}` en frío.
+    """`{"HF_HUB_OFFLINE": "1"}` if the model is already in `cache`; `{}` when cold.
 
-    En frío se permite UNA descarga al cache resuelto (la que CI persiste con
-    `actions/cache`); con el modelo cacheado, la suite corre sin red. Un
-    `HF_HUB_OFFLINE` externo se respeta sin interpretarlo.
+    Cold, ONE download to the resolved cache is allowed (the one CI persists with
+    `actions/cache`); with the model cached, the suite runs with no network. An
+    external `HF_HUB_OFFLINE` is respected without interpretation.
     """
     external = os.environ.get("HF_HUB_OFFLINE")
     if external is not None:
@@ -128,15 +128,15 @@ def offline_env(cache: Path) -> dict[str, str]:
 
 
 def _snapshot_cached(cache: Path) -> bool:
-    """Indica si el snapshot de MiniLM ya vive en `cache` (layout ST o hub de HF).
+    """Indicate whether the MiniLM snapshot already lives in `cache` (ST or HF hub layout).
 
-    T11 (hallazgo por probe): sentence-transformers 6.x prefija el repo con
-    `sentence-transformers/` cuando el id no lleva org — el dir real es
-    `models--sentence-transformers--<modelo>`, no `models--<modelo>`. Se
-    comprueban ambos slugs (si la config nombra `org/model` ya no hay doble
-    prefijo) y ambas raíces: `cache/` (ST usa `SENTENCE_TRANSFORMERS_HOME`
-    como raíz de cache hub v1: refs/blobs/snapshots ahí) y `cache/hub/`
-    (`HF_HUB_CACHE` por defecto bajo `HF_HOME`; ahí vive Docling).
+    T11 (probe finding): sentence-transformers 6.x prefixes the repo with
+    `sentence-transformers/` when the id has no org — the real dir is
+    `models--sentence-transformers--<model>`, not `models--<model>`. Both
+    slugs are checked (if the config names `org/model` there is no double
+    prefix) and both roots: `cache/` (ST uses `SENTENCE_TRANSFORMERS_HOME`
+    as hub-v1 cache root: refs/blobs/snapshots there) and `cache/hub/`
+    (`HF_HUB_CACHE` by default under `HF_HOME`; Docling lives there).
     """
     model = SAMPLE_MODEL.replace("/", "--")
     slugs = (f"models--{model}", f"models--sentence-transformers--{model}")

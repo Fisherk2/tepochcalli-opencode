@@ -1,49 +1,49 @@
-"""T8: semántica incremental Δ, lock de un solo proceso y métricas del refresh.
+"""T8: Δ incremental semantics, single-process lock and refresh metrics.
 
-Fuentes de verdad:
+Sources of truth:
 
-* specs/spec-mcp-server.md §Tool `index_refresh` — contrato congelado
-  `{scanned, indexed, skipped, elapsed_ms, locked}` que Phase 2 serializa tal
-  cual; `locked:true` equivale a no haber ejecutado update alguno.
-* specs/spec-rag-engine.md §Semántica incremental — la 2ª pasada sin cambios no
-  reescribe nada (criterio 2, Δ<30s); F5 «nunca aborta» extendido al TOCTOU
-  classify→read (hallazgo #5 de CP-B): un fichero que desaparece o falla
-  (no-UTF-8) queda CONTADO, no perdido en un log.
-* tasks/todo.md → T8 AC — los cinco escenarios (add/modify/delete/idempotencia/
-  lock), lock probado sin ESCRITURA, reloj monotónico, retorno tipado sin
-  `Any`, aislamiento por fichero y las dos cuentas que no podían mentir:
-  fichero no-UTF-8 y directorio ilegible.
+* specs/spec-mcp-server.md §Tool `index_refresh` — frozen contract
+`{scanned, indexed, skipped, elapsed_ms, locked}` that Phase 2 serializes as
+-is; `locked:true` equals having run no update at all.
+* specs/spec-rag-engine.md §Incremental semantics — the 2nd pass with no changes does not
+rewrite anything (criterion 2, Δ<30s); F5 “never aborts” extended to the TOCTOU
+classify→read (CP-B finding #5): a file that disappears or fails
+(non-UTF-8) stays COUNTED, not lost in a log.
+* tasks/todo.md → T8 AC — the five scenarios (add/modify/delete/idempotency/
+lock), lock proven with no WRITES, monotonic clock, typed return without
+`Any`, per-file isolation and the two counts that could not lie:
+non-UTF-8 file and unreadable directory.
 
-Decisiones de test, documentadas a propósito:
+Test decisions, documented on purpose:
 
-* **El journey entero corre en UN subproceso** (patrón T9): `refresh_blocking`
-  usa el environment global de cocoindex; pasadas sucesivas EN EL MISMO proceso
-  y con el mismo vault sí funcionan (sonda T8), pero una llamada desde el
-  proceso de pytest reutilizaría el environment ya arrancado para OTRO vault y
-  escribiría en el equivocado. El driver ejecuta la secuencia completa
-  (add → modify → delete → idempotencia → fallos → stale-lock) y emite un JSON
-  por paso con su `RefreshReport`, sus filas SIN embedding y el snapshot de
-  LanceDB; los tests afirman desde el padre.
-* **El cache de modelo FUERA del repo** (patrón T6/T9): symlink
-  `.tepochcalli/models` → el cache que resuelve `model_cache` (`HF_HOME`
-  externo > spike T1 si existe > `~/.cache/huggingface`); el payload
-  `obsidian-workspace/.tepochcalli/{db,models}` jamás se crea. La ruta del
-  spike NO es un requisito: en frío (runner limpio) el hijo descarga una vez
-  al cache externo, después corre con `HF_HUB_OFFLINE=1` (T11).
-* **Idempotencia leída del data plane**: `indexed=0` en la 2ª pasada procede del
-  componente `index_file` (`num_adds + num_reprocesses`), nunca del total de la
-  pasada — la traversa `build_flow` reporta `reprocess=1` por diseño (E2), así
-  que leer el total mentiría.
-* **El lock se prueba reteniéndolo desde el padre**: aquí la vista
-  DETERMINISTA (stale-lock, paso `stale`); la concurrente — subproceso
-  bloqueado ⇒ `locked:true` con tres ceros y snapshot byte a byte de
-  `.tepochcalli/db/` sin la menor escritura — vive en
-  `tests/integration/test_mcp_refresh.py` (`test_retained_lock…` +
-  `test_two_concurrent_refreshes…`, mismo `flock` del kernel). El test
-  concurrente propio de este módulo se retiró en P1-1 (2026-11-16): repetía
-  esa misma aserción con un subproceso extra por corrida, y su única pieza
-  exclusiva (ubicación del lock file) ya la pinna
-  `tests/unit/test_refresh_lock.py:20`.
+* **The whole journey runs in ONE subprocess** (T9 pattern): `refresh_blocking`
+uses cocoindex's global environment; successive passes IN THE SAME process
+and with the same vault do work (T8 probe), but a call from the
+pytest process would reuse the environment already started for ANOTHER vault and
+write to the wrong one. The driver runs the complete sequence
+(add → modify → delete → idempotency → failures → stale-lock) and emits one JSON
+per step with its `RefreshReport`, its rows WITHOUT embedding and the LanceDB
+snapshot; tests assert from the parent.
+* **The model cache OUTSIDE the repo** (T6/T9 pattern): symlink
+`.tepochcalli/models` → the cache `model_cache` resolves (`HF_HOME`
+external > T1 spike if it exists > `~/.cache/huggingface`); the payload's
+`obsidian-workspace/.tepochcalli/{db,models}` is never created. The spike path
+is NOT a requirement: cold (clean runner) the child downloads once
+to the external cache, afterwards it runs with `HF_HUB_OFFLINE=1` (T11).
+* **Idempotency read from the data plane**: `indexed=0` in the 2nd pass comes from the
+`index_file` component (`num_adds + num_reprocesses`), never from the pass total
+— the `build_flow` traversal reports `reprocess=1` by design (E2), so
+reading the total would lie.
+* **The lock is proven by holding it from the parent**: here the
+DETERMINISTIC view (stale-lock, `stale` step); the concurrent one — subprocess
+blocked ⇒ `locked:true` with three zeros and a byte-for-byte snapshot of
+`.tepochcalli/db/` with not the slightest write — lives in
+`tests/integration/test_mcp_refresh.py` (`test_retained_lock…` +
+`test_two_concurrent_refreshes…`, same kernel `flock`). This module's own
+concurrent test was retired at P1-1 (2026-11-16): it repeated
+that same assertion with an extra subprocess per run, and its only exclusive
+piece (lock-file location) is already pinned by
+`tests/unit/test_refresh_lock.py:20`.
 """
 
 from __future__ import annotations
@@ -64,15 +64,15 @@ from cocoindex.connectors import lancedb
 
 try:
     from model_cache import link_model_cache, offline_env, resolve_model_cache
-except ModuleNotFoundError:  # modo script (`--driver`): pytest no añadió tests/ al path
+except ModuleNotFoundError:  # script mode (`--driver`): pytest did not add tests/ to the path
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     from model_cache import link_model_cache, offline_env, resolve_model_cache
 from tepochcalli_flow import app as flow_app
 from tepochcalli_flow import citation
 from tepochcalli_flow import models as flow_models
 
-# Contenidos del journey: ficheros cortos, SIEMPRE de UN chunk, para que el
-# número de filas por source_path sea 1 y las comparaciones sean exactas.
+# Journey contents: short files, ALWAYS of ONE chunk, so that the
+# row count per source_path is 1 and comparisons are exact.
 ALPHA_V1 = (
     "# Alpha\n\n"
     "La nota alpha cubre citas con offsets de carácter exactos e identidad F1.\n\n"
@@ -92,7 +92,7 @@ SANO = "# Sano\n\nArchivo UTF-8 sano que sí se indexa junto al latin-1 en el mi
 EFIMERO_V1 = "# Efímero\n\nPrimera versión: se indexa y luego desaparece a mitad de pasada.\n"
 EFIMERO_V2 = "# Efímero\n\nSegunda versión (mtime nuevo ⇒ re-ejecución) y después se borra.\n"
 LATIN1_BYTES = b"caf\xe9 latin-1: bytes invalidos UTF-8\n"
-"""Latin-1 real: 0xe9 no es UTF-8 válido ⇒ `errors='strict'` lanza en index_file."""
+"""Real Latin-1: 0xe9 is not valid UTF-8 ⇒ `errors='strict'` raises in index_file."""
 INTERNA = "# Interna\n\nVive tras un directorio ilegible; jamás debe indexarse.\n"
 
 JOURNEY_TAGS = (
@@ -110,10 +110,10 @@ JOURNEY_TAGS = (
 )
 
 EXPECTED_COUNTS = {
-    # tag: (scanned, indexed, skipped) — la cuenta exacta de cada pasada (T8).
-    # Recuento: alpha+beta iniciales; gamma desde add; latin1+sano desde nonutf8;
-    # prohibida/ (dir ilegible) + roto.md (symlink roto) desde unreadable;
-    # efímero desde efimero-add y fuera tras reconcile.
+    # tag: (scanned, indexed, skipped) — the exact count of each pass (T8).
+    # Tally: initial alpha+beta; gamma since add; latin1+healthy since nonutf8;
+    # prohibida/ (unreadable dir) + roto.md (broken symlink) since unreadable;
+    # efimero since efimero-add and out after reconcile.
     "initial": (2, 2, 0),
     "add": (3, 1, 2),
     "modify": (3, 1, 2),
@@ -127,18 +127,19 @@ EXPECTED_COUNTS = {
     "stale": (6, 0, 6),
 }
 
-REPORT_FIELDS = ["scanned", "indexed", "skipped", "elapsed_ms", "locked", "roots"]
+# F4.2 beta.17: additive `files` at the end (binaries/problems detail).
+REPORT_FIELDS = ["scanned", "indexed", "skipped", "elapsed_ms", "locked", "roots", "files"]
 
 RESOURCE_DIR_NAME = citation.RESOURCES_DIR
 
 
 def _journey_driver() -> None:
-    """Driver del journey (modo `--driver`): 11 refreshes reales, un JSON por paso.
+    """Journey driver (script mode): 11 real refreshes, one JSON per step.
 
-    El vault llega por `flow_app.VAULT_ROOT_ENV` (fijado por `_spawn`); el
-    cache de modelo ya viene enlazado y el `HF_HUB_OFFLINE` resuelto por el
-    padre. Parseo del stdout por el padre: UN objeto JSON por línea de paso
-    (misma convención de `bench_delta.py --driver`).
+    The vault arrives via `flow_app.VAULT_ROOT_ENV` (set by `_spawn`); the
+    model cache already comes linked and `HF_HUB_OFFLINE` resolved by the
+    parent. Parent-side stdout parsing: ONE JSON object per step line
+    (same convention as `bench_delta.py --driver`).
     """
     vault = Path(os.environ[flow_app.VAULT_ROOT_ENV])
     resources_dir = vault / citation.RESOURCES_DIR
@@ -201,9 +202,9 @@ def _journey_driver() -> None:
     (resources_dir / "sano.md").write_text(SANO, encoding="utf-8")
     step("nonutf8")
 
-    # Directorio ilegible (localfs hace `except PermissionError: continue`) y
-    # symlink roto (el conector ni siquiera lo entrega): ambos solo visibles para
-    # nuestra traversa sombra.
+    # Unreadable directory (localfs does `except PermissionError: continue`) and
+    # broken symlink (the connector does not even deliver it): both visible only to
+    # our shadow traversal.
     prohibida = resources_dir / "carpeta_prohibida"
     prohibida.mkdir()
     (prohibida / "interna.md").write_text(INTERNA, encoding="utf-8")
@@ -214,14 +215,14 @@ def _journey_driver() -> None:
     (resources_dir / "efimero.md").write_text(EFIMERO_V1, encoding="utf-8")
     step("efimero-add")
 
-    # TOCTOU classify→read: la clasificación decide (efimero V2 con mtime nuevo
-    # ⇒ re-ejecución forzada) y ENTonces el archivo desaparece antes de que
-    # index_file lo lea. El delta no debe abortar.
+    # TOCTOU classify→read: classification decides (efimero V2 with a new mtime
+    # ⇒ forced re-run) and THEN the file disappears before
+    # index_file reads it. The delta must not abort.
     (resources_dir / "efimero.md").write_text(EFIMERO_V2, encoding="utf-8")
     original_items = flow_app._indexable_items
 
-    async def vanish_after_classify(vault_root: Path, roots: object) -> object:
-        items = await original_items(vault_root, roots)
+    async def vanish_after_classify(vault_root: Path, roots: object, **kwargs: object) -> object:
+        items = await original_items(vault_root, roots, **kwargs)
         (resources_dir / "efimero.md").unlink()
         return items
 
@@ -231,8 +232,8 @@ def _journey_driver() -> None:
 
     step("reconcile")
 
-    # Lock retenido por un proceso YA MUERTO (crash simulado): el contenido del
-    # archivo no es el candado, así que esta pasada debe ejecutarse igualmente.
+    # Lock held by an ALREADY-DEAD process (simulated crash): the file's
+    # content is not the lock, so this pass must run anyway.
     lock_path.write_text("999999\n", encoding="utf-8")
     step("stale")
 
@@ -241,46 +242,46 @@ def _journey_driver() -> None:
 
 @dataclass(frozen=True)
 class StepRecord:
-    """Evidencia de un paso del journey: reporte, filas y snapshot de LanceDB."""
+    """Evidence of one journey step: report, rows and LanceDB snapshot."""
 
     tag: str
-    """Nombre del paso (clave de `EXPECTED_COUNTS`)."""
+    """Step name (key of `EXPECTED_COUNTS`)."""
 
     report: dict[str, Any]
-    """`dataclasses.asdict(RefreshReport)` del subproceso."""
+    """`dataclasses.asdict(RefreshReport)` of the subprocess."""
 
     rows: list[dict[str, Any]]
-    """Filas de `chunks` SIN embedding tras la pasada (orden de la tabla)."""
+    """`chunks` rows WITHOUT embedding after the pass (table order)."""
 
     lance: dict[str, list[int]]
-    """Snapshot `{relpath: [mtime_ns, size]}` de `.tepochcalli/db/tepochcalli.lance`."""
+    """Snapshot `{relpath: [mtime_ns, size]}` of `.tepochcalli/db/tepochcalli.lance`."""
 
     lock_content_before: str
-    """Contenido del lock file ANTES de la pasada (aquí se prueba el stale)."""
+    """Lock-file content BEFORE the pass (the stale is proven here)."""
 
     lock_content: str
-    """Contenido del lock file justo DESPUÉS de la pasada (diagnóstico)."""
+    """Lock-file content just AFTER the pass (diagnostics)."""
 
 
 @dataclass(frozen=True)
 class Journey:
-    """Resultado del journey completo de refreshes corridos en un subproceso."""
+    """Result of the full refresh journey run in a subprocess."""
 
     vault: Path
-    """Raíz del vault temporal."""
+    """Temporary vault root."""
 
     steps: dict[str, StepRecord]
-    """Un `StepRecord` por tag de `JOURNEY_TAGS`."""
+    """One `StepRecord` per `JOURNEY_TAGS` tag."""
 
     stderr: str
-    """stderr del driver: logs de aislamiento por fichero (`component build failed`)."""
+    """Driver stderr: per-file isolation logs (`component build failed`)."""
 
 
 def _spawn(vault: Path, cache: Path) -> subprocess.CompletedProcess[str]:
-    """Ejecuta el driver de ESTE módulo en subproceso (`--driver`, patrón bench_delta).
+    """Run THIS module's driver in a subprocess (`--driver`, bench_delta pattern).
 
-    `HF_HUB_OFFLINE` solo se fuerza si `cache` ya tiene el modelo (offline_env):
-    en frío el hijo descarga UNA vez al cache resuelto, nunca al `/tmp` de nadie.
+    `HF_HUB_OFFLINE` is only forced if `cache` already has the model (offline_env):
+    cold the child downloads ONCE to the resolved cache, never to anyone's `/tmp`.
     """
     models_link = vault / ".tepochcalli" / "models"
     env = {
@@ -303,10 +304,10 @@ def _spawn(vault: Path, cache: Path) -> subprocess.CompletedProcess[str]:
 
 @pytest.fixture(scope="module")
 def journey(tmp_path_factory: pytest.TempPathFactory) -> Journey:
-    """Vault temporal recorrido por 11 refreshes real (T8)."""
-    # Probe de permisos (mismo patrón que test_parsers): el journey simula un
-    # directorio con chmod 0o000; si el filesystem no enforce (NTFS/fuseblk),
-    # la contabilidad exacta de los pasos no es reproducible → módulo entero skip.
+    """Temporary vault walked by 11 real refreshes (T8)."""
+    # Permissions probe (same pattern as test_parsers): the journey simulates a
+    # directory with chmod 0o000; if the filesystem does not enforce (NTFS/fuseblk),
+    # the exact step accounting is not reproducible → whole-module skip.
     probe = tmp_path_factory.mktemp("permisos-probe")
     probe.chmod(0o000)
     if os.access(probe, os.R_OK):
@@ -325,7 +326,7 @@ def journey(tmp_path_factory: pytest.TempPathFactory) -> Journey:
 
     proc = _spawn(vault, cache)
     assert proc.returncode == 0, (
-        f"el driver del journey falló (rc={proc.returncode}):\n{proc.stdout}\n{proc.stderr}"
+        f"the journey driver failed (rc={proc.returncode}):\n{proc.stdout}\n{proc.stderr}"
     )
 
     steps: dict[str, StepRecord] = {}
@@ -342,22 +343,22 @@ def journey(tmp_path_factory: pytest.TempPathFactory) -> Journey:
             lock_content_before=record["lock_content_before"],
             lock_content=record["lock_content"],
         )
-    assert tuple(steps) == JOURNEY_TAGS, f"el driver no emitió los pasos esperados: {tuple(steps)}"
+    assert tuple(steps) == JOURNEY_TAGS, f"driver did not emit expected steps: {tuple(steps)}"
     return Journey(vault=vault, steps=steps, stderr=proc.stderr)
 
 
 def _sorted_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Filas ordenadas por id: comparar estados de la tabla sin depender del orden."""
+    """Rows sorted by id: compare table states without depending on order."""
     return sorted(rows, key=lambda row: row["id"])
 
 
 def _sources(rows: list[dict[str, Any]]) -> set[str]:
-    """Conjunto de `source_path` presentes en una lista de filas."""
+    """Set of `source_path`s present in a row list."""
     return {str(row["source_path"]) for row in rows}
 
 
 def _rows_of(steps: StepRecord, source_path: str) -> list[dict[str, Any]]:
-    """Filas de un `source_path` concreto, ordenadas por id."""
+    """Rows of a concrete `source_path`, sorted by id."""
     return _sorted_rows([row for row in steps.rows if row["source_path"] == source_path])
 
 
@@ -365,7 +366,7 @@ def _rows_of(steps: StepRecord, source_path: str) -> list[dict[str, Any]]:
 
 
 def test_initial_refresh_indexes_every_indexable_file(journey: Journey) -> None:
-    """R1: los dos ficheros indexables iniciales se indexan y nada más."""
+    """R1: the two initial indexable files are indexed and nothing else."""
     report = journey.steps["initial"].report
     assert (report["scanned"], report["indexed"], report["skipped"]) == (2, 2, 0)
     assert report["locked"] is False
@@ -377,25 +378,25 @@ def test_initial_refresh_indexes_every_indexable_file(journey: Journey) -> None:
 
 
 def test_adding_a_file_indexes_only_the_new_file(journey: Journey) -> None:
-    """R2: add → `indexed=1`; solo gamma aporta filas nuevas."""
+    """R2: add → `indexed=1`; only gamma contributes new rows."""
     report = journey.steps["add"].report
     assert (report["scanned"], report["indexed"], report["skipped"]) == (3, 1, 2)
     initial, added = journey.steps["initial"], journey.steps["add"]
     for source_path in ("00-resources/alpha.md", "00-resources/beta.md"):
         assert _rows_of(initial, source_path) == _rows_of(added, source_path), (
-            f"{source_path} no debe reescribirse en el paso add"
+            f"{source_path} must not be rewritten in the add step"
         )
-    assert _rows_of(added, "00-resources/gamma.md"), "gamma.md no indexó filas"
+    assert _rows_of(added, "00-resources/gamma.md"), "gamma.md indexed no rows"
 
 
 def test_modifying_a_file_rewrites_only_its_chunks(journey: Journey) -> None:
-    """R3: modify → `indexed=1` y SOLO las filas de alpha cambian (byte a byte)."""
+    """R3: modify → `indexed=1` and ONLY alpha's rows change (byte for byte)."""
     report = journey.steps["modify"].report
     assert (report["scanned"], report["indexed"], report["skipped"]) == (3, 1, 2)
     added, modified = journey.steps["add"], journey.steps["modify"]
     for source_path in ("00-resources/beta.md", "00-resources/gamma.md"):
         assert _rows_of(added, source_path) == _rows_of(modified, source_path), (
-            f"{source_path} no debe reescribirse al modificar alpha"
+            f"{source_path} must not be rewritten when alpha is modified"
         )
     alpha_before = _rows_of(added, "00-resources/alpha.md")
     alpha_after = _rows_of(modified, "00-resources/alpha.md")
@@ -404,43 +405,43 @@ def test_modifying_a_file_rewrites_only_its_chunks(journey: Journey) -> None:
 
 
 def test_deleting_a_file_purges_its_rows_and_keeps_the_rest(journey: Journey) -> None:
-    """R4: delete → filas de beta PURGADAS; alpha y gamma intactas."""
+    """R4: delete → beta's rows PURGED; alpha and gamma intact."""
     report = journey.steps["delete"].report
     assert (report["scanned"], report["indexed"], report["skipped"]) == (2, 0, 2)
     modified, deleted = journey.steps["modify"], journey.steps["delete"]
     assert "00-resources/beta.md" not in _sources(deleted.rows), (
-        "las filas de beta.md deben quedar purgadas (F2)"
+        "beta.md's rows must end up purged (F2)"
     )
     for source_path in ("00-resources/alpha.md", "00-resources/gamma.md"):
         assert _rows_of(modified, source_path) == _rows_of(deleted, source_path)
 
 
-# --- 4-5: idempotencia desde el data plane + contrato de métricas ---------------
+# --- 4-5: idempotency from the data plane + metrics contract ---------------
 
 
 def test_second_pass_without_changes_reports_indexed_zero(
     journey: Journey,
 ) -> None:
-    """R5: idempotencia leída del data plane: `index_file` adds+reprocesses = 0.
+    """R5: idempotency read from the data plane: `index_file` adds+reprocesses = 0.
 
-    Si el reporte se calculase desde el total de la pasada, la traversa
-    `build_flow` (`reprocess=1` por diseño, E2) lo elevaría a ≥1 y este test
-    fallaría: la cuenta correcta sale del componente por fichero.
+    If the report were computed from the pass total, the `build_flow`
+    traversal (`reprocess=1` by design, E2) would raise it to ≥1 and this test
+    would fail: the correct count comes from the per-file component.
     """
     report = journey.steps["idempotent"].report
     assert (report["scanned"], report["indexed"], report["skipped"]) == (2, 0, 2)
-    assert report["indexed"] == 0, "la 2ª pasada sin cambios no reescribe nada"
+    assert report["indexed"] == 0, "the 2nd pass with no changes rewrites nothing"
     deleted, idempotent = journey.steps["delete"], journey.steps["idempotent"]
     assert _sorted_rows(deleted.rows) == _sorted_rows(idempotent.rows), (
-        "las filas deben ser idénticas byte a byte (incluido indexed_at)"
+        "rows must be byte-for-byte identical (indexed_at included)"
     )
     assert deleted.lance == idempotent.lance, (
-        "LanceDB no debe tocarse en una pasada sin cambios (mtime+size)"
+        "LanceDB must not be touched in a pass with no changes (mtime+size)"
     )
 
 
 def test_refresh_report_is_a_frozen_typed_contract_without_any() -> None:
-    """El reporte es tipado, congelado y sin `Any` en la firma pública (T8 AC)."""
+    """The report is typed, frozen and with no `Any` in the public signature (T8 AC)."""
     report_cls = flow_models.RefreshReport
     assert [field.name for field in fields(report_cls)] == REPORT_FIELDS
     assert report_cls.__dataclass_params__.frozen is True
@@ -453,6 +454,8 @@ def test_refresh_report_is_a_frozen_typed_contract_without_any() -> None:
         "elapsed_ms": int,
         "locked": bool,
         "roots": tuple[str, ...],
+        # F4.2 beta.17: additive typed detail (no `Any` here either).
+        "files": tuple[flow_models.FileDetail, ...],
     }
     assert not any(hint is Any for hint in hints.values())
 
@@ -460,17 +463,17 @@ def test_refresh_report_is_a_frozen_typed_contract_without_any() -> None:
     assert signature.get("return") is report_cls
     assert not any(hint is Any for hint in signature.values())
     assert list(fields(flow_app.RefreshReport)) == list(fields(report_cls)), (
-        "app.py debe reexportar el MISMO contrato tipado"
+        "app.py must re-export the SAME typed contract"
     )
 
 
 def test_elapsed_ms_is_computed_with_a_monotonic_clock() -> None:
-    """`elapsed_ms` sale de `time.monotonic()` — inmune a ajustes de reloj.
+    """`elapsed_ms` comes from `time.monotonic()` — immune to clock adjustments.
 
-    Limitación (como su hermana de test_pipeline_integration): inspecciona
-    TEXTO fuente, no semántica — una forma equivalente de leer el reloj
-    monotónico (p. ej. `time.monotonic_ns()`) rompería el assert siendo
-    correcta. Si eso pasa se actualiza la prueba, no se relaja el contrato.
+    Limitation (like its test_pipeline_integration sister): it inspects
+    source TEXT, not semantics — an equivalent way of reading the monotonic
+    clock (e.g. `time.monotonic_ns()`) would break the assert while being
+    correct. If that happens the test is updated, the contract is not relaxed.
     """
     source = inspect.getsource(flow_app.refresh_blocking)
     assert "time.monotonic" in source
@@ -481,57 +484,57 @@ def test_elapsed_ms_is_computed_with_a_monotonic_clock() -> None:
 def test_every_step_holds_the_scanned_identity_and_exact_counts(
     journey: Journey,
 ) -> None:
-    """Barrido de honestidad: `scanned == indexed + skipped` y cuenta exacta en los 11 pasos."""
+    """Honesty sweep: `scanned == indexed + skipped` and exact count in all 11 steps."""
     assert tuple(journey.steps) == JOURNEY_TAGS
     for tag, expected in EXPECTED_COUNTS.items():
         report = journey.steps[tag].report
         assert (report["scanned"], report["indexed"], report["skipped"]) == expected, (
-            f"cuenta inesperada en {tag}: {report}"
+            f"unexpected count in {tag}: {report}"
         )
         assert report["scanned"] == report["indexed"] + report["skipped"], (
-            f"la cuenta miente en {tag}: {report}"
+            f"the count lies in {tag}: {report}"
         )
         assert report["elapsed_ms"] > 0
         assert report["locked"] is False
         assert report["roots"] == [RESOURCE_DIR_NAME], (
-            f"sin argumento el reporte declara la raíz por omisión en {tag}: {report}"
+            f"with no argument the report declares the default root in {tag}: {report}"
         )
 
 
-# --- 5: el non-UTF-8 y el directorio ilegible NO son invisibles -----------------
+# --- 5: non-UTF-8 and the unreadable directory are NOT invisible -----------------
 
 
 def test_non_utf8_file_is_counted_isolated_and_never_indexed(
     journey: Journey,
 ) -> None:
-    """R6: latin-1 cae en `skipped` (no en un log olvidado), sano sí se indexa."""
+    """R6: latin-1 lands in `skipped` (not in a forgotten log), the healthy one does index."""
     report = journey.steps["nonutf8"].report
     assert (report["scanned"], report["indexed"], report["skipped"]) == (4, 1, 3)
     rows = journey.steps["nonutf8"].rows
-    assert "00-resources/latin1.md" not in _sources(rows), "latin1 no debe indexarse"
+    assert "00-resources/latin1.md" not in _sources(rows), "latin1 must not be indexed"
     assert _rows_of(journey.steps["nonutf8"], "00-resources/sano.md"), (
-        "el fichero sano del MISMO refresh sí debe indexarse"
+        "the healthy file of the SAME refresh must index"
     )
     assert "component build failed" in journey.stderr, (
-        "el fallo por fichero debe ser visible (exception handler del lifespan)"
+        "the per-file failure must be visible (lifespan exception handler)"
     )
-    assert "latin1.md" in journey.stderr, "el log del fallo debe localizar el fichero (no-UTF-8)"
+    assert "latin1.md" in journey.stderr, "the failure log must locate the file (non-UTF-8)"
 
 
 def test_unreadable_directory_and_broken_symlink_are_counted(
     journey: Journey,
 ) -> None:
-    """R7: el directorio ilegible (y el symlink roto) entran en la cuenta.
+    """R7: the unreadable directory (and the broken symlink) enter the count.
 
-    Sus contenidos jamás se indexan — el directorio SE REPRESENTA con una
-    entrada.
+    Their contents are never indexed — the directory IS REPRESENTED with an
+    entry.
     """
     report = journey.steps["unreadable"].report
     assert (report["scanned"], report["indexed"], report["skipped"]) == (6, 0, 6)
     rows = journey.steps["unreadable"].rows
     assert "00-resources/carpeta_prohibida/interna.md" not in _sources(rows)
     assert not any("roto" in source for source in _sources(rows))
-    assert journey.steps["nonutf8"].rows == rows, "un refresh sin escrituras no debe tocar filas"
+    assert journey.steps["nonutf8"].rows == rows, "a refresh with no writes must not touch rows"
 
 
 # --- 4 (CP-B #5): TOCTOU classify→read ------------------------------------------
@@ -540,33 +543,33 @@ def test_unreadable_directory_and_broken_symlink_are_counted(
 def test_file_vanishing_after_classification_does_not_abort_the_delta(
     journey: Journey,
 ) -> None:
-    """R9: efimero desaparece entre `classify_file` y `index_file.read`.
+    """R9: efimero disappears between `classify_file` and `index_file.read`.
 
-    El delta COMPLETA (aislamiento del engine + exception handler), el fichero
-    cae en `skipped` y sus filas antiguas quedan hasta la reconciliación.
+    The delta COMPLETES (engine isolation + exception handler), the file
+    lands in `skipped` and its old rows stay until reconciliation.
     """
     report = journey.steps["vanish"].report
     assert (report["scanned"], report["indexed"], report["skipped"]) == (7, 0, 7)
     efimero_add, vanish = journey.steps["efimero-add"], journey.steps["vanish"]
-    assert _rows_of(efimero_add, "00-resources/efimero.md"), "el paso previo sí indexó efimero (v1)"
+    assert _rows_of(efimero_add, "00-resources/efimero.md"), "prev step indexed efimero (v1)"
     assert _rows_of(vanish, "00-resources/efimero.md") == _rows_of(
         efimero_add, "00-resources/efimero.md"
-    ), "el fallo de lectura no debe dejar escrituras parciales (dos fases)"
+    ), "the read failure must leave no partial writes (two phases)"
     for source_path in ("00-resources/alpha.md", "00-resources/sano.md"):
         assert _rows_of(efimero_add, source_path) == _rows_of(vanish, source_path)
-    assert "efimero.md" in journey.stderr, "el desvanecimiento debe ser visible en el log del fallo"
+    assert "efimero.md" in journey.stderr, "the vanishing must be visible in the failure log"
 
 
 def test_vanished_file_is_purged_on_the_next_refresh(journey: Journey) -> None:
-    """R10: la pasada siguiente reconcilia.
+    """R10: the next pass reconciles.
 
-    Efimero sale del walk y sus filas se purgan sin reescribir ninguna otra.
+    Efimero leaves the walk and its rows are purged without rewriting any other.
     """
     report = journey.steps["reconcile"].report
     assert (report["scanned"], report["indexed"], report["skipped"]) == (6, 0, 6)
     vanish, reconcile = journey.steps["vanish"], journey.steps["reconcile"]
     assert "00-resources/efimero.md" not in _sources(reconcile.rows), (
-        "las filas de efimero.md deben purgarse en la reconciliación"
+        "efimero.md's rows must be purged at reconciliation"
     )
     for source_path in ("00-resources/alpha.md", "00-resources/gamma.md"):
         assert _rows_of(vanish, source_path) == _rows_of(reconcile, source_path)
@@ -578,55 +581,53 @@ def test_vanished_file_is_purged_on_the_next_refresh(journey: Journey) -> None:
 def test_stale_lock_file_from_a_crash_does_not_block_the_refresh(
     journey: Journey,
 ) -> None:
-    """R11: un lock file con el pid de un proceso MUERTO no retiene nada.
+    """R11: a lock file with a DEAD process's pid holds nothing.
 
-    El candado es el flock, no la existencia del archivo; la pasada corre igual.
+    The lock is the flock, not the file's existence; the pass runs anyway.
     """
     reconcile, stale = journey.steps["reconcile"], journey.steps["stale"]
     assert stale.lock_content_before == "999999\n", (
-        "el paso debe partir de un lock file stale (crash simulado)"
+        "the step must start from a stale lock file (simulated crash)"
     )
     report = stale.report
     assert (report["scanned"], report["indexed"], report["skipped"]) == (6, 0, 6)
-    assert report["locked"] is False, (
-        "el contenido residual de un crash no debe bloquear (stale recovery)"
-    )
+    assert report["locked"] is False, "a crash's residual content must not block (stale recovery)"
     assert report["elapsed_ms"] > 0
     assert stale.lock_content != "999999\n", (
-        "un refresh exitoso reutiliza (no borra) el lock file con su nuevo pid"
+        "a successful refresh reuses (does not delete) the lock file with its new pid"
     )
     assert _sorted_rows(reconcile.rows) == _sorted_rows(stale.rows)
     assert reconcile.lance == stale.lance
 
 
-# --- higiene del payload --------------------------------------------------------
+# --- payload hygiene --------------------------------------------------------
 
 
 def test_payload_db_and_models_are_never_created() -> None:
-    """Ningún refresh de este módulo materializa `db/` ni `models/` en el payload."""
+    """No refresh of this module materializes `db/` nor `models/` in the payload."""
     payload = Path(__file__).parents[2] / "obsidian-workspace" / ".tepochcalli"
     assert not (payload / "db").exists()
     assert not (payload / "models").exists()
 
 
-# --- entrypoint del driver (patrón bench_delta) ---------------------------------
+# --- driver entrypoint (bench_delta pattern) ---------------------------------
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Dispatch del modo script: SOLO `--driver` (el journey de refreshes)."""
+    """Script-mode dispatch: ONLY `--driver` (the refresh journey)."""
     import argparse
 
     parser = argparse.ArgumentParser(prog=Path(__file__).name)
     parser.add_argument(
         "--driver",
         action="store_true",
-        help="moda driver: corre el journey de 11 refreshes y emite un JSON por paso",
+        help="driver mode: runs the 11-refresh journey and emits one JSON per step",
     )
     args = parser.parse_args(argv)
     if args.driver:
         _journey_driver()
         return 0
-    parser.error("solo el modo --driver tiene soporte desde script")
+    parser.error("only --driver mode is supported as a script")
 
 
 if __name__ == "__main__":

@@ -1,7 +1,7 @@
-//! P0-2: un flag ausente en `--non-interactive` es un fallo de USO, no una
-//! cancelación. El panel nombra lo que falta y el comando correctivo — nunca
-//! el Display `cancelled by user` de `UserAborted` (nadie canceló) ni una
-//! línea `estado:` de cancelación.
+//! P0-2: a missing flag in `--non-interactive` is a USAGE failure, not a
+//! cancellation. The panel names what is missing and the corrective command — never
+//! the `cancelled by user` Display of `UserAborted` (nobody cancelled) nor a
+//! `estado:` cancellation line.
 
 mod common;
 
@@ -13,9 +13,9 @@ fn state() -> tempfile::TempDir {
     tempfile::tempdir().expect("state home fixture")
 }
 
-/// `tepochcalli --non-interactive` sin `--vault`: el cwd es el vault, así que
-/// lo único que puede faltar es la selección del menú (sin guion). Nunca se
-/// pregunta por el directorio ni se afirma una cancelación.
+/// `tepochcalli --non-interactive` without `--vault`: the cwd is the vault, so
+/// the only thing that may be missing is the menu selection (no script). The directory is
+/// never asked for nor is a cancellation asserted.
 #[test]
 fn home_non_interactive_without_vault_reports_menu_usage_not_cancel() {
     let state = state();
@@ -52,8 +52,8 @@ fn home_non_interactive_without_vault_reports_menu_usage_not_cancel() {
     );
 }
 
-/// `update --non-interactive` sin `--vault`: el cwd es el vault; sin runtime
-/// instalado el fallo es de fase (2), no un panel de flag ausente.
+/// `update --non-interactive` without `--vault`: the cwd is the vault; with no installed
+/// runtime the failure is a stage failure (2), not a missing-flag panel.
 #[test]
 fn update_non_interactive_without_vault_uses_cwd_and_fails_for_missing_install() {
     let state = state();
@@ -85,8 +85,8 @@ fn update_non_interactive_without_vault_uses_cwd_and_fails_for_missing_install()
     assert!(!stderr.contains("cancelled by user"), "{stderr}");
 }
 
-/// `remove --non-interactive` sin `--vault`: el cwd es el vault. `--confirm`
-/// viaja porque su ausencia sigue siendo un gate de uso (2).
+/// `remove --non-interactive` without `--vault`: the cwd is the vault. `--confirm`
+/// travels because its absence remains a usage gate (2).
 #[test]
 fn remove_non_interactive_without_vault_uses_cwd_and_is_idempotent() {
     let state = state();
@@ -120,45 +120,11 @@ fn remove_non_interactive_without_vault_uses_cwd_and_is_idempotent() {
     assert!(!stderr.contains("cancelled by user"), "{stderr}");
 }
 
-/// `reindex --non-interactive --confirm` sin `--vault`: el cwd es el vault y
-/// el reindex falla tipado porque allí no hay instalación.
-#[test]
-fn reindex_non_interactive_without_vault_uses_cwd_and_fails_typed() {
-    let state = state();
-    let cwd = tempfile::tempdir().expect("cwd fixture");
-    let out = bin()
-        .args(["reindex", "--non-interactive", "--confirm"])
-        .current_dir(cwd.path())
-        .env("XDG_STATE_HOME", state.path())
-        .env("LOCALAPPDATA", state.path())
-        .stdin(Stdio::null())
-        .output()
-        .expect("spawn binary");
-
-    assert_eq!(
-        out.status.code(),
-        Some(42),
-        "stderr:\n{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(
-        stderr.contains("No installation"),
-        "the empty cwd must be reported as an uninstalled vault:\n{stderr}"
-    );
-    assert!(
-        !stderr.contains("missing: --vault"),
-        "no vault question was asked:\n{stderr}"
-    );
-    assert!(!stderr.contains("cancelled"), "{stderr}");
-    assert!(!stderr.contains("cancelled by user"), "{stderr}");
-}
-
-/// `install --non-interactive` con override `--payload-url` a un mirror
-/// `http` no-loopback (TEST-NET-2, sin red real): el gate L4-2 no puede pedir
-/// consentimiento sin TUI ⇒ uso
-/// (falta un transporte TLS o el consentimiento), no cancelación. Hoy el brazo
-/// de uso de `install_phases` devuelve `UserAborted.exit_code()` = 41.
+/// `install --non-interactive` with an `--payload-url` override to a non-loopback
+/// `http` mirror (TEST-NET-2, no real network): the L4-2 gate cannot ask for
+/// consent without a TUI ⇒ usage
+/// (a TLS transport or consent is missing), not cancellation. Today the usage arm
+/// of `install_phases` returns `UserAborted.exit_code()` = 41.
 #[test]
 fn install_mirror_http_non_interactive_reports_usage() {
     let state = state();
@@ -185,15 +151,15 @@ fn install_mirror_http_non_interactive_reports_usage() {
     assert_eq!(out.status.code(), Some(41), "stderr:\n{stderr}");
     assert!(
         stderr.contains("missing:"),
-        "el panel debe nombrar lo que falta:\n{stderr}"
+        "the panel must name what is missing:\n{stderr}"
     );
     assert!(!stderr.contains("cancelled"), "{stderr}");
     assert!(!stderr.contains("cancelled by user"), "{stderr}");
 }
 
-/// `config embedder --non-interactive` sin `--confirm`: el flag ausente es uso
-/// (2, como `reindex`/`uninstall`), no cancelación (41). El panel sigue
-/// nombrando `--confirm` como correctivo.
+/// `config embedder --non-interactive` without `--confirm`: the missing flag is usage
+/// (2, like `remove`), not cancellation (41). The panel keeps
+/// naming `--confirm` as the corrective.
 #[test]
 fn config_embedder_non_interactive_without_confirm_reports_usage() {
     let state = state();
@@ -216,49 +182,20 @@ fn config_embedder_non_interactive_without_confirm_reports_usage() {
     assert_eq!(out.status.code(), Some(2), "stderr:\n{stderr}");
     assert!(
         stderr.contains("missing:") && stderr.contains("--confirm"),
-        "el panel debe nombrar el flag que falta:\n{stderr}"
+        "the panel must name the missing flag:\n{stderr}"
     );
     assert!(!stderr.contains("cancelled"), "{stderr}");
     assert!(!stderr.contains("cancelled by user"), "{stderr}");
 }
 
-// ---------------------------------------------------------------------------
-// Precedencia 2 vs 41: con `--confirm` ausente Y sin TTY, gana el gate que
-// cada comando comprueba primero. El orden es contrato (no uniforme):
-//   reindex / remove ··· `--confirm` (2) → tty (41)
+// Precedence 2 vs 41: with `--confirm` missing AND no TTY, the first-checked gate wins
+// each command checks first. The order is contract (not uniform):
+//   remove ···················· `--confirm` (2) → tty (41)
 //   config embedder ···· tty (41) → `--confirm` (2)
-//   update ············· `--payload*` (2, no tiene `--confirm`) → tty (41)
-// Los cuatro casos se fijan aquí: sin TTY, stdin es `/dev/null` (no terminal).
-// ---------------------------------------------------------------------------
+//   update ············· `--payload*` (2, has no `--confirm`) → tty (41)
+// The four cases are pinned here: with no TTY, stdin is `/dev/null` (not a terminal).
 
-/// `reindex` sin `--confirm` y sin TTY: el flag ausente es uso (2) y precede al
-/// 41 de «no TTY» — el orden inverso al de `config embedder`.
-#[test]
-fn reindex_without_confirm_and_without_tty_exits_2_before_41() {
-    let state = state();
-    let cwd = tempfile::tempdir().expect("cwd fixture");
-    let out = bin()
-        .arg("reindex")
-        .current_dir(cwd.path())
-        .env("XDG_STATE_HOME", state.path())
-        .env("LOCALAPPDATA", state.path())
-        .stdin(Stdio::null())
-        .output()
-        .expect("spawn binary");
-
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    assert_eq!(out.status.code(), Some(2), "stderr:\n{stderr}");
-    assert!(
-        stderr.contains("--confirm"),
-        "el gate de uso nombra el flag ausente:\n{stderr}"
-    );
-    assert!(
-        !stderr.contains("no TTY detected"),
-        "el gate de uso gana: el TTY ni se consulta:\n{stderr}"
-    );
-}
-
-/// `remove` sin `--confirm` y sin TTY: mismo contrato que `reindex` (2, no 41).
+/// `remove` without `--confirm` and without TTY: the usage gate (2) precedes 41.
 #[test]
 fn remove_without_confirm_and_without_tty_exits_2_before_41() {
     let state = state();
@@ -276,16 +213,16 @@ fn remove_without_confirm_and_without_tty_exits_2_before_41() {
     assert_eq!(out.status.code(), Some(2), "stderr:\n{stderr}");
     assert!(
         stderr.contains("--confirm"),
-        "el gate de uso nombra el flag ausente:\n{stderr}"
+        "the usage gate names the missing flag:\n{stderr}"
     );
     assert!(
         !stderr.contains("no TTY detected"),
-        "el gate de uso gana: el TTY ni se consulta:\n{stderr}"
+        "the usage gate wins: the TTY is not even consulted:\n{stderr}"
     );
 }
 
-/// `config embedder` sin `--confirm` y sin TTY: aquí el TTY va primero, así que
-/// la salida es 41 (cancelación) y el panel de `--confirm` no llega a emitirse.
+/// `config embedder` without `--confirm` and without TTY: here the TTY goes first, so
+/// the exit is 41 (cancellation) and the `--confirm` panel never gets emitted.
 #[test]
 fn config_embedder_without_confirm_and_without_tty_exits_41_before_2() {
     let state = state();
@@ -303,16 +240,16 @@ fn config_embedder_without_confirm_and_without_tty_exits_41_before_2() {
     assert_eq!(out.status.code(), Some(41), "stderr:\n{stderr}");
     assert!(
         stderr.contains("no TTY detected"),
-        "el TTY se consulta antes del gate de `--confirm`:\n{stderr}"
+        "the TTY is consulted before the `--confirm` gate:\n{stderr}"
     );
     assert!(
         !stderr.contains("missing: --confirm"),
-        "el gate de uso no se emite: ganó el TTY:\n{stderr}"
+        "the usage gate is not emitted: the TTY won:\n{stderr}"
     );
 }
 
-/// `update` sin TTY y con `--payload-url` sin sha: `update` no tiene
-/// `--confirm`, y su gate de uso (`--payload*`) precede al TTY ⇒ 2, no 41.
+/// `update` with no TTY and with `--payload-url` with no sha: `update` has no
+/// `--confirm`, and its usage gate (`--payload*`) precedes the TTY ⇒ 2, not 41.
 #[test]
 fn update_without_tty_and_without_sha_exits_2_before_41() {
     let state = state();
@@ -334,10 +271,10 @@ fn update_without_tty_and_without_sha_exits_2_before_41() {
     assert_eq!(out.status.code(), Some(2), "stderr:\n{stderr}");
     assert!(
         stderr.contains("needs --payload-sha256"),
-        "el gate de uso nombra el flag ausente:\n{stderr}"
+        "the usage gate names the missing flag:\n{stderr}"
     );
     assert!(
         !stderr.contains("no TTY detected"),
-        "el gate de uso gana: el TTY ni se consulta:\n{stderr}"
+        "the usage gate wins: the TTY is not even consulted:\n{stderr}"
     );
 }

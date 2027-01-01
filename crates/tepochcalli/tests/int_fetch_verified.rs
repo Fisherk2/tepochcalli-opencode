@@ -120,10 +120,10 @@ fn fetch_verified_follows_bounded_redirect() {
     assert_eq!(std::fs::read(&dest).unwrap(), payload);
 }
 
-/// Gap 4 del auditor Phase 6.12: la rama pre-flight de `fetch_verified`
-/// (cancelación YA activa antes de la petición) nunca recibía `Some(&token)`
-/// — solo se cubría el aborto por chunk. El listener NO acepta nada: si la
-/// petición se emitiera, la conexión quedaría en la cola del backlog.
+/// Gap 4 of the Phase 6.12 auditor: the pre-flight branch of `fetch_verified`
+/// (cancellation ALREADY active before the request) never received `Some(&token)`
+/// — only the abort by chunk was covered. The listener accepts NOTHING: if the
+/// request were emitted, the connection would stay in the backlog queue.
 #[test]
 fn el_token_cancelado_corta_antes_de_emitir_la_peticion() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -143,18 +143,21 @@ fn el_token_cancelado_corta_antes_de_emitir_la_peticion() {
     .unwrap_err();
 
     assert!(matches!(err, FetchError::Cancelled), "{err:?}");
-    assert!(!dest.exists(), "nada llega a disco tras la cancelación");
+    assert!(
+        !dest.exists(),
+        "nothing reaches disk after the cancellation"
+    );
     assert!(
         listener
             .accept()
             .is_err_and(|e| e.kind() == std::io::ErrorKind::WouldBlock),
-        "el token cancelado corta ANTES de emitir la petición"
+        "the cancelled token cuts BEFORE emitting the request"
     );
 }
 
-/// L2-2: un servidor de loopback que vierte un stream >2 GiB vence el cap
-/// del transfer (nunca OOM: la lectura aborta por chunks al vencer el cap) —
-/// `PayloadCorrupt` vía `TooLarge` (asset hostil, no transporte).
+/// L2-2: a loopback server pouring a >2 GiB stream hits the transfer cap
+/// (never OOM: the read aborts by chunks upon hitting the cap) —
+/// `PayloadCorrupt` via `TooLarge` (hostile asset, not transport).
 #[test]
 fn fetch_verified_aborts_beyond_the_2gib_cap() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -166,10 +169,10 @@ fn fetch_verified_aborts_beyond_the_2gib_cap() {
         stream
             .write_all(b"HTTP/1.0 200 OK\r\nConnection: close\r\n\r\n")
             .unwrap();
-        let chunk = vec![0u8; 1 << 20]; // 1 MiB por write; 2 GiB + margen
+        let chunk = vec![0u8; 1 << 20]; // 1 MiB per write; 2 GiB + margin
         for _ in 0..2200 {
             if stream.write_all(&chunk).is_err() {
-                break; // cliente abortó al vencer el cap: esperado
+                break; // client aborted upon hitting the cap: expected
             }
         }
     });
@@ -178,5 +181,5 @@ fn fetch_verified_aborts_beyond_the_2gib_cap() {
     let err =
         fetch_verified(&format!("http://{addr}/big"), &dest, &"0".repeat(64), None).unwrap_err();
     assert!(matches!(err, FetchError::TooLarge { .. }), "{err:?}");
-    assert!(!dest.exists(), "nada llega a disco tras el abort");
+    assert!(!dest.exists(), "nothing reaches disk after the abort");
 }

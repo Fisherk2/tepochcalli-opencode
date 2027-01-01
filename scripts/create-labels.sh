@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Sincroniza las etiquetas que necesita el flujo de CI en el repo.
-# Uso: `just labels-sync`. Idempotente (`gh label create --force`): re-correr
-# es seguro. Muta el REMOTO, así que nunca corre en un gate — solo bajo demanda.
+# Syncs the labels the CI flow needs in the repo.
+# Usage: `just labels-sync`. Idempotent (`gh label create --force`): re-running
+# is safe. It mutates the REMOTE, so it never runs in a gate — only on demand.
 set -euo pipefail
 
 readonly REPO="Fisherk2/tepochcalli-opencode"
@@ -9,15 +9,15 @@ readonly REPO="Fisherk2/tepochcalli-opencode"
 log() { printf '[labels] %s\n' "$*"; }
 die() { printf '[labels] ERROR: %s\n' "$*" >&2; exit 1; }
 
-command -v gh >/dev/null 2>&1 || die "gh (GitHub CLI) no está instalado"
-gh auth status >/dev/null 2>&1 || die "gh no está autenticado (ejecuta: gh auth login)"
+command -v gh >/dev/null 2>&1 || die "gh (GitHub CLI) is not installed"
+gh auth status >/dev/null 2>&1 || die "gh is not authenticated (run: gh auth login)"
 
-# nombre|color|descripcion (descripciones en español; color sin '#').
+# name|color|description (color without '#').
 readonly LABELS=(
-  "hotfix|d73a4a|Corrección urgente para producción"
-  "release|0e8a16|Preparación y publicación de una release"
-  "ci|c2e0c6|Integración continua y workflows"
-  "dependencies|0366d6|Actualización de dependencias"
+  "hotfix|d73a4a|Urgent fix for production"
+  "release|0e8a16|Release preparation and publishing"
+  "ci|c2e0c6|Continuous integration and workflows"
+  "dependencies|0366d6|Dependency updates"
 )
 
 for entry in "${LABELS[@]}"; do
@@ -27,7 +27,7 @@ for entry in "${LABELS[@]}"; do
     --color "${color}" \
     --description "${description}" \
     --force
-  log "etiqueta '${name}' sincronizada"
+  log "label '${name}' synced"
 done
 
-log "listo: ${#LABELS[@]} etiquetas en ${REPO}"
+log "done: ${#LABELS[@]} labels in ${REPO}"

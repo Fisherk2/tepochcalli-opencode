@@ -1,33 +1,33 @@
-"""T2: `search` end-to-end sobre un vault indexado de verdad — camino caliente (plan §5).
+"""T2: `search` end-to-end over a really-indexed vault — warm path (plan §5).
 
-Fuentes de verdad:
+Sources of truth:
 
-* tasks/plan.md §5 «Contrato de datos» + §6 T2 — shape `{query, took_ms,
-  truncated, results:[…7 campos…]}`, `score` descendente en [0,1], `took_ms`
-  >0 (incluye el embed, medido dentro del handler), `top_k` efectivo
-  `min(solicitado, 8)`, presupuesto 1600 con `truncated`, `INDEX_EMPTY` y
-  `E_MODEL_MISMATCH` sin cruzar dims.
-* specs/spec-mcp-server.md §search / §Presupuesto de tokens / §errores.
+* tasks/plan.md §5 “Data contract” + §6 T2 — shape `{query, took_ms,
+truncated, results:[…7 fields…]}`, descending `score` in [0,1], `took_ms`
+>0 (includes the embed, measured inside the handler), effective `top_k`
+`min(requested, 8)`, 1600 budget with `truncated`, `INDEX_EMPTY` and
+`E_MODEL_MISMATCH` without crossing dims.
+* specs/spec-mcp-server.md §search / §Token budget / §errors.
 
-Decisiones de test, documentadas a propósito (mismos patrones que T9/M3):
+Test decisions, documented on purpose (same patterns as T9/M3):
 
-* **Indexación SIEMPRE en subproceso** con `TEPOCHCALLI_VAULT_ROOT` propio:
-  el environment global de cocoindex no admite dos vaults en el mismo proceso
-  (sonda empírica T9, ver `test_read_port.py`).
-* **Dos fixtures, dos niveles** (decisión sobre el umbral de 60 s del plan):
-  el vault PEQUEÑO (fixture dorada + `plano.txt`, ~9 chunks) corre en la suite
-  de corrección — ahí viven todos los tests de contrato; el vault de
-  **≥100 chunks** (AC de verificación de T2: corpus generado + `grande.md`)
-  cuesta **~170 s de indexación** (medido), así que su test único va
-  marcado `@pytest.mark.slow` y queda fuera de CI, EXIGIDO aquí: la suite
-  normal SÍ tiene integración de `search` contra un vault indexado real.
-* **Cero red y cero LLM** (AC de T2): el guard de socket de M3(b) se repite —
-  búsqueda completa con `connect` AF_INET/AF_INET6 bloqueado y sin ni un
-  intento; más el sello de módulos LLM en `sys.modules`.
-* Los tests con `_FakeBackend` (modelo desalineado, precedencia de
-  validación, corte de presupuesto) ejercitan el handler SIN indexar un vault
-  con otro modelo — `E_MODEL_MISMATCH` es una comparación de strings, no un
-  cruce de dims.
+* **Indexing ALWAYS in a subprocess** with its own `TEPOCHCALLI_VAULT_ROOT`:
+cocoindex's global environment admits no two vaults in the same process
+(T9 empirical probe, see `test_read_port.py`).
+* **Two fixtures, two levels** (decision on the plan's 60 s threshold):
+the SMALL vault (golden fixture + `plano.txt`, ~9 chunks) runs in the correctness
+suite — all contract tests live there; the vault of
+**≥100 chunks** (T2 verification AC: generated corpus + `grande.md`)
+costs **~170 s of indexing** (measured), so its single test is
+marked `@pytest.mark.slow` and stays out of CI, DEMANDED here: the normal
+suite DOES have `search` integration against a really-indexed vault.
+* **Zero network and zero LLM** (T2 AC): M3(b)'s socket guard is repeated —
+full search with AF_INET/AF_INET6 `connect` blocked and not a single
+attempt; plus the LLM-modules seal in `sys.modules`.
+* Tests with `_FakeBackend` (misaligned model, validation precedence,
+budget cut) exercise the handler WITHOUT indexing a vault
+with another model — `E_MODEL_MISMATCH` is a string comparison, not a
+dims crossing.
 """
 
 from __future__ import annotations
@@ -38,7 +38,6 @@ import json
 import os
 import shutil
 import socket
-import sys
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -55,6 +54,7 @@ from tepochcalli_mcp.server import _VaultSearchBackend
 from tepochcalli_mcp.tools import json_result
 from tepochcalli_mcp.tools import search as search_handler
 from tepochcalli_mcp.tools.search import SearchBackend
+from worker_isolation import llm_modules_since_collection
 
 FIXTURE_VAULT = Path(__file__).parents[1] / "fixtures" / "vault_markdown"
 
@@ -68,10 +68,8 @@ CONTRACT_RESULT_FIELDS = [
     "offsets_ref",
 ]
 
-LLM_MODULES = frozenset({"litellm", "openai", "anthropic"})
-
 GOLDEN_QUERY = "whitelist de extensiones indexables"
-"""Consulta dorada determinista sobre la fixture de Phase 1 (vocabulario real del corpus)."""
+"""Deterministic golden query over the Phase 1 fixture (real corpus vocabulary)."""
 
 VOCABULARY = [
     "pediatría",
@@ -92,7 +90,7 @@ VOCABULARY = [
 ]
 
 GRANDE_UNIQUE_TERM = "zumbianko"
-"""Término léxico único de `grande.md` — la consulta que fuerza el corte de presupuesto."""
+"""Unique lexical term of `grande.md` — the query forcing the budget cut."""
 
 PLANO_CONTENT = (
     "Texto plano de prueba sin jerarquía de headings: su chunk nace con "
@@ -101,7 +99,7 @@ PLANO_CONTENT = (
 
 
 def _generated_corpus() -> str:
-    """12 archivos × 20 secciones de ~700 chars: ≥100 chunks con vocabulario rotatorio."""
+    """12 files × 20 sections of ~700 chars: ≥100 chunks with rotating vocabulary."""
     blocks: list[str] = []
     for file_index in range(12):
         sections: list[str] = [f"# Tema {file_index} del corpus generado\n"]
@@ -135,13 +133,13 @@ GRANDE_CONTENT = f"# Documento grande sobre {GRANDE_UNIQUE_TERM}\n\n" + "\n\n".j
 
 @dataclass(frozen=True)
 class IndexedVault:
-    """Vault temporal T2 ya indexado por el flow real (subproceso)."""
+    """T2 temporary vault already indexed by the real flow (subprocess)."""
 
     vault: Path
-    """Raíz del vault temporal."""
+    """Temporary vault root."""
 
     model_cache: Path
-    """Cache de modelo al que apunta el symlink `.tepochcalli/models`."""
+    """Model cache the `.tepochcalli/models` symlink points at."""
 
 
 def _build_vault(
@@ -151,12 +149,12 @@ def _build_vault(
     with_generated_corpus: bool,
     min_rows: int | None = None,
 ) -> IndexedVault:
-    """Fixture dorada (+ plano) indexada en subproceso; opcionalmente con corpus ≥100.
+    """Golden fixture (+ plano) indexed in a subprocess; optionally with a ≥100 corpus.
 
-    El update corre en subproceso vía `support.mcp_server.index_vault` (R4/T8):
-    environment de cocoindex aislado y red off cuando el cache resuelto ya
-    contiene el modelo (`model_cache.offline_env`, dentro de `index_vault`).
-    `min_rows` aserta la premisa del AC (≥100).
+    The update runs in a subprocess via `support.mcp_server.index_vault` (R4/T8):
+    isolated cocoindex environment and network off when the resolved cache already
+    contains the model (`model_cache.offline_env`, inside `index_vault`).
+    `min_rows` asserts the AC premise (≥100).
     """
     vault = tmp_path_factory.mktemp(name)
     shutil.copytree(FIXTURE_VAULT, vault, dirs_exist_ok=True)
@@ -167,21 +165,21 @@ def _build_vault(
         )
         (vault / citation.RESOURCES_DIR / "grande.md").write_text(GRANDE_CONTENT, encoding="utf-8")
 
-    models_link = index_vault(vault)  # hijo: env canónica + UPDATE_SCRIPT (assert de db incluido)
+    models_link = index_vault(vault)  # child: canonical env + UPDATE_SCRIPT (db assert included)
     if min_rows is not None:
-        assert _count_chunks(vault) >= min_rows, f"se esperaban ≥{min_rows} chunks reales"
+        assert _count_chunks(vault) >= min_rows, f"expected ≥{min_rows} real chunks"
     return IndexedVault(vault=vault, model_cache=models_link)
 
 
 @pytest.fixture(scope="module")
 def indexed_vault(tmp_path_factory: pytest.TempPathFactory) -> IndexedVault:
-    """Vault PEQUEÑO (dorada + plano, ~9 chunks) para la suite de corrección."""
+    """SMALL vault (golden + plano, ~9 chunks) for the correctness suite."""
     return _build_vault(tmp_path_factory, "vault-t2-small", with_generated_corpus=False)
 
 
 @pytest.fixture(scope="module")
 def big_vault(tmp_path_factory: pytest.TempPathFactory) -> IndexedVault:
-    """Vault de ≥100 chunks (AC de T2) — SOLO para tests marcados `slow` (~170 s)."""
+    """Vault of ≥100 chunks (T2 AC) — ONLY for `slow`-marked tests (~170 s)."""
     return _build_vault(
         tmp_path_factory,
         "vault-t2-big",
@@ -191,17 +189,17 @@ def big_vault(tmp_path_factory: pytest.TempPathFactory) -> IndexedVault:
 
 
 def _backend_on(indexed: IndexedVault) -> Iterator[_VaultSearchBackend]:
-    """Backend real sobre `indexed`, con MiniLM cacheado, offline y PRIMED.
+    """Real backend over `indexed`, with cached MiniLM, offline and PRIMED.
 
-    **Prime (patrón M3: warm ANTES del guard):** la PRIMERA construcción del
-    lector — `SentenceTransformer` incluido, dentro de `cited_chunks`— puede
-    sondear la red en proceso (sonda T6: los 41 dials IPv6 de `httpcore` con
-    cache en disco completo; ni `HF_HUB_OFFLINE` en proceso —sus constantes se
-    congelan al importar— ni el disco cálido lo evitan en esa primera carga).
-    El fixture ejecuta UNA búsqueda real SIN canario con la MISMA env y el
-    MISMO código que después usará el test: el reader queda cacheado en el
-    backend y el canario mide SOLO la búsqueda (cero dials), que es lo que su
-    nombre promete. En frío, `offline_env` permite la única descarga aquí.
+    **Prime (M3 pattern: warm BEFORE the guard):** the FIRST construction of the
+    reader — `SentenceTransformer` included, inside `cited_chunks`— can
+    probe the network in-process (T6 probe: the 41 IPv6 `httpcore` dials with the
+    cache complete on disk; neither in-process `HF_HUB_OFFLINE` —its constants freeze
+    at import— nor the warm disk avoid it on that first load).
+    The fixture runs ONE real search WITHOUT canary with the SAME env and the
+    SAME code the test will later use: the reader stays cached in the
+    backend and the canary measures ONLY the search (zero dials), which is what its
+    name promises. Cold, `offline_env` allows the single download here.
     """
     monkeypatch = pytest.MonkeyPatch()
     try:
@@ -217,13 +215,13 @@ def _backend_on(indexed: IndexedVault) -> Iterator[_VaultSearchBackend]:
 
 @pytest.fixture(scope="module")
 def backend(indexed_vault: IndexedVault) -> Iterator[_VaultSearchBackend]:
-    """Backend sobre el vault pequeño — módulo-scoped: el modelo se carga UNA vez."""
+    """Backend over the small vault — module-scoped: the model loads ONCE."""
     yield from _backend_on(indexed_vault)
 
 
 @pytest.fixture(scope="module")
 def big_backend(big_vault: IndexedVault) -> Iterator[_VaultSearchBackend]:
-    """Backend sobre el vault de ≥100 chunks — solo lo consume el test `slow`."""
+    """Backend over the ≥100-chunk vault — consumed only by the `slow` test."""
     yield from _backend_on(big_vault)
 
 
@@ -233,11 +231,11 @@ def _search(
     top_k: int = 5,
     path_filter: str | None = None,
 ) -> dict[str, object]:
-    """Corre el handler en su propio loop (cada test, aislado).
+    """Run the handler in its own loop (each test, isolated).
 
-    El backend va como FACTORY (decisión G1) y el embedder disponible como
-    seam constante True (R1/T6: en la suite de `search` el proveedor local
-    siempre está — la precedencia `E_NO_EMBEDDER` se prueba en
+    The backend goes as a FACTORY (G1 decision) and the available embedder as a
+    constant-True seam (R1/T6: in the `search` suite the local provider is
+    always there — `E_NO_EMBEDDER` precedence is proven in
     `test_mcp_e_dialect.py`).
     """
     return asyncio.run(
@@ -252,7 +250,7 @@ def _search(
 
 
 def _cited_chunk(index: int, *, chars: int = 20, score: float | None = None) -> CitedChunk:
-    """Chunk sintético: `chars` baratos por omisión (el presupuesto no los corta)."""
+    """Synthetic chunk: cheap `chars` by default (the budget does not cut them)."""
     text = f"chunk-{index:02d}-" + "x" * max(0, chars - 11)
     return CitedChunk(
         text=text,
@@ -265,7 +263,7 @@ def _cited_chunk(index: int, *, chars: int = 20, score: float | None = None) -> 
 
 
 def _count_chunks(vault: Path) -> int:
-    """Filas de la tabla `chunks` — la premisa del fixture ≥100 (solo lectura)."""
+    """Rows of the `chunks` table — the ≥100 fixture premise (read-only)."""
     import lancedb
 
     async def _count() -> int:
@@ -280,7 +278,7 @@ def _count_chunks(vault: Path) -> int:
 
 
 class _FakeBackend:
-    """Doble mínimo del puerto `SearchBackend`: chunks y modelos dados de alta."""
+    """Minimal double of the `SearchBackend` port: given chunks and models."""
 
     def __init__(
         self,
@@ -297,7 +295,7 @@ class _FakeBackend:
         self._error = error
         self._models_error = models_error
         self.received_top_k: int | None = None
-        """El `top_k` que el handler entregó al lector — pin del efectivo."""
+        """The `top_k` the handler delivered to the reader — pin of the effective one."""
 
     @property
     def expected_model(self) -> str:
@@ -305,7 +303,7 @@ class _FakeBackend:
 
     async def index_models(self) -> set[str]:
         if self._models_error is not None:
-            raise self._models_error  # G1: fallo NO-ValueError en la fase de estado
+            raise self._models_error  # G1: non-ValueError failure in the state phase
         return self._models
 
     async def cited_chunks(
@@ -317,11 +315,11 @@ class _FakeBackend:
         return self._chunks[:top_k]
 
 
-# --- contrato congelado del resultado (vault real pequeño) ------------------------
+# --- frozen contract of the result (small real vault) ------------------------
 
 
 def test_search_shape_is_the_frozen_contract_with_ordered_keys(backend: SearchBackend) -> None:
-    """`{query, took_ms, truncated, results}` y los 7 campos por resultado, en orden."""
+    """`{query, took_ms, truncated, results}` and the 7 fields per result, in order."""
     payload = _search(backend, GOLDEN_QUERY)
 
     assert list(payload) == ["query", "took_ms", "truncated", "results"]
@@ -344,7 +342,7 @@ def test_search_shape_is_the_frozen_contract_with_ordered_keys(backend: SearchBa
 
 
 def test_scores_are_in_unit_interval_and_descending(backend: SearchBackend) -> None:
-    """`score` ∈ [0,1] y orden descendente garantizado (spec-mcp-server §search)."""
+    """`score` ∈ [0,1] and guaranteed descending order (spec-mcp-server §search)."""
     results = _search(backend, "citas con offsets de carácter exactos", 8)["results"]
 
     scores = [result["score"] for result in results]
@@ -354,35 +352,35 @@ def test_scores_are_in_unit_interval_and_descending(backend: SearchBackend) -> N
 
 
 def test_took_ms_is_positive_and_integer_for_a_real_search(backend: SearchBackend) -> None:
-    """`took_ms` > 0: el reloj corre desde la entrada del handler e INCLUYE el embed."""
+    """`took_ms` > 0: the clock runs from handler entry and INCLUDES the embed."""
     payload = _search(backend, "parseo de markdown y texto plano")
 
     assert payload["took_ms"] > 0
 
 
 def test_requested_top_k_below_default_returns_at_most_that_many(backend: SearchBackend) -> None:
-    """`top_k=3` sobre el corpus real respeta el pedido cuando es válido."""
+    """`top_k=3` over the real corpus respects the request when valid."""
     results = _search(backend, "whitelist de extensiones", 3)["results"]
 
     assert 0 < len(results) <= 3
 
 
-# --- top_k: default, tope efectivo y rango del contrato ---------------------------
+# --- top_k: default, effective cap and contract range ---------------------------
 
 
 def test_default_top_k_reaches_the_reader_as_five() -> None:
-    """Sin `top_k`, el lector recibe 5 — pin EXACTO del default vía el doble."""
+    """With no `top_k`, the reader receives 5 — EXACT pin of the default via the double."""
     fake = _FakeBackend(chunks=[_cited_chunk(index) for index in range(3)])
 
     payload = _search(fake, "pregunta barata")
 
     assert fake.received_top_k == budget.TOP_K_DEFAULT == 5
-    assert len(payload["results"]) == 3, "chunks baratos: el presupuesto no corta"
+    assert len(payload["results"]) == 3, "cheap chunks: the budget does not cut"
     assert payload["truncated"] is False
 
 
 def test_requested_top_k_is_clamped_to_the_hard_cap_before_the_reader() -> None:
-    """`top_k=20` es válido pero el lector recibe `min(20, 8)` = 8 (plan §5)."""
+    """`top_k=20` is valid but the reader receives `min(20, 8)` = 8 (plan §5)."""
     fake = _FakeBackend(chunks=[_cited_chunk(index) for index in range(10)])
 
     payload = _search(fake, "pregunta barata", 20)
@@ -395,7 +393,7 @@ def test_requested_top_k_is_clamped_to_the_hard_cap_before_the_reader() -> None:
 def test_top_k_outside_the_contract_range_is_a_validation_error(
     backend: SearchBackend, invalid: int
 ) -> None:
-    """Fuera de [1,20] → `VALIDATION_ERROR` con la forma legada (plan §5)."""
+    """Outside [1,20] → `VALIDATION_ERROR` with the legacy shape (plan §5)."""
     payload = _search(backend, "métricas", invalid)
 
     error = payload["error"]
@@ -404,21 +402,27 @@ def test_top_k_outside_the_contract_range_is_a_validation_error(
 
 
 def test_oversized_query_is_a_validation_error_via_the_adapter(backend: SearchBackend) -> None:
-    """Query >10 000 chars la rechaza el ADAPTADOR (`QUERY_MAX_CHARS`) y el handler la mapea."""
+    """A query >10 000 chars is rejected by the ADAPTER (`QUERY_MAX_CHARS`) and the.
+
+    handler maps it.
+    """
     payload = _search(backend, "x" * 10_001)
 
     assert payload["error"]["code"] == "VALIDATION_ERROR"
 
 
 def test_empty_query_is_a_validation_error_via_the_adapter(backend: SearchBackend) -> None:
-    """Consulta vacía: `ValueError` del puerto → `VALIDATION_ERROR` en el borde MCP."""
+    """Empty query: port `ValueError` → `VALIDATION_ERROR` at the MCP edge."""
     payload = _search(backend, "   ")
 
     assert payload["error"]["code"] == "VALIDATION_ERROR"
 
 
 def test_unicode_query_returns_results_without_escapes(backend: SearchBackend) -> None:
-    """Fixture adversa unicode (CJK/emoji): el handler responde y serializa sin escapes."""
+    """Unicode adversarial fixture (CJK/emoji): the handler answers and serializes with no.
+
+    escapes.
+    """
     payload = _search(backend, "métricas 日本語 🚀 vacunación")
 
     assert payload["query"] == "métricas 日本語 🚀 vacunación"
@@ -427,11 +431,11 @@ def test_unicode_query_returns_results_without_escapes(backend: SearchBackend) -
     assert round_trip == payload
 
 
-# --- path_filter en el borde MCP ---------------------------------------------------
+# --- path_filter at the MCP edge ---------------------------------------------------
 
 
 def test_invalid_path_filter_is_a_validation_error_before_touching_the_index() -> None:
-    """Glob absoluto o con `..` → `VALIDATION_ERROR` validado en `paths.py` (sin traducir)."""
+    """Absolute glob or with `..` → `VALIDATION_ERROR` validated in `paths.py` (untranslated)."""
     backend = _FakeBackend()
 
     absolute = _search(backend, "métricas", path_filter="/absoluto/*.md")
@@ -442,13 +446,13 @@ def test_invalid_path_filter_is_a_validation_error_before_touching_the_index() -
 
 
 def test_valid_path_filter_restricts_results_to_the_subtree(backend: SearchBackend) -> None:
-    """El glob validado llega AL ADAPTADOR y prefieltra: solo el subárbol pedido."""
+    """The validated glob reaches THE ADAPTER and prefilters: only the requested subtree."""
     general = _search(backend, "indexación del flujo", 8)
     assert general["results"]
     assert any(
         not str(result["source_path"]).startswith("00-resources/sub/")
         for result in general["results"]
-    ), "sin filtro debe haber resultados fuera de sub/ (si no, el test es vacío)"
+    ), "with no filter there must be results outside sub/ (otherwise the test is vacuous)"
 
     filtered = _search(backend, "indexación del flujo", 8, path_filter="00-resources/sub/*")
 
@@ -458,12 +462,12 @@ def test_valid_path_filter_restricts_results_to_the_subtree(backend: SearchBacke
     )
 
 
-# --- presupuesto determinista (criterio 4) ------------------------------------------
+# --- deterministic budget (criterion 4) ------------------------------------------
 
 
 def test_budget_cut_sets_truncated_at_the_handler_level() -> None:
-    """Corte del presupuesto vía doble: techo respetado, `truncated` y score intacto."""
-    costly = [_cited_chunk(index, chars=1500) for index in range(6)]  # 400 tokens c/u
+    """Budget cut via double: ceiling respected, `truncated` and intact score."""
+    costly = [_cited_chunk(index, chars=1500) for index in range(6)]  # 400 tokens each
     fake = _FakeBackend(chunks=costly)
 
     payload = _search(fake, "pregunta", 8)
@@ -476,7 +480,7 @@ def test_budget_cut_sets_truncated_at_the_handler_level() -> None:
     scores = [result["score"] for result in results]
     assert scores == sorted(scores, reverse=True)
     assert results[0]["score"] == max(chunk.score for chunk in costly), (
-        "el de mayor score NUNCA se descarta"
+        "the highest-score one is NEVER discarded"
     )
 
 
@@ -484,11 +488,11 @@ def test_budget_cut_sets_truncated_at_the_handler_level() -> None:
 def test_hundred_chunk_vault_search_shape_and_budget(
     big_backend: SearchBackend, big_vault: IndexedVault
 ) -> None:
-    """AC de verificación T2: ≥100 chunks reales, shape completo y presupuesto cortado.
+    """T2 verification AC: ≥100 real chunks, full shape and cut budget.
 
-    El fixture de ≥100 chunks cuesta ~170 s de indexación (medido; >60 s) ⇒
-    test `slow`, fuera de la suite de corrección — la suite normal cubre
-    `search` con el vault pequeño real de este mismo fichero.
+    The ≥100-chunk fixture costs ~170 s of indexing (measured; >60 s) ⇒
+    a `slow` test, outside the correctness suite — the normal suite covers
+    `search` with this file's small real vault.
     """
     assert _count_chunks(big_vault.vault) >= 100
 
@@ -496,9 +500,9 @@ def test_hundred_chunk_vault_search_shape_and_budget(
 
     assert list(payload) == ["query", "took_ms", "truncated", "results"]
     results = payload["results"]
-    # `top_k=20` ⇒ efectivo 8; el presupuesto puede cortar ANTES (chunks reales
-    # de ~1344 chars ≈ 361 tokens ⇒ caben ~4): el tope se pinna exacto con el
-    # doble en `test_requested_top_k_is_clamped_to_the_hard_cap_before_the_reader`.
+    # `top_k=20` ⇒ effective 8; the budget may cut EARLIER (real chunks
+    # of ~1344 chars ≈ 361 tokens ⇒ ~4 fit): the cap is pinned exactly with the
+    # double in `test_requested_top_k_is_clamped_to_the_hard_cap_before_the_reader`.
     assert 0 < len(results) <= budget.TOP_K_CAP
     for result in results:
         assert list(result) == CONTRACT_RESULT_FIELDS
@@ -510,17 +514,17 @@ def test_hundred_chunk_vault_search_shape_and_budget(
         big_backend, GRANDE_UNIQUE_TERM, 8, path_filter="00-resources/grande.md"
     )
     truncated_results = truncated_payload["results"]
-    assert 2 <= len(truncated_results) < 8, "grande.md produce más chunks de los que caben"
+    assert 2 <= len(truncated_results) < 8, "grande.md produces more chunks than fit"
     assert truncated_payload["truncated"] is True
     total = sum(budget.estimate_tokens(str(result["text"])) for result in truncated_results)
     assert total <= budget.PAYLOAD_TOKEN_CEILING, total
 
 
-# --- taxonomía: INDEX_EMPTY y E_MODEL_MISMATCH -----------------------------------------
+# --- taxonomy: INDEX_EMPTY and E_MODEL_MISMATCH -----------------------------------------
 
 
 def test_missing_index_returns_index_empty(tmp_path: Path) -> None:
-    """Vault sin DB → `INDEX_EMPTY` legado, SIN cargar el embedder (barato por diseño)."""
+    """Vault with no DB → legacy `INDEX_EMPTY`, WITHOUT loading the embedder (cheap by design)."""
     backend = _VaultSearchBackend(tmp_path, load_config(tmp_path))
 
     payload = _search(backend, "cualquier pregunta")
@@ -531,7 +535,7 @@ def test_missing_index_returns_index_empty(tmp_path: Path) -> None:
 
 
 def test_index_model_different_from_config_returns_e_model_mismatch() -> None:
-    """Modelo del índice ≠ config → `E_MODEL_MISMATCH` + alias legado, sin cruzar dims."""
+    """Index model ≠ config → `E_MODEL_MISMATCH` + legacy alias, without crossing dims."""
     backend = _FakeBackend(index_models={"modelo-viejo"}, expected_model=SAMPLE_MODEL)
 
     payload = _search(backend, "métricas")
@@ -542,8 +546,8 @@ def test_index_model_different_from_config_returns_e_model_mismatch() -> None:
 
 
 def test_validation_precedes_index_checks() -> None:
-    """Precedencia en el borde: args inválidos → `VALIDATION_ERROR` sin mirar el índice."""
-    backend = _FakeBackend(index_models=set())  # índice vacío: no debe decidir nada
+    """Edge precedence: invalid args → `VALIDATION_ERROR` without looking at the index."""
+    backend = _FakeBackend(index_models=set())  # empty index: must decide nothing
 
     payload = _search(backend, "métricas", 0)
 
@@ -551,7 +555,7 @@ def test_validation_precedes_index_checks() -> None:
 
 
 def test_unexpected_backend_failure_maps_to_internal() -> None:
-    """Fallo inesperado → `INTERNAL` legado; el detalle vive en el log, nunca en el payload."""
+    """Unexpected failure → legacy `INTERNAL`; the detail lives in the log, never in the payload."""
     backend = _FakeBackend(error=RuntimeError("detalle interno con traceback falso"))
 
     payload = _search(backend, "métricas")
@@ -561,16 +565,16 @@ def test_unexpected_backend_failure_maps_to_internal() -> None:
     assert "traceback falso" not in error["message"]
 
 
-# --- G1: la guarda compartida cubre estado Y arranque ------------------------------
+# --- G1: the shared guard covers state AND startup ------------------------------
 
 
 def test_g1_unexpected_error_in_index_state_phase_is_canonical_internal() -> None:
-    """G1: un fallo ≠ `ValueError` en la fase de ESTADO del índice → `INTERNAL` canónico.
+    """G1: a failure ≠ `ValueError` in the index STATE phase → canonical `INTERNAL`.
 
-    Antes de G1 esa excepción escapaba al SDK, que respondía con texto libre
-    (spec-mcp-server §Manejo de errores: «payload JSON canónico, nunca texto
-    libre»). El payload pasa además por el empaquetador real: `is_error = true`
-    y el detalle jamás viaja al cliente.
+    Before G1 that exception escaped to the SDK, which answered with free text
+    (spec-mcp-server §Error handling: “canonical JSON payload, never free
+    text”). The payload also passes through the real packager: `is_error = true`
+    and the detail never travels to the client.
     """
     fake = _FakeBackend(models_error=RuntimeError("tabla chunks sin columna model"))
 
@@ -581,15 +585,15 @@ def test_g1_unexpected_error_in_index_state_phase_is_canonical_internal() -> Non
     error = json.loads(result.content[0].text)["error"]
     assert list(error) == ["code", "message", "details"]
     assert error["code"] == "INTERNAL"
-    assert "columna model" not in error["message"], "el detalle vive en el log, no al cliente"
+    assert "columna model" not in error["message"], "the detail lives in the log, not the client"
 
 
 def test_g1_backend_startup_failure_is_canonical_internal() -> None:
-    """G1: el ARRANQUE del backend (`_backend()` en server) corre BAJO la guarda.
+    """G1: backend STARTUP (`_backend()` in server) runs UNDER the guard.
 
-    El handler recibe una FACTORY, no la instancia: resolver la raíz del vault
-    y cargar la config ocurre dentro del handler ya protegido — un fallo ahí
-    también responde `INTERNAL` canónico, nunca texto libre del SDK.
+    The handler receives a FACTORY, not the instance: resolving the vault root
+    and loading the config happen inside the already-guarded handler — a failure there
+    also answers canonical `INTERNAL`, never SDK free text.
     """
 
     def _boom() -> SearchBackend:
@@ -607,8 +611,8 @@ def test_g1_backend_startup_failure_is_canonical_internal() -> None:
 
 
 def test_error_payloads_are_json_canonical_in_the_wire_form() -> None:
-    """El payload de error sobrevive a `content[0].text`: JSON parseable, sin texto libre."""
-    backend = _FakeBackend()  # el índice jamás se toca: la validación falla antes
+    """The error payload survives `content[0].text`: parseable JSON, no free text."""
+    backend = _FakeBackend()  # the index is never touched: validation fails earlier
     error_payload = _search(backend, "métricas", 99)
 
     text = json.dumps(error_payload, ensure_ascii=False)
@@ -616,35 +620,35 @@ def test_error_payloads_are_json_canonical_in_the_wire_form() -> None:
     assert error_payload["error"]["code"] == "VALIDATION_ERROR"
 
 
-# --- cero red y cero LLM (canario M3 repetido en T2) ------------------------------------
+# --- zero network and zero LLM (M3 canary repeated in T2) ------------------------------------
 
 
 def test_search_completes_with_outbound_network_blocked_and_zero_llm(
     backend: SearchBackend,
 ) -> None:
-    """Búsqueda real completa con AF_INET/AF_INET6 bloqueados: cero intentos, cero LLM.
+    """Full real search with AF_INET/AF_INET6 blocked: zero attempts, zero LLM.
 
-    El guard de socket es quien realmente prohibiría cualquier salida —incluida
-    una llamada LLM por API—; `HF_HUB_OFFLINE=1` evita que el cliente HF ni
-    siquiera intente contactar (modelo ya cacheado → 0 intentos, M3(b)).
+    The socket guard is what would really forbid any egress —including
+    an LLM API call—; `HF_HUB_OFFLINE=1` keeps the HF client from even attempting
+    to contact (model already cached → 0 attempts, M3(b)).
     """
     attempts: list[object] = []
     with _outbound_blocked(attempts):
         payload = _search(backend, "diagnóstico y tratamiento según la whitelist", 5)
 
-    assert payload["results"], "la búsqueda con red bloqueada devolvió vacío"
-    assert attempts == [], f"intentos de salida a red: {attempts[:5]}"
-    imported = sorted(name for name in sys.modules if name.split(".")[0] in LLM_MODULES)
-    assert imported == [], f"módulos LLM importados durante la búsqueda: {imported}"
+    assert payload["results"], "the search with blocked network returned empty"
+    assert attempts == [], f"network egress attempts: {attempts[:5]}"
+    imported = llm_modules_since_collection()
+    assert imported == [], f"LLM modules imported during the search: {imported}"
 
 
 @contextlib.contextmanager
 def _outbound_blocked(attempts: list[object]) -> Iterator[None]:
-    """Bloquea `connect` AF_INET/AF_INET6 registrando cada intento (M3(b)).
+    """Blocks AF_INET/AF_INET6 `connect` recording each attempt (M3(b)).
 
-    Duplicado deliberadamente de `test_pipeline_integration._outbound_blocked`
-    (regla de tres aún no alcanzada; ambos son el sello de hermeticidad de su
-    respectiva fase).
+    Deliberately duplicated from `test_pipeline_integration._outbound_blocked`
+    (rule of three not yet reached; both are their respective
+    phase's hermeticity seal).
     """
     real_connect = socket.socket.connect
 

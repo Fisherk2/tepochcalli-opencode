@@ -1,4 +1,4 @@
-"""Re-chequeo TOCTOU de `app.index_file`: un archivo que crece tras el classify falla aislado."""
+"""TOCTOU re-check of `app.index_file`: a file growing after classify fails isolated."""
 
 from __future__ import annotations
 
@@ -9,26 +9,26 @@ import pytest
 from tepochcalli_flow import app, source
 
 
-class _FakeFile:
-    """`localfs.File` en duck type: solo la superficie que `index_file` consume."""
-
-    def __init__(self, path: Path) -> None:
-        self.file_path = path
-
-
 def test_index_file_raises_when_file_grows_after_classify(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """El re-chequeo post-classify detecta el crecimiento y falla el componente por fichero."""
+    """The post-classify re-check detects the growth and fails the per-file component."""
     nota = tmp_path / "nota.md"
     nota.write_text("1234567890", encoding="utf-8")  # >2 bytes
     monkeypatch.setattr(source, "DEFAULT_MAX_FILE_BYTES", 2)
+    work = app._SealWork(
+        file=app._FileWork(
+            relative_path="nota.md", content_hash="hash-irrelevante", absolute_path=str(nota)
+        ),
+        payloads=(),
+        failure_reason=None,
+    )
 
-    with pytest.raises(ValueError, match="cambió durante el pase"):
+    with pytest.raises(ValueError, match="changed during the pass"):
         asyncio.run(
             app.index_file(
-                _FakeFile(nota),  # type: ignore[arg-type]  # duck-typed para el borde
-                table=None,  # type: ignore[arg-type]  # nunca se alcanza en esta rama
+                work,
+                table=None,  # type: ignore[arg-type]  # never reached on this branch
                 config=None,  # type: ignore[arg-type]
             )
         )

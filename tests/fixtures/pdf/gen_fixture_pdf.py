@@ -1,20 +1,20 @@
-"""Genera un PDF mínimo a mano (sin dependencias) — fixture T7.
+"""Generates a minimal PDF by hand (no dependencies) — T7 fixture.
 
-Estructura PDF clásica: header, objetos (catalog, pages, page, 2 fuentes
-Type1 base-14, content stream con operadores Tj), xref con offsets reales y
-trailer. Título 20pt y secciones 14pt en Helvetica-Bold para que el layout
-model de Docling los clasifique como Title/SectionHeader → heading ATX.
+Classic PDF structure: header, objects (catalog, pages, page, 2 base-14 Type1
+fonts, content stream with Tj operators), xref with real offsets and
+trailer. 20pt title and 14pt sections in Helvetica-Bold so Docling's layout
+model classifies them as Title/SectionHeader → ATX heading.
 
-La prosa rellena lo justo para que el markdown extraído supere el
-presupuesto de chunk (1536 bytes, D11) y produzca VARIOS chunks — así el
-test puede afirmar `heading` no nulo en los chunks de sección.
+The filler prose is just enough for the extracted markdown to exceed the
+chunk budget (1536 bytes, D11) and produce SEVERAL chunks — so the
+test can assert a non-null `heading` in section chunks.
 
-También genera el PDF ADVERSO **con tabla** del presupuesto (T7):
-`python gen_fixture_pdf.py tablas_t7.pdf --tabla` — título + heading +
-caption "Tabla 1." + rejilla 6×3 con líneas rayadas (`re`/`f`) y celdas de
-Helvetica: el caption encima y las reglas laterales son lo que Docling
-(TableFormer) necesita para emitir una tabla markdown. `build_table_pdf()`
-serializa con el MISMO ensamblador que `build_pdf()` (xref real, latin-1).
+It also generates the ADVERSARIAL PDF **with a table** of the budget (T7):
+`python gen_fixture_pdf.py tablas_t7.pdf --tabla` — title + heading +
+caption “Tabla 1.” + 6×3 grid with ruled lines (`re`/`f`) and Helvetica
+cells: the caption on top and the side rules are what Docling
+(TableFormer) needs to emit a markdown table. `build_table_pdf()`
+serializes with the SAME assembler as `build_pdf()` (real xref, latin-1).
 """
 
 from __future__ import annotations
@@ -64,7 +64,7 @@ def _text_op(font: str, size: int, x: int, y: int, text: str) -> str:
 
 
 def _wrap(text: str, width: int = 78) -> list[str]:
-    """Parta en líneas en bordes de palabra: cortar a media palabra ensucia el merge de Docling."""
+    """Split into lines at word boundaries: cutting mid-word dirties Docling's merge."""
     lines: list[str] = []
     current = ""
     for word in text.split():
@@ -97,13 +97,13 @@ def _build_content() -> str:
 
 
 TABLE_TITLE = "Tepochcalli Tabla Fixture"
-"""Título del PDF adverso con tabla (fixture de presupuesto T7)."""
+"""Title of the adversarial PDF with a table (T7 budget fixture)."""
 
 TABLE_HEADING = "Presupuestos de latencia"
-"""Heading de sección del PDF con tabla."""
+"""Section heading of the PDF with a table."""
 
 TABLE_CAPTION = "Tabla 1. Presupuestos por etapa de la busqueda en milisegundos."
-"""Caption INMEDIATAMENTE ENCIMA de la rejilla — el ancla de caption-matching de TableFormer."""
+"""Caption IMMEDIATELY ABOVE the grid — TableFormer's caption-matching anchor."""
 
 TABLE_ROWS: tuple[tuple[str, str, str, str], ...] = (
     ("Etapa", "Presupuesto", "Medido", "Nota"),
@@ -120,31 +120,31 @@ TABLE_ROWS: tuple[tuple[str, str, str, str], ...] = (
     ("IPC p95", "150 ms", "stdio", "margen"),
     ("Total", "500 ms", "criterio 3", "p95 < 500"),
 )
-"""13 filas × 4 columnas — la rejilla que Docling debe detectar como tabla markdown.
+"""13 rows × 4 columns — the grid Docling must detect as a markdown table.
 
-Celdas ≤18 caracteres (11pt Helvetica ≈ 6 px/char en columnas de 126 px) para
-que la tabla quepa en la página y el markdown emitido supere el presupuesto de
-chunk (≥2 chunks cercanos a 1536 bytes — el fixture PDF también ejerce el tope
-D11, no solo el fixture `.md` denso).
+Cells ≤18 characters (11pt Helvetica ≈ 6 px/char in 126 px columns) so the
+table fits on the page and the emitted markdown exceeds the chunk
+budget (≥2 chunks near 1536 bytes — the PDF fixture also exercises the D11
+cap, not just the dense `.md` fixture).
 """
 
 TABLE_TOP = 610.0
-"""Y superior de la rejilla (punto de anclaje de las líneas y de la primera fila)."""
+"""Top Y of the grid (anchor point of the lines and of the first row)."""
 
 TABLE_ROW_H = 22.0
-"""Alto de fila en puntos."""
+"""Row height in points."""
 
 TABLE_COLS = (54.0, 180.0, 306.0, 432.0, 558.0)
-"""Bordes de las 4 columnas: x0 (borde izq.), x1, x2, x3, x4 (borde der.)."""
+"""Borders of the 4 columns: x0 (left edge), x1, x2, x3, x4 (right edge)."""
 
 
 def _build_table_content() -> str:
-    """Construye el contenido de la página con título, heading, caption y rejilla RAYADA.
+    """Build the page content with title, heading, caption and a RULED grid.
 
-    Las líneas de la rejilla (`re` + `f`, negro) son lo que el layout model de
-    Docling y TableFormer usan para detectar la tabla en modo *ruling lines*;
-    el caption encima cubre el modo *caption match*. Celdas con prosa corta en
-    Helvetica (F1 bold en la cabecera, F2 en el cuerpo).
+    The grid lines (`re` + `f`, black) are what Docling's layout model
+    and TableFormer use to detect the table in *ruling lines* mode;
+    the caption on top covers *caption match* mode. Cells with short prose in
+    Helvetica (F1 bold in the header, F2 in the body).
     """
     stream = _text_op("F1", 20, 54, 720, TABLE_TITLE)
     stream += _text_op(
@@ -155,10 +155,10 @@ def _build_table_content() -> str:
 
     bottom = TABLE_TOP - TABLE_ROW_H * len(TABLE_ROWS)
     stream += "0 0 0 rg\n"
-    for row in range(len(TABLE_ROWS) + 1):  # 7 líneas horizontales (borde superior + filas)
+    for row in range(len(TABLE_ROWS) + 1):  # 7 horizontal lines (top border + rows)
         y = TABLE_TOP - TABLE_ROW_H * row
         stream += f"54 {y - 1:.0f} 504 1 re f\n"
-    for x in TABLE_COLS:  # 4 líneas verticales (bordes de columna)
+    for x in TABLE_COLS:  # 4 vertical lines (column borders)
         stream += f"{x:.0f} {bottom:.0f} 1 {TABLE_TOP - bottom:.0f} re f\n"
     for index, cells in enumerate(TABLE_ROWS):
         baseline = TABLE_TOP - TABLE_ROW_H * index - 15
@@ -169,7 +169,7 @@ def _build_table_content() -> str:
 
 
 def _serialize(objects: list[bytes]) -> bytes:
-    """Ensambla objetos numerados 1..N con tabla xref real, trailer y EOF."""
+    """Assembles numbered objects 1..N with a real xref table, trailer and EOF."""
     out = bytearray(b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n")
     offsets = []
     for number, body in enumerate(objects, start=1):
@@ -187,7 +187,7 @@ def _serialize(objects: list[bytes]) -> bytes:
 
 
 def _assemble_pdf(content: str) -> bytes:
-    """Serializa el content stream a un PDF de 1 página con xref real (latin-1)."""
+    """Serialize the content stream to a 1-page PDF with a real xref (latin-1)."""
     encoded = content.encode("latin-1")
     return _serialize(
         [
@@ -208,7 +208,7 @@ def _assemble_pdf(content: str) -> bytes:
 
 
 def _build_page_content(page: int, total: int) -> str:
-    """Página numerada que repite las secciones con una marca de página en el texto."""
+    """Numbered page repeating the sections with a page marker in the text."""
     stream = _text_op("F1", 20, 54, 720, TITLE)
     stream += _text_op("F2", 11, 54, 694, f"Documento de {total} paginas: pagina {page}.")
     y = 660
@@ -226,7 +226,7 @@ def _build_page_content(page: int, total: int) -> str:
 
 
 def _assemble_multipage(contents: list[str]) -> bytes:
-    """Ensambla N páginas: catálogo, árbol de páginas, 2 fuentes y un par page/content por hoja."""
+    """Assembles N pages: catalog, page tree, 2 fonts and one page/content pair per sheet."""
     kids = " ".join(f"{5 + 2 * i} 0 R" for i in range(len(contents)))
     objects = [
         b"<< /Type /Catalog /Pages 2 0 R >>",
@@ -252,20 +252,20 @@ def _assemble_multipage(contents: list[str]) -> bytes:
 
 
 def build_pdf() -> bytes:
-    """Genera el PDF de fixture (prosa, 1 página) en bytes, listo para escribir."""
+    """Generate the fixture PDF (prose, 1 page) in bytes, ready to write."""
     return _assemble_pdf(_build_content())
 
 
 def build_table_pdf() -> bytes:
-    """Genera el PDF ADVERSO con tabla rejilla (fixture `tablas_t7.pdf` de T7)."""
+    """Generate the ADVERSARIAL PDF with a gridded table (T7's `tablas_t7.pdf` fixture)."""
     return _assemble_pdf(_build_table_content())
 
 
 def build_multipage_pdf(pages: int) -> bytes:
-    """Genera un PDF válido de `pages` páginas con texto extraíble (bench de documentos).
+    """Generate a valid `pages`-page PDF with extractable text (documents bench).
 
-    On-demand, nunca fixture de CI: `bench_documents.py` lo usa para el caso de
-    30 páginas de TD-2. `build_pdf()` (1 página) queda intacto byte a byte.
+    On demand, never a CI fixture: `bench_documents.py` uses it for the TD-2
+    30-page case. `build_pdf()` (1 page) stays byte-for-byte intact.
     """
     if pages < 1:
         raise ValueError(f"pages debe ser >= 1, no {pages}")

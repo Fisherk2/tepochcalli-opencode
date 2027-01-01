@@ -1,15 +1,15 @@
-"""Catálogo de formatos del conversor (D55/D39) — DATO puro, sin `markitdown`.
+"""Converter format catalog (D55/D39) — pure DATA, no `markitdown`.
 
-Verificado contra `markitdown==0.1.9` con los extras `[pdf,docx,pptx,xlsx,xls]`
-(no estimado: specs/spec-markitdown.md §Catálogo ata cada extensión a una
-conversión real en los contract tests de T11). El módulo NO importa el
-conversor — el catálogo es dato, no una llamada al extractor, y el test de
-arquitectura prohíbe que el dominio alcance `markitdown`.
+Verified against `markitdown==0.1.9` with the extras `[pdf,docx,pptx,xlsx,xls]`
+(not estimated: specs/spec-markitdown.md §Catalog binds each extension to a
+real conversion in the T11 contract tests). The module does NOT import the
+converter — the catalog is data, not a call to the extractor, and the
+architecture test forbids the domain from reaching `markitdown`.
 
-Fuera del catálogo v1, con motivo: `.doc`/`.ppt` (markitdown 0.1.9 no tiene
-convertidor legacy), `.zip`/`.epub`/`.ipynb`/`.xml`/`.jpg` (multiplican la
-superficie de decodificación de entrada no confiable sin OCR) y `.msg`
-(depende de `olefile`, que sale con la dieta de extras).
+Outside the v1 catalog, with a reason: `.doc`/`.ppt` (markitdown 0.1.9 has no
+legacy converter), `.zip`/`.epub`/`.ipynb`/`.xml`/`.jpg` (multiply the
+untrusted-input decoding surface with no OCR) and `.msg`
+(depends on `olefile`, which leaves with the extras diet).
 """
 
 from __future__ import annotations
@@ -31,36 +31,36 @@ SUPPORTED_FORMATS: Final[tuple[str, ...]] = (
     ".json",
     ".jsonl",
 )
-"""Las 13 extensiones del contrato §5.5, en el orden en que `list_formats` las publica."""
+"""The 13 extensions of contract §5.5, in the order `list_formats` publishes them."""
 
 NOTES: Final = (
-    "Sin OCR: un PDF escaneado no tiene capa de texto y no se convierte. "
-    "Fuera del catálogo: `.doc`/`.ppt`, porque markitdown 0.1.9 no trae "
-    "convertidor legacy para esos binarios."
+    "No OCR: a scanned PDF has no text layer and is not converted. "
+    "Outside the catalog: `.doc`/`.ppt`, because markitdown 0.1.9 ships no "
+    "legacy converter for those binaries."
 )
-"""La nota del wire (H1): el catálogo es honesto sobre lo que la instalación NO hace."""
+"""The wire note (H1): the catalog is honest about what the installation does NOT do."""
 
 
 class UnsupportedFormatError(ValueError):
-    """Extensión sin convertidor en `markitdown`: el borde responde `VALIDATION_ERROR`.
+    """Extension with no converter in `markitdown`: the edge answers `VALIDATION_ERROR`.
 
-    La infraestructura (`convert.py`) traduce aquí la `UnsupportedFormatException`
-    de markitdown: `tools/` no puede importar la librería (test de arquitectura),
-    así que la costura devuelve un tipo de dominio — mismo patrón que el dialecto
-    `E_*` de `embedder`.
+    Infrastructure (`convert.py`) translates markitdown's `UnsupportedFormatException`
+    here: `tools/` cannot import the library (architecture test),
+    so the seam returns a domain type — same pattern as the `E_*` dialect
+    of `embedder`.
     """
 
 
 def normalize_suffix(suffix: str) -> str:
-    """`pdf`/`PDF` ⇒ `.pdf`: minúsculas y el punto antepuesto (regla compartida D39).
+    """`pdf`/`PDF` ⇒ `.pdf`: lowercase and the dot prepended (shared rule D39).
 
-    Es la normalización que el catálogo y los handlers del conversor comparan
-    — el catálogo es el único sitio de la regla de «lowercase + punto».
+    It is the normalization the catalog and the converter handlers compare
+    — the catalog is the only site of the “lowercase + dot” rule.
     """
     normalized = suffix.strip().lower()
     return normalized if not normalized or normalized.startswith(".") else f".{normalized}"
 
 
 def is_supported(suffix: str) -> bool:
-    """¿La extensión (`.pdf`, `pdf` o `PDF`) está en el catálogo? Normaliza antes de mirar."""
+    """Is the extension (`.pdf`, `pdf` or `PDF`) in the catalog? Normalizes before looking."""
     return normalize_suffix(suffix) in SUPPORTED_FORMATS

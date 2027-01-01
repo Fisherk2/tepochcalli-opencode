@@ -1,54 +1,54 @@
-"""Bench de escala del criterio 3 (10k/1k, n=100) + deriva del FTS ES/EN — Phase 6 T4.
+"""Scale bench of criterion 3 (10k/1k, n=100) + ES/EN FTS drift — Phase 6 T4.
 
-Líneas: 501-700 justificado (herramienta one-shot de medición, como su hermano
-`bench_search.py`); el grueso es el docstring de protocolo y el JSON publicado.
+Lines: 501-700 justified (one-shot measurement tool, like its sibling
+`bench_search.py`); most of it is the protocol docstring and the published JSON.
 
-Qué mide (sobre el corpus de T1: 10 000 md + 1 000 PDF, verificado por
-manifiesto, copiado a un vault propio — el corpus de T1 **nunca** se toca in
-situ — y con el índice construido UNA sola vez en la fase `index`):
+What it measures (over the T1 corpus: 10 000 md + 1 000 PDF, verified by
+manifest, copied to its own vault — the T1 corpus is **never** touched in
+situ — and with the index built ONCE in the `index` phase):
 
-* **Criterio 3 a escala:** `p95_client_ms` (reloj del cliente por stdio real,
-  incluye IPC: la cifra que decide) y `p95_server_took_ms` (handler), con
-  **n = 100 consultas muestreadas del corpus**, `top_k=5` y percentil
-  **nearest-rank** `sorted[ceil(0.95·n)-1]` (n=100 ⇒ el 95º valor ordenado).
-* **Tabla por etapa** (embed / ANN+FTS / ensamblado / IPC) con método y margen:
-  las cuatro fórmulas son las de `_stage_phase` de `bench_search.py`, con 100
-  muestras en vez de 20.
-* **Deriva FTS ES/EN:** `recall@5` de las MISMAS 100 consultas con la pierna FTS
-  activa (híbrido ANN+FTS+RRF, el camino de producción) contra **solo ANN**, más
-  el rango del fichero de origen en la **pierna FTS sola** (BM25), que es lo que
-  da resolución al mecanismo.
-* **Sonda del mecanismo** (`probe`, ver `tests/support/fts_probe.py`): el corpus
-  de escala no tiene variación morfológica, así que por sí solo no puede
-  demostrar la deriva del stemming inglés sobre español; la sonda sí, con pares
-  flexivos y dos controles ingleses.
+* **Criterion 3 at scale:** `p95_client_ms` (real-stdio client clock,
+includes IPC: the deciding figure) and `p95_server_took_ms` (handler), with
+**n = 100 queries sampled from the corpus**, `top_k=5` and
+**nearest-rank** percentile `sorted[ceil(0.95·n)-1]` (n=100 ⇒ the 95th ordered value).
+* **Per-stage table** (embed / ANN+FTS / assembly / IPC) with method and margin:
+the four formulas are those of `_stage_phase` in `bench_search.py`, with 100
+samples instead of 20.
+* **ES/EN FTS drift:** `recall@5` of the SAME 100 queries with the FTS leg
+active (hybrid ANN+FTS+RRF, the production path) against **ANN only**, plus
+the rank of the source file in the **FTS-only leg** (BM25), which is what
+gives the mechanism resolution.
+* **Mechanism probe** (`probe`, see `tests/support/fts_probe.py`): the scale
+corpus has no morphological variation, so by itself it cannot
+demonstrate the English stemming drift over Spanish; the probe can, with inflected pairs
+and two English controls.
 
-Umbral: `docs/TRD.md` §6.2 (T0/CP-0): deriva = caída de recall ES **> 10 %
-relativo**. No se renegocia aquí; si no se dispara, se publica igual.
+Threshold: `docs/TRD.md` §6.2 (T0/CP-0): drift = ES recall drop **> 10 %
+relative**. Not renegotiated here; if it does not trigger, it is still published.
 
-Cómo se apaga la pierna FTS: **la consulta ANN pura se construye DENTRO del
-bench** (misma tabla, mismo embedder, misma conexión por llamada). No se añade
-ningún keyword al adaptador ni se toca el contrato MCP ni el puerto
-`ChunkReader` (ADR-005); la comparación aísla exactamente la pierna FTS/RRF.
+How the FTS leg is turned off: **the pure ANN query is built INSIDE the
+bench** (same table, same embedder, same connection per call). No
+keyword is added to the adapter and neither the MCP contract nor the
+`ChunkReader` port is touched (ADR-005); the comparison isolates exactly the FTS/RRF leg.
 
-Fases (una llamada de primer plano por fase; nada en segundo plano)::
+Phases (one foreground call per phase; nothing in the background)::
 
-    just python-bench-search-scale --phase prepare   # verifica corpus + copia al vault
-    just python-bench-search-scale --phase index     # UNA indexación en frío (~10 min)
-    just python-bench-search-scale --phase queries   # n=100 por stdio (client + took)
-    just python-bench-search-scale --phase stages    # n=100 por etapa, en proceso
-    just python-bench-search-scale --phase legs      # híbrido vs ANN vs FTS-solo
-    just python-bench-search-scale --phase probe     # sonda morfológica ES/EN
-    just python-bench-search-scale --phase report    # une todo → JSON archivado
-    just python-bench-search-scale --phase all       # las siete en orden (30+ min)
+just python-bench-search-scale --phase prepare   # verify corpus + copy to the vault
+just python-bench-search-scale --phase index     # ONE cold indexing (~10 min)
+just python-bench-search-scale --phase queries   # n=100 over stdio (client + took)
+just python-bench-search-scale --phase stages    # n=100 per stage, in-process
+just python-bench-search-scale --phase legs      # hybrid vs ANN vs FTS-only
+just python-bench-search-scale --phase probe     # ES/EN morphological probe
+just python-bench-search-scale --phase report    # joins everything → archived JSON
+just python-bench-search-scale --phase all       # all seven in order (30+ min)
 
-Cada fase escribe `<WORK_DIR>/<fase>.json`; `report` archiva el JSON unificado
-en `docs/acceptance/search-scale.json`. El vault es **estable entre
-fases**: los dos brazos de recall se miden sobre el MISMO índice, sin reindexar.
+Each phase writes `<WORK_DIR>/<phase>.json`; `report` archives the unified JSON
+in `docs/acceptance/search-scale.json`. The vault is **stable across
+phases**: both recall arms are measured over the SAME index, without re-indexing.
 
-No corre en CI ni en `just ci` (no es `test_*`), no re-materializa el corpus si
-el manifiesto verifica, y aborta si `obsidian-workspace/.tepochcalli/{db,models}`
-apareciera (el payload no se contamina).
+Does not run in CI nor in `just ci` (not `test_*`), does not re-materialize the corpus if
+the manifest verifies, and aborts if `obsidian-workspace/.tepochcalli/{db,models}`
+appeared (the payload does not get contaminated).
 """
 
 from __future__ import annotations
@@ -91,43 +91,43 @@ from corpus import (  # noqa: E402
 from model_cache import link_model_cache, offline_env, resolve_model_cache  # noqa: E402
 
 BUDGET_MS = 500
-"""Criterio 3: p95 (nearest-rank, n=100) de la llamada CLIENTE < 500 ms."""
+"""Criterion 3: p95 (nearest-rank, n=100) of the CLIENT call < 500 ms."""
 
 N_QUERIES = 100
-"""Consultas muestreadas del corpus (protocolo TRD §6.1, criterio 3)."""
+"""Queries sampled from the corpus (TRD §6.1 protocol, criterion 3)."""
 
 QUERY_WORDS = 12
-"""Palabras por consulta: una frase del fichero de origen (el PDF, si es más corto)."""
+"""Words per query: one sentence from the source file (the PDF, if shorter)."""
 
 QUERY_SEED = 20261112
-"""Semilla del muestreo de consultas (determinista: las 100 se publican en el JSON)."""
+"""Seed of the query sampling (deterministic: the 100 are published in the JSON)."""
 
 DRIFT_MAX_RELATIVE_DROP = 0.10
-"""Umbral T0/CP-0 (`docs/TRD.md` §6.2): caída de recall ES > 10 % relativo."""
+"""T0/CP-0 threshold (`docs/TRD.md` §6.2): ES recall drop > 10 % relative."""
 
 FTS_DEPTH = 50
-"""Profundidad con la que se busca el fichero de origen en la pierna FTS sola."""
+"""Depth at which the source file is searched in the FTS-only leg."""
 
 CORPUS_ROOT = Path("/tmp/opencode/phase6-corpus")
-"""Corpus de T1 (btrfs/NVMe): se VERIFICA y se copia; no se escribe ni se borra."""
+"""T1 corpus (btrfs/NVMe): VERIFIED and copied; neither written nor deleted."""
 
 WORK_DIR = Path("/tmp/opencode/t4-scale")
 VAULT = WORK_DIR / "vault"
-"""Vault del bench con `.tepochcalli/db/` — estable entre fases."""
+"""Bench vault with `.tepochcalli/db/` — stable across phases."""
 
 PROBE_VAULT = WORK_DIR / "probe-vault"
-"""Vault diminuto de la sonda morfológica (se reconstruye, no se mide dos veces)."""
+"""Tiny vault of the morphological probe (rebuilt, not measured twice)."""
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DIAGNOSIS_JSON = REPO_ROOT / "docs" / "acceptance" / "search-scale.json"
-"""Evidencia de aceptación (no diagnóstico): `docs/acceptance/README.md` fija el reparto."""
+"""Acceptance evidence (not diagnostics): `docs/acceptance/README.md` sets the split."""
 
 PAYLOAD_DB = REPO_ROOT / "obsidian-workspace" / ".tepochcalli" / "db"
 PAYLOAD_MODELS = REPO_ROOT / "obsidian-workspace" / ".tepochcalli" / "models"
 
 
 def _emit(obj: dict[str, Any]) -> None:
-    """Imprime un objeto JSON (stdout de una fase: solo JSON)."""
+    """Print a JSON object (a phase's stdout: JSON only)."""
     print(json.dumps(obj, indent=2, ensure_ascii=False), flush=True)
 
 
@@ -143,12 +143,12 @@ def _save(name: str, payload: dict[str, Any]) -> None:
 def _load(name: str) -> dict[str, Any]:
     path = _work(name)
     if not path.is_file():
-        raise SystemExit(f"falta {path}: corre antes `--phase {name}`")
+        raise SystemExit(f"missing {path}: run `--phase {name}` first")
     return json.loads(path.read_text(encoding="utf-8"))
 
 
 def _vm_hwm_kib() -> int:
-    """Pico de RSS del PROPIO proceso (`VmHWM`, high-water mark del kernel)."""
+    """Peak RSS of the process ITSELF (`VmHWM`, kernel high-water mark)."""
     for line in Path("/proc/self/status").read_text().splitlines():
         if line.startswith("VmHWM:"):
             return int(line.split()[1])
@@ -156,13 +156,13 @@ def _vm_hwm_kib() -> int:
 
 
 def _sample_queries(manifest: Manifest, n: int, seed: int, words: int) -> list[dict[str, Any]]:
-    """Muestrea `n` consultas de `words` palabras de ficheros DISTINTOS del corpus.
+    """Sample `n` queries of `words` words from DISTINCT corpus files.
 
-    Determinista con `seed`: baraja el manifiesto ordenado por ruta y toma los
-    primeros `n` ficheros usables (≥4 palabras de cuerpo). El título
-    (`# Nota 00042` / `Informe PDF 00042`) se descarta para que la query no
-    contenga el identificador único del fichero. El texto del PDF se extrae con
-    el MISMO extractor del índice (`parsers.extract_text`), no con una copia.
+    Deterministic with `seed`: shuffles the manifest sorted by path and takes the
+    first `n` usable files (≥4 body words). The title
+    (`# Nota 00042` / `Informe PDF 00042`) is discarded so the query does not
+    contain the file's unique identifier. The PDF text is extracted with
+    the index's OWN extractor (`parsers.extract_text`), not a copy.
     """
     from tepochcalli_flow.parsers import extract_text
 
@@ -192,12 +192,12 @@ def _sample_queries(manifest: Manifest, n: int, seed: int, words: int) -> list[d
             }
         )
     if len(queries) != n:
-        raise SystemExit(f"el corpus solo dio {len(queries)} consultas usables de {n}")
+        raise SystemExit(f"the corpus only yielded {len(queries)} usable queries of {n}")
     return queries
 
 
 def _phase_prepare() -> dict[str, Any]:
-    """Verifica el corpus de T1, copia su `00-resources/` al vault y muestrea las 100 queries."""
+    """Verify the T1 corpus, copies its `00-resources/` to the vault and samples the 100 queries."""
     started = time.monotonic()
     manifest, reused = materialize_or_verify(
         CORPUS_ROOT,
@@ -214,12 +214,12 @@ def _phase_prepare() -> dict[str, Any]:
         copied = True
     problems = verify(VAULT, manifest)
     if problems:
-        raise SystemExit(f"el vault del bench no coincide con el corpus: {problems[:5]}")
+        raise SystemExit(f"the bench vault does not match the corpus: {problems[:5]}")
     models_link = VAULT / ".tepochcalli" / "models"
     if copied:
         link_model_cache(VAULT, resolve_model_cache())
     if not models_link.exists():
-        raise SystemExit(f"falta el cache de modelo en {models_link} (recrea el vault)")
+        raise SystemExit(f"missing model cache at {models_link} (recreate the vault)")
     queries = _sample_queries(manifest, N_QUERIES, QUERY_SEED, QUERY_WORDS)
     return {
         "phase": "prepare",
@@ -243,13 +243,13 @@ def _phase_prepare() -> dict[str, Any]:
 
 
 def _phase_index() -> dict[str, Any]:
-    """UNA indexación en frío del vault (Phase 1 `refresh_blocking`) + conteo de filas."""
+    """ONE cold indexing of the vault (Phase 1 `refresh_blocking`) + row count."""
     from tepochcalli_flow import app as flow_app
     from tepochcalli_flow.adapters.lancedb_reader import LanceDBChunkReader
     from tepochcalli_flow.layout import DB_RELPATH
 
     assert os.environ.get(VAULT_ROOT_ENV) == str(VAULT), (
-        "la fase index debe correr con el vault del bench en TEPOCHCALLI_VAULT_ROOT"
+        "the index phase must run with the bench vault in TEPOCHCALLI_VAULT_ROOT"
     )
     expected = DEFAULT_MD_FILES + DEFAULT_PDF_FILES
     swap_start = _swap_free_kb()
@@ -257,18 +257,18 @@ def _phase_index() -> dict[str, Any]:
     report = flow_app.refresh_blocking()
     wall_ms = round((time.perf_counter() - wall) * 1000)
     if report.locked:
-        raise SystemExit("[index] refresh inesperadamente locked=True")
+        raise SystemExit("[index] refresh unexpectedly locked=True")
     if report.scanned != expected:
         raise SystemExit(f"[index] scanned={report.scanned} != {expected}")
     if report.indexed != expected:
-        # Premisa del criterio: el corpus indexado DE VERDAD; un fallo por fichero
-        # absorbido en `skipped` (lección F-T7-2) invalidaría la medición.
+        # Criterion premise: the corpus REALLY indexed; a per-file failure
+        # absorbed into `skipped` (F-T7-2 lesson) would invalidate the measurement.
         raise SystemExit(
             f"[index] indexed={report.indexed} != {expected} (skipped={report.skipped})"
         )
     rows = asyncio.run(LanceDBChunkReader(VAULT / DB_RELPATH, embed=lambda text: []).count_rows())
     if rows < expected:
-        raise SystemExit(f"[index] filas={rows} < {expected} ficheros: índice incompleto")
+        raise SystemExit(f"[index] rows={rows} < {expected} files: incomplete index")
     return {
         "phase": "index",
         "elapsed_ms": report.elapsed_ms,
@@ -285,28 +285,31 @@ def _phase_index() -> dict[str, Any]:
 
 
 def _phase_queries() -> dict[str, Any]:
-    """Las 100 consultas por stdio REAL: `client_ms` (incluye IPC) y `took_ms` del handler."""
+    """Run the 100 queries over REAL stdio: `client_ms` (includes IPC) and the handler's.
+
+    `took_ms`.
+    """
     queries = _load("prepare")["queries"]
     warm, calls = _stdio_phase(VAULT, [item["query"] for item in queries])
     return {"phase": "queries", "n": len(calls), "warm": warm, "calls": calls}
 
 
 def _phase_stages() -> dict[str, Any]:
-    """Presupuesto por etapa con 100 muestras (`_stage_phase` de `bench_search.py`)."""
+    """Per-stage budget with 100 samples (`_stage_phase` of `bench_search.py`)."""
     queries = _load("prepare")["queries"]
     meta, stages = _stage_phase(VAULT, [item["query"] for item in queries])
     return {"phase": "stages", "meta": meta, "stages": stages}
 
 
 def _phase_legs() -> dict[str, Any]:
-    """Las tres piernas sobre el MISMO índice: híbrido (producción), solo ANN y FTS solo.
+    """Measure the three legs over the SAME index: hybrid (production), ANN-only and FTS-only.
 
-    * **híbrido:** `LanceDBChunkReader.search` — el camino exacto que usa el
-      server (embeddings + ANN+FTS + RRF), sin IPC.
-    * **solo ANN:** `nearest_to(vector)` sobre la MISMA tabla, con el mismo
-      embedder y conexión abierta/cerrada por llamada; sin `nearest_to_text`.
-    * **FTS solo:** `query_type="fts"`, profundidad 50, para saber en qué
-      puesto queda el fichero de origen cuando solo puntúa BM25.
+    * **hybrid:** `LanceDBChunkReader.search` — the exact path the
+    server uses (embeddings + ANN+FTS + RRF), with no IPC.
+    * **ANN-only:** `nearest_to(vector)` over the SAME table, with the same
+    embedder and connection opened/closed per call; no `nearest_to_text`.
+    * **FTS-only:** `query_type="fts"`, depth 50, to know where the
+    source file ranks when only BM25 scores it.
     """
     import lancedb
     from tepochcalli_flow.adapters.lancedb_reader import LanceDBChunkReader
@@ -350,13 +353,13 @@ def _phase_legs() -> dict[str, Any]:
                 )
             return records
         finally:
-            db.close()  # type: ignore[no-untyped-call]  # close() sin anotar en lancedb 0.40.0
+            db.close()  # type: ignore[no-untyped-call]  # close() unannotated in lancedb 0.40.0
 
     return {"phase": "legs", "n_rows": len(queries), "queries": asyncio.run(run())}
 
 
 def _phase_probe() -> dict[str, Any]:
-    """Sonda del mecanismo de deriva FTS ES/EN sobre un vault diminuto (ver `fts_probe`)."""
+    """Probe of the ES/EN FTS drift mechanism over a tiny vault (see `fts_probe`)."""
     from fts_probe import run_probe
 
     return {
@@ -366,7 +369,7 @@ def _phase_probe() -> dict[str, Any]:
 
 
 def _recall(records: list[dict[str, Any]], key: str) -> dict[str, Any]:
-    """`recall@5` y MRR del fichero de origen dentro de `records[*][key]`."""
+    """`recall@5` and MRR of the source file within `records[*][key]`."""
     hits = 0
     reciprocal = 0.0
     for record in records:
@@ -384,7 +387,7 @@ def _recall(records: list[dict[str, Any]], key: str) -> dict[str, Any]:
 
 
 def _phase_report() -> dict[str, Any]:
-    """Une las fases, aplica umbrales y archiva el JSON de evidencia."""
+    """Join the phases, applies thresholds and archives the evidence JSON."""
     prepare = _load("prepare")
     index = _load("index")
     queries = _load("prepare")["queries"]
@@ -393,7 +396,7 @@ def _phase_report() -> dict[str, Any]:
     legs = _load("legs")["queries"]
     probe = _load("probe")
     if len(calls) != len(queries) or len(legs) != len(queries):
-        raise SystemExit("n de consultas inconsistente entre fases")
+        raise SystemExit("query count inconsistent across phases")
 
     client = [float(record["client_ms"]) for record in calls]
     took = [float(record["took_ms"]) for record in calls]
@@ -414,15 +417,15 @@ def _phase_report() -> dict[str, Any]:
     stages_block = {
         name: _p95_block(values, STAGE_BUDGETS_MS[name]) for name, values in samples.items()
     }
-    # El handler lee el estado del índice en CADA llamada (`index_models`); la
-    # tabla de la spec no tiene fila para eso, así que se publica aparte: sin
-    # ella las cuatro etapas no reconcilian con el total medido.
+    # The handler reads the index state on EVERY call (`index_models`); the
+    # spec table has no row for that, so it is published apart: without
+    # it the four stages do not reconcile with the measured total.
     index_state = [float(record["index_models_ms"]) for record in stages]
     index_state_p95 = round(_nearest_rank_p(index_state, 0.95), 1)
     stages_block["index_state"] = {
         "method": (
-            "DIRECTA: `_VaultSearchBackend.index_models` (lectura del estado del índice) "
-            "por llamada; NO está en la tabla de presupuesto de spec-mcp-server"
+            "DIRECT: `_VaultSearchBackend.index_models` (read of the index state) "
+            "per call; NOT in the spec-mcp-server budget table"
         ),
         "p95_ms": index_state_p95,
         "budget_ms": None,
@@ -441,11 +444,11 @@ def _phase_report() -> dict[str, Any]:
         ),
         "plus_index_state_p95_ms": round(index_state_p95, 1),
         "total_vs_p95_client_ms": p95_client,
-        "note": "las cuatro etapas de la spec + `index_state` reconstruyen el total cliente",
+        "note": "the spec's four stages + `index_state` rebuild the client total",
     }
 
     def arm(key: str, source: list[dict[str, Any]]) -> dict[str, Any]:
-        """`recall@5`/MRR de `source[*][key]` contra el `source_path` esperado."""
+        """`recall@5`/MRR of `source[*][key]` against the expected `source_path`."""
         rows = [{"source_path": r["source_path"], "paths": r[key]} for r in source]
         return _recall(rows, "paths")
 
@@ -462,7 +465,7 @@ def _phase_report() -> dict[str, Any]:
     ]
 
     def by_kind(kind: str, key: str) -> dict[str, Any]:
-        """`recall@5` restringido a las consultas de un tipo de fuente (md | pdf)."""
+        """`recall@5` restricted to queries of one source kind (md | pdf)."""
         rows = [
             {"source_path": r["source_path"], "paths": r[key]} for r in legs if r["kind"] == kind
         ]
@@ -486,8 +489,8 @@ def _phase_report() -> dict[str, Any]:
             "relative_drop": None,
             "exceeds_threshold": False,
             "reason": (
-                "recall ANN-only = 0: la caída RELATIVA no está definida y la pierna FTS "
-                "solo puede sumar; se publica el recall absoluto de cada brazo"
+                "ANN-only recall = 0: the RELATIVE drop is undefined and the FTS leg "
+                "can only add; each arm's absolute recall is published"
             ),
         }
     else:
@@ -495,19 +498,19 @@ def _phase_report() -> dict[str, Any]:
         drift = {
             "relative_drop": round(relative_drop, 4),
             "exceeds_threshold": relative_drop > DRIFT_MAX_RELATIVE_DROP,
-            "reason": f"umbral T0/CP-0: caída relativa > {DRIFT_MAX_RELATIVE_DROP:.0%}",
+            "reason": f"T0/CP-0 threshold: relative drop > {DRIFT_MAX_RELATIVE_DROP:.0%}",
         }
 
     payload_created = [str(path) for path in (PAYLOAD_DB, PAYLOAD_MODELS) if path.exists()]
     if payload_created:
-        raise SystemExit(f"el payload fue contaminado: {payload_created}")
+        raise SystemExit(f"the payload was contaminated: {payload_created}")
     result = {
-        "metric": "criterio 3 a escala (10k md + 1k pdf) + deriva FTS ES/EN — Phase 6 T4",
+        "metric": "criterion 3 at scale (10k md + 1k pdf) + ES/EN FTS drift — Phase 6 T4",
         "verdict": "PASS" if latency_pass else "FAIL",
         "budget_ms": BUDGET_MS,
         "n": len(client),
         "percentile_definition": (
-            "nearest-rank: sorted[ceil(0.95*n)-1]; con n=100 es el 95º valor ordenado"
+            "nearest-rank: sorted[ceil(0.95*n)-1]; with n=100 it is the 95th ordered value"
         ),
         "p95_client_ms": p95_client,
         "p95_server_took_ms": p95_took,
@@ -517,8 +520,8 @@ def _phase_report() -> dict[str, Any]:
         "stages": stages_block,
         "stage_measurement": {
             "note": (
-                "embed e IPC ~directos; ANN+FTS y ensamblado son estimaciones por DIFERENCIA "
-                "(método y margen por etapa en cada bloque y en bench_search.py)"
+                "embed and IPC ~direct; ANN+FTS and assembly are estimates by DIFFERENCE "
+                "(method and margin per stage in each block and in bench_search.py)"
             ),
             "spec_table_ms": STAGE_BUDGETS_MS,
             "chunks_indexed": stage_payload["meta"]["chunks_indexed"],
@@ -539,7 +542,7 @@ def _phase_report() -> dict[str, Any]:
         "drift": {
             **drift,
             "threshold_relative_drop": DRIFT_MAX_RELATIVE_DROP,
-            "arms": "mismo corpus, mismas 100 consultas, MISMO índice (sin reindexar entre brazos)",
+            "arms": "same corpus, same 100 queries, SAME index (no re-indexing between arms)",
         },
         "probe": probe,
         "index": index,
@@ -558,7 +561,7 @@ def _phase_report() -> dict[str, Any]:
 
 
 def _swap_free_kb() -> int | None:
-    """SwapFree actual (kB) — la presión de swap inflaría el p95 (lección T10)."""
+    """Return the current SwapFree (kB) — swap pressure would inflate the p95 (T10 lesson)."""
     for line in Path("/proc/meminfo").read_text(encoding="utf-8").splitlines():
         if line.startswith("SwapFree:"):
             return int(line.split()[1])
@@ -577,7 +580,7 @@ PHASES: dict[str, Any] = {
 
 
 def _measure_env() -> None:
-    """Env de las fases de medición: vault del bench + cache de modelo + offline."""
+    """Env of the measurement phases: bench vault + model cache + offline."""
     models = VAULT / ".tepochcalli" / "models"
     os.environ[VAULT_ROOT_ENV] = str(VAULT)
     os.environ["HF_HOME"] = str(models)
@@ -587,22 +590,22 @@ def _measure_env() -> None:
 
 
 def _run_all() -> int:
-    """Corre las siete fases en orden, cada una en su proceso y en primer plano."""
-    payload = _phase_prepare()  # en el padre: aún no hay symlink de modelo que resolver
+    """Run the seven phases in order, each in its own process and in the foreground."""
+    payload = _phase_prepare()  # in the parent: there is no model symlink to resolve yet
     _save("prepare", payload)
     _emit(payload)
     _measure_env()
     for name in ("index", "queries", "stages", "legs", "probe", "report"):
-        print(f"=== fase {name} ===", flush=True)
+        print(f"=== phase {name} ===", flush=True)
         subprocess.run([sys.executable, str(Path(__file__).resolve()), "--phase", name], check=True)
     return 0
 
 
 def main() -> int:
-    """CLI: `--phase <fase>` corre una fase; `--phase all` las encadena."""
+    """CLI: `--phase <phase>` runs one phase; `--phase all` chains them."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument(
-        "--phase", required=True, choices=[*PHASES, "all"], help="fase del bench a correr"
+        "--phase", required=True, choices=[*PHASES, "all"], help="bench phase to run"
     )
     args = parser.parse_args()
     if args.phase == "all":

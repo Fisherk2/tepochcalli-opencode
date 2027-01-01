@@ -12,7 +12,8 @@ use thiserror::Error;
 
 #[derive(Debug, Error)]
 pub enum ArchiveError {
-    /// Bomba (L2-2): un miembro/total supera el cap defensivo.
+    /// Bomb (L2-2): One member/total exceeds the defensive
+    /// cap.
     #[error("decompression bomb guard: member {member} exceeds the extraction cap")]
     TooLarge { member: String },
     #[error("member escapes destination: {member}")]
@@ -133,20 +134,20 @@ enum Action {
     Hardlink(PathBuf, PathBuf),
 }
 
-/// Cap por miembro: un header mints sobre `size` y no dicta la asignación.
-/// Los payloads reales (uv, workspace) tienen miembros de decenas de MB;
-/// 512 MiB deja margen x10 por cannon.
+/// Cap per member: a header mints over `size` and does not dictate the
+/// assignment. Real payloads (uv, workspace) have members of tens of MB;
+/// 512 MiB leaves x10 margin per cannon.
 const MAX_MEMBER_BYTES: u64 = 512 * 1024 * 1024;
-/// Cap del total extraído (defense-in-depth, L2-9): 2 GiB por corrida.
+/// Cap of total extracted (defense-in-depth, L2-9): 2 GiB per run.
 const MAX_TOTAL_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 
 /// Cap for a single member's in-memory buffer: a corrupt `size` header must
 /// not dictate allocation (decompression-bomb guard).
 const MAX_BUFFER_PREALLOC: u64 = 8 * 1024 * 1024;
 
-/// Cap de RAM: chunked read con abort al vencer el cap (un miembro mayor no
-/// compone una asignación del tamaño del cap); el chequeo de quedan-bytes es
-/// el `buf.len() > cap` posterior (take no se come el excedente).
+/// RAM cap: chunked read with abort on cap expiration (a larger member does
+/// not make up an allocation of the cap size); the remaining-bytes check is
+/// the subsequent `buf.len() > cap` (take does not eat the surplus).
 fn buffered_read<R: Read>(reader: R, hint: u64, member: &str) -> Result<Vec<u8>, ArchiveError> {
     let mut buf = Vec::with_capacity(hint.min(MAX_BUFFER_PREALLOC) as usize);
     let mut limited = reader.take(MAX_MEMBER_BYTES + 1);
@@ -156,8 +157,8 @@ fn buffered_read<R: Read>(reader: R, hint: u64, member: &str) -> Result<Vec<u8>,
         if n == 0 {
             break;
         }
-        // Check de sobre-salto ANTES de extender: el buffer nunca llega al
-        // cap en la rama de ataque (nunca OOM por cabecera mentirosa).
+        // Overshoot check BEFORE extending: the buffer never reaches the
+        // cap in the attack branch (never OOM due to lying header).
         if buf.len() as u64 + n as u64 > MAX_MEMBER_BYTES {
             return Err(ArchiveError::TooLarge {
                 member: member.to_string(),
@@ -219,8 +220,9 @@ pub fn extract_tar_gz<R: Read>(reader: R, dest: &Path) -> Result<(), ArchiveErro
             }
             actions.push(Action::File(out, bytes));
         } else if kind.is_symlink() {
-            // Un symlink no se materializa: `merge_tree` ya los ignora, y
-            // extraerlos abre cadenas (`l1 -> .`, `l2 -> l1/..`) que escapan.
+            // A symlink does not materialize: `merge_tree` already ignores
+            // them, and extracting them opens strings (`l1 -> .`, `l2 ->
+            // l1/..`) that are escaped.
             return Err(ArchiveError::UnsupportedEntry {
                 member: raw_str.to_string(),
                 kind: "symlink".to_string(),
@@ -248,14 +250,15 @@ pub fn extract_zip<R: Read + Seek>(reader: R, dest: &Path) -> Result<(), Archive
     let mut total_bytes = 0u64;
     for i in 0..archive.len() {
         let mut file = archive.by_index(i)?;
-        // zip 9: `name()` es fallible (nombre decodificable o `ZipError`).
+        // zip 9: `name()` is fallible (decodable name or `ZipError`).
         let name = file.name()?.to_string();
         let rel = validate_member(&name)?;
         let out = dest.join(&rel);
         if file.is_dir() {
             actions.push(Action::Dir(out));
         } else if file.is_symlink() {
-            // Un symlink no se materializa (ver `extract_tar_gz`).
+            // A symlink does not materialize (see
+            // `extract_tar_gz`).
             return Err(ArchiveError::UnsupportedEntry {
                 member: name.clone(),
                 kind: "symlink".to_string(),

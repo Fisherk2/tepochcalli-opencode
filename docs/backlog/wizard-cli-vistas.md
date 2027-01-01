@@ -1,489 +1,488 @@
-# Apéndice — Guía visual 2026-12-07 · [← docs/BACKLOG.md](../BACKLOG.md) · [historias formales US-V01…US-V18](wizard-cli-flujo-consola.md)
+# Appendix — Visual guide 2026-12-07 · [← docs/BACKLOG.md](../BACKLOG.md) · [formal stories US-V01…US-V18](wizard-cli-flujo-consola.md)
 
-> Marco común declarado una vez (se omite dentro de cada bloque): cabecera `Tepochcalli [Version del wizard] · Version instalada [Version del pyproject.toml]`; navegación `↑/↓/Tab = mover · Enter = elegir · Esc = salir` (en vistas de operación, sin `Enter`); progreso `[Spiner] - [Nomenclatura de la etapa actual] - [ETA]` + `[Porcentaje completado] - [Barra de progreso]`; pie `⭐ https://github.com/Fisherk2/tepochcalli-opencode` · `✉️ dev@fisherk2.com`.
-> En vistas de operación, cancelar con ESC ⇒ rollback (V-18); en menús/prompts, `Esc` vuelve al menú principal sin cancelar. Aviso común antes de operar: `⚠️ Realiza backup de tu vault en caso de corrupción de ficheros.`
+> Common framework declared once (omitted inside each block): header `Tepochcalli [Wizard version] · Installed version [pyproject.toml version]`; navigation `↑/↓/Tab = move · Enter = choose · Esc = exit` (in operation views, no `Enter`); progress `[Spinner] - [Current stage nomenclature] - [ETA]` + `[Percentage completed] - [Progress bar]`; footer `⭐ https://github.com/Fisherk2/tepochcalli-opencode` · `✉️ dev@fisherk2.com`.
+> In operation views, cancelling with ESC ⇒ rollback (V-18); in menus/prompts, `Esc` returns to the main menu without cancelling. Common warning before operating: `⚠️ Back up your vault in case of file corruption.`
 
-## Vistas
+## Views
 
-### Menu principal (No hay .tepochcalli/) - V-01
+### Main menu (No .tepochcalli/) - V-01
 
 ```text
-Tepochcalli [Version del wizard] · sin instalar · embedder: sin configurar  
+Tepochcalli [Wizard version] · not installed · embedder: not configured  
 
-[Colocar un separador con ASCII]
+[Place an ASCII separator]
 
+ 
+📂 [Absolute directory]
+✅ Directory ready to install
 
-📂 [Directorio absoluto]
-✅ Directorio listo para instalar
-
-   🟢 Update - no hay instalación aún [Opción bloqueada]
-   🟣 Change Embedder - no hay instalación aún [Opción bloqueada]
-   🔴 Remove - no hay instalación aún [Opción bloqueada]
+   🟢 Update - no installation yet [Blocked option]
+   🟣 Change Embedder - no installation yet [Blocked option]
+   🔴 Remove - no installation yet [Blocked option]
 -> 🔵 Install 
    🟠 Exit
 
 ```
 
-> Nota: La flecha es el seleccionador
+> Note: The arrow is the selector
 
-### Menu principal (Hay .tepochcalli/ y es version antigua) - V-02
+### Main menu (There is .tepochcalli/ and it is an old version) - V-02
 
 ```text
-Tepochcalli [Version del wizard] · Version instalada [Version del pyproject.toml] · embedder: [Si esta configurada, mostrar que modelo esta configurada y en como esta corriendo (cuda/cpu/api), si no esta configurada, mostrar "⚠️ No configurada, selecciona Change Embedder para establecer un modelo para embebidos del RAG"] 
+Tepochcalli [Wizard version] · Installed version [pyproject.toml version] · embedder: [If it is configured, show which model is configured and how it is running (cuda/cpu/api), if it is not configured, show "⚠️ Not configured, select Change Embedder to set a model for RAG embeddings"] 
 
-[Colocar un separador con ASCII]
+[Place an ASCII separator]
 
 
-📂 [Directorio absoluto]
-🔃 Directorio listo para actualizar a [Version del wizard]
+📂 [Absolute directory]
+🔃 Directory ready to update to [Wizard version]
 
-   🟢 Update - [Version del wizard]
-   🟣 Change Embedder - [Si esta configurada, mostrar que modelo esta configurada y como esta corriendo (cuda/cpu/api), si no esta configurada, mostrar "⚠️ No hay modelo Embedder"]
--> 🔴 Remove - [Version instalada del pyproject.toml]
-   🔵 Install [Opción bloqueada] 
+   🟢 Update - [Wizard version]
+   🟣 Change Embedder - [If it is configured, show which model is configured and how it is running (cuda/cpu/api), if it is not configured, show "⚠️ No Embedder model"]
+-> 🔴 Remove - [pyproject.toml installed version]
+   🔵 Install [Blocked option] 
    🟠 Exit
 
 ```
 
-> Nota: El pyproject.toml es de .tepochcalli/, solo debes extraer la version de ese directorio.
+> Note: The pyproject.toml is from .tepochcalli/, you should only extract the version from that directory.
 
-### Menu principal (Hay .tepochcalli/ y es version actual) - V-03
+### Main menu (There is .tepochcalli/ and it is the current version) - V-03
 
 ```text
-Tepochcalli [Version del wizard] · Version instalada [Version del pyproject.toml] · embedder: [Si esta configurada, mostrar que modelo esta configurada y en como esta corriendo (cuda/cpu/api), si no esta configurada, mostrar "⚠️ No configurada, selecciona Change Embedder para establecer un modelo para embebidos del RAG"] 
+Tepochcalli [Wizard version] · Installed version [pyproject.toml version] · embedder: [If it is configured, show which model is configured and how it is running (cuda/cpu/api), if it is not configured, show "⚠️ Not configured, select Change Embedder to set a model for RAG embeddings"] 
 
-[Colocar un separador con ASCII]
+[Place an ASCII separator]
 
 
-📂 [Directorio absoluto]
-✔️ El directorio tiene la ultima version instalada [Version del pyproject.toml]
+📂 [Absolute directory]
+✔️ The directory has the latest installed version [pyproject.toml version]
 
-   🟢 Update - [Opción bloqueada]
-   🟣 Change Embedder - [Si esta configurada, mostrar que modelo esta configurada y como esta corriendo (cuda/cpu/api), si no esta configurada, mostrar "⚠️ No hay modelo Embedder"]
--> 🔴 Remove - [Version instalada del pyproject.toml]
-   🔵 Install [Opción bloqueada] 
+   🟢 Update - [Blocked option]
+   🟣 Change Embedder - [If it is configured, show which model is configured and how it is running (cuda/cpu/api), if it is not configured, show "⚠️ No Embedder model"]
+-> 🔴 Remove - [pyproject.toml installed version]
+   🔵 Install [Blocked option] 
    🟠 Exit
 
 ```
 
-> Nota: El pyproject.toml es de .tepochcalli/, solo debes extraer la version de ese directorio.
+> Note: The pyproject.toml is from .tepochcalli/, you should only extract the version from that directory.
 
-### Menu principal (Hay .tepochcalli/ y es version futura) - V-04
+### Main menu (There is .tepochcalli/ and it is a future version) - V-04
 
 ```text
-Tepochcalli ⚠️[Version del wizard] · Version instalada [Version del pyproject.toml] · embedder: [Si esta configurada, mostrar que modelo esta configurada y en como esta corriendo (cuda/cpu/api), si no esta configurada, mostrar "⚠️ No configurada, selecciona Change Embedder para establecer un modelo para embebidos del RAG"] 
+Tepochcalli ⚠️[Wizard version] · Installed version [pyproject.toml version] · embedder: [If it is configured, show which model is configured and how it is running (cuda/cpu/api), if it is not configured, show "⚠️ Not configured, select Change Embedder to set a model for RAG embeddings"] 
 
-[Colocar un separador con ASCII]
+[Place an ASCII separator]
 
 
-📂 [Directorio absoluto]
-❌ Tienes una version mas nueva que el que proporciona este instalador, asegurate de ejecutar 
+📂 [Absolute directory]
+❌ You have a newer version than the one this installer provides, make sure to run 
 
 uvx --refresh tepochcalli 
-ó
+or
 uvx tepochcalli@latest
 
 
-   🟢 Update - ⚠️[Version del wizard]
-   🟣 Change Embedder - [Si esta configurada, mostrar que modelo esta configurada y como esta corriendo (cuda/cpu/api), si no esta configurada, mostrar "⚠️ No hay modelo Embedder"]
--> 🔴 Remove - [Version instalada del pyproject.toml]
-   🔵 Install [Opción bloqueada] 
+   🟢 Update - ⚠️[Wizard version]
+   🟣 Change Embedder - [If it is configured, show which model is configured and how it is running (cuda/cpu/api), if it is not configured, show "⚠️ No Embedder model"]
+-> 🔴 Remove - [pyproject.toml installed version]
+   🔵 Install [Blocked option] 
    🟠 Exit
 
 ```
 
-> Nota: No bloquear Update en caso de que el usuario quiera instalar una version anterior del proyecto.
+> Note: Do not block Update in case the user wants to install an older version of the project.
 
-### Confirmación - V-05
+### Confirmation - V-05
 
 ```text
 
-◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤ ⎡ ❔ Confirmación ❔ ⎦ ◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤ 
+◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤ ⎡ ❔ Confirmation ❔ ⎦ ◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤ 
 
 
-📂 [Directorio absoluto] -> Resumen de cambios:
+📂 [Absolute directory] -> Summary of changes:
 
-[Lista de cambios que se realizaran con información relevante]
+[List of changes to be made with relevant information]
 
-❔ ¿Deseas [Acción]? 
+❔ Do you want [Action]? 
 
--> Si
+-> Yes
    No
 
 
 ```
 
-> Nota: Si el usuario selecciona no, debera regresar a la pantalla del menu principal
+> Note: If the user selects no, they must return to the main menu screen
 
-### Vista cuando el usuario seleccione 🟢 Update en el menu principal y selecciona SI en la pantalla de confirmacion - V-06
+### View when the user selects 🟢 Update in the main menu and selects YES on the confirmation screen - V-06
 
 ```text
 
 ◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤ ⎡ 🟢 Update 🟢 ⎦ ◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤  
 
 
-📂 [Directorio absoluto] -> Los siguientes ficheros/directorios seran remplazados y actualizados:
+📂 [Absolute directory] -> The following files/directories will be replaced and updated:
 
-[Listar ficheros/directorios a tocar]
+[List the files/directories to touch]
 
-▏▎▍▌▋▊▉▉▉▉▉▉▉▉ Actualizando ▉▉▉▉▉▉▉▉▉▊▋▌▍▎▏ 
-
-
+▏▎▍▌▋▊▉▉▉▉▉▉▉▉ Updating ▉▉▉▉▉▉▉▉▉▊▋▌▍▎▏ 
 
 
-[Logs del instalador]
+
+
+[Installer logs]
 
 ```
 
-> Nota: Si el usuario cancela, debera llevarlo a la pantalla de rollback (V-18).
+> Note: If the user cancels, it must take them to the rollback screen (V-18).
 
-### Vista cuando el usuario seleccione 🟣 Change Embedder - V-07
+### View when the user selects 🟣 Change Embedder - V-07
 
 ```text
 
 ◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤ ⎡ 🟣 Change Embedder 🟣 ⎦ ◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤  
 
 
-📂 [Directorio absoluto] -> Tu modelo embedder [NO esta configurado/esta configurado]
+📂 [Absolute directory] -> Your embedder model [is NOT configured/is configured]
 
-[Listar modelos instalados en MODEL_DIR]
+[List installed models in MODEL_DIR]
 
-- Modelo: [Nombre del modelo activo]
-- Peso:[en megabytes]
-- ID (HuggingFace): [ID de huggingface]
-- Ejecucion: [API/CUDA/CPU]
-- RAM: [Mostrar memoria total RAM del host]
-- VRAM: [Mostrar VRAM del GPU host]
-- CPU: [Mostrar procesador del host]
-- Recomendable:✅/⚠️/⛔ [Establecelo dependiendo del peso del modelo y el hardware del host]
+- Model: [Active model name]
+- Weight:[in megabytes]
+- ID (HuggingFace): [HuggingFace ID]
+- Execution: [API/CUDA/CPU]
+- RAM: [Show the host's total RAM memory]
+- VRAM: [Show the host GPU VRAM]
+- CPU: [Show the host processor]
+- Recommended:✅/⚠️/⛔ [Set it depending on the model weight and the host hardware]
 
-¿Que desea configurar?
+What do you want to configure?
 
--> Cambiar Modelo - Local o API Key
-   Cambiar modo de ejecución - CUDA o CPU [Bloquear opcion en caso de no haber modelo configurado localmente]
-   Eliminar Modelo Local - [Nombre del modelo, Bloquear opcion en caso de no haber modelo configurado localmente]
-   Cancelar
+-> Change Model - Local or API Key
+   Change execution mode - CUDA or CPU [Block option if there is no locally configured model]
+   Delete Local Model - [Model name, Block option if there is no locally configured model]
+   Cancel
 
 
 ```
 
-> Nota: Si el usuario selecciona cancelar, debera regresar a la pantalla del menu principal.
+> Note: If the user selects cancel, they must return to the main menu screen.
 
-### El usuario selecciona Cambiar modo de ejecución - V-08
+### The user selects Change execution mode - V-08
 
 ```text
 
 ◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤ ⎡ 🟣 Change Embedder 🟣 ⎦ ◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤  
 
 
-📂 [Directorio absoluto] -> Tu modelo embedder esta configurado como [CPU/CUDA]
+📂 [Absolute directory] -> Your embedder model is configured as [CPU/CUDA]
 
-- Modelo: [Nombre del modelo]
-- Peso:[en megabytes]
-- ID (HuggingFace): [ID de huggingface]
-- Ejecucion: [API/CUDA/CPU]
-- RAM: [Mostrar memoria total RAM del host]
-- VRAM: [Mostrar VRAM del GPU host]
-- CPU: [Mostrar procesador del host]
-- Recomendable:✅/⚠️/⛔ [Establecelo dependiendo del peso del modelo y el hardware del host]
+- Model: [Model name]
+- Weight:[in megabytes]
+- ID (HuggingFace): [HuggingFace ID]
+- Execution: [API/CUDA/CPU]
+- RAM: [Show the host's total RAM memory]
+- VRAM: [Show the host GPU VRAM]
+- CPU: [Show the host processor]
+- Recommended:✅/⚠️/⛔ [Set it depending on the model weight and the host hardware]
 
-¿Como deseas correrlo?
+How do you want to run it?
 
--> CPU - Usar procesador
-   CUDA - Usar GPU
-   Cancelar
+-> CPU - Use processor
+   CUDA - Use GPU
+   Cancel
 
 ```
 
-> Nota: Si el usuario selecciona cancelar, debera regresar a la pantalla del menu principal.
+> Note: If the user selects cancel, they must return to the main menu screen.
 
-### Vista cuando el usuario seleccione 🟣 Change Embedder en el menu principal, selecciona eliminar modelo y después selecciona SI en la pantalla de confirmacion - V-09
+### View when the user selects 🟣 Change Embedder in the main menu, selects delete model and afterwards selects YES on the confirmation screen - V-09
 
 ```text
 
 ◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤ ⎡ 🟣 Change Embedder 🟣 ⎦ ◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤  
 
 
-📂 [Directorio absoluto] -> Los siguientes ficheros/directorios seran remplazados y actualizados:
+📂 [Absolute directory] -> The following files/directories will be replaced and updated:
 
-[Listar ficheros/directorios a tocar]
+[List the files/directories to touch]
 
-▏▎▍▌▋▊▉▉▉▉▉▉▉▉ Borrando Modelo ▉▉▉▉▉▉▉▉▉▊▋▌▍▎▏ 
-
-
+▏▎▍▌▋▊▉▉▉▉▉▉▉▉ Deleting Model ▉▉▉▉▉▉▉▉▉▊▋▌▍▎▏ 
 
 
-[Logs del instalador]
+
+
+[Installer logs]
 
 ```
 
-> Nota: Si el usuario cancela, debera llevarlo a la pantalla de rollback (V-18).
+> Note: If the user cancels, it must take them to the rollback screen (V-18).
 
-### El usuario selecciona Cambiar modelo - V-10
+### The user selects Change model (execution mode: CPU/CUDA/API) - V-10
 
 ```text
 
 ◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤ ⎡ 🟣 Change Embedder 🟣 ⎦ ◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤  
 
 
-📂 [Directorio absoluto] -> Tu modelo embedder [NO esta configurado/esta configurado]
+📂 [Absolute directory] -> Your embedder model [is NOT configured/is configured]
 
-- Modelo: [Nombre del modelo]
-- Peso:[en megabytes]
-- ID (HuggingFace): [ID de huggingface]
-- Ejecucion: [API/CUDA/CPU]
-- RAM: [Mostrar memoria total RAM del host]
-- VRAM: [Mostrar VRAM del GPU host]
-- CPU: [Mostrar procesador del host]
-- Recomendable:✅/⚠️/⛔ [Establecelo dependiendo del peso del modelo y el hardware del host]
+- Model: [Model name]
+- Weight:[in megabytes]
+- ID (HuggingFace): [HuggingFace ID]
+- Execution: [API/CUDA/CPU]
+- RAM: [Show the host's total RAM memory]
+- VRAM: [Show the host GPU VRAM]
+- CPU: [Show the host processor]
+- Recommended:✅/⚠️/⛔ [Set it depending on the model weight and the host hardware]
 
-¿Como deseas correrlo?
+How do you want to run it?
 
--> CPU - Usar procesador
-   CUDA - Usar GPU
-   API Key - Usar OpenAI’s Embeddings API
-   Cancelar
+-> CPU - Use processor
+   CUDA - Use GPU
+   API Key - Use OpenAI’s Embeddings API
+   Cancel
 
 ```
 
-> Nota: Si el usuario selecciona cancelar, debera regresar a la pantalla del menu principal.
+> Note: If the user selects cancel, they must return to the main menu screen.
 
-### El usuario selecciona CPU/CUDA - V-11
+### The user enters the HuggingFace model ID - V-11
 
 ```text
 
 ◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤ ⎡ 🟣 Change Embedder 🟣 ⎦ ◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤ 
 
 
-📂 [Directorio absoluto] -> Los siguientes ficheros/directorios seran remplazados y actualizados:
+📂 [Absolute directory] -> The following files/directories will be replaced and updated:
 
-[Listar ficheros/directorios a tocar]
+[List the files/directories to touch]
 
-Ingrese ID del modelo embedder de HuggingFace (e.g. ibm-granite/granite-embedding-311m-multilingual-r2):
+Enter the HuggingFace embedder model ID (e.g. ibm-granite/granite-embedding-311m-multilingual-r2):
 
-▶️ [Input text modificable de una linea, donde el usuario debera ingresar el ID del modelo, deberas sanitizarla para que solo acepte IDs disponibles de modelos Embedded de HugginFace (Etiqueta https://huggingface.co/models?other=embeddings, https://huggingface.co/models?other=text-embeddings-inference, https://huggingface.co/models?other=text-embeddings, https://huggingface.co/models?other=embedding)]
+▶️ [Modifiable single-line text input, where the user must enter the model ID, you must sanitize it so it only accepts available HuggingFace Embedded model IDs (Tag https://huggingface.co/models?other=embeddings, https://huggingface.co/models?other=text-embeddings-inference, https://huggingface.co/models?other=text-embeddings, https://huggingface.co/models?other=embedding)]
 
-⚠️ Solo se acepta modelos que tenga las etiquetas de embedding en HuggingFace, asegurate de ingresar un modelo valido, si ocurre algun error en el procesado de documentos, cambia de modelo.
+⚠️ Only models with the embedding tags on HuggingFace are accepted, make sure to enter a valid model, if any error occurs in document processing, change the model.
 
--> Aceptar
-   Cancelar
+-> Accept
+   Cancel
 
 ```
 
-> Nota: Si el usuario presiona Cancelar, debera regresar a la pantalla del menu principal.
+> Note: If the user presses Cancel, they must return to the main menu screen.
 
-### El usuario selecciona API Key - V-12
+### The user selects API Key - V-12
 
 ```text
 
 ◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤ ⎡ 🟣 Change Embedder 🟣 ⎦ ◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤  
 
 
-📂 [Directorio absoluto] -> Los siguientes ficheros/directorios seran remplazados y actualizados:
+📂 [Absolute directory] -> The following files/directories will be replaced and updated:
 
-[Listar ficheros/directorios a tocar]
+[List the files/directories to touch]
 
-Ingrese ID del modelo embedder de tu OpenAI API (e.g. qwen3-embedding-8b):
+Provider base URL (optional; e.g. https://openrouter.ai/api/v1/ — leave empty for the provider default, without /embeddings) [Modifiable single-line text input: single dialoguer prompt with label+example+help, no prior label or duplicated line]
 
-▶️ [Input text modificable de una linea, donde el usuario debera ingresar el ID del modelo]
+Embedding model ID (e.g. nvidia/nemotron-3.5-embed-8b:free) [Modifiable single-line text input: single dialoguer prompt with label+example+help, no duplicated line]
 
-API Key: 
+API Key (not shown on screen) [Modifiable single-line secret text: input_secret prompt, no echo]
 
-▶️ [Secret text modificable de una linea, donde el usuario debera ingresar el API_KEY de su proveedor]
+⚠️ Only models dedicated to embedding are accepted, if any error occurs in document processing, change the model, your secret will be stored in [Directory where the configuration file is located] in case you want to rotate keys, every time you change model, you must re-index all your materials with `index_refresh()`.
 
-⚠️ Solo se acepta modelos dedicados al embedding, si ocurre algún error en el procesado de documentos, cambia de modelo, tu secret estará guardado en [Directorio donde se encuentra el archivo de configuración] en caso de que quieras rotar llaves.
-
--> Aceptar
-   Cancelar
+-> Accept
+   Cancel
 
 ```
 
-> Nota: Si el usuario presiona Cancelar, debera regresar a la pantalla del menu principal.
+> Note: If the user presses Cancel, they must return to the main menu screen. Each field is asked only once, in base→ID→key order, with the single prompt carrying label+example+help (D-UI1: no prior labels or duplicated “▶️ Type…” lines; on an invalid value it repaints with a static ⚠️ with no echo of what was typed — never of the key — and re-asks the same prompt; Esc exits). On pressing “Test model”, the view is cleared and shows V-13-style progress —“Testing embedded model” operation, host-only log line `POST {host}/embeddings — 1 call`— during the single call; when it finishes, the result panel (Embedding OK dims/latency, or ⚠️ for the retained cause) is repainted clean before Accept/Cancel (D-PROBE, spec-installer-wizard §Amendment beta.18).
 
-### El usuario debe seleccionar si checar funcionalidad del modelo embebido o no (embed-check) - V-20
+### The user must select whether to check the embedded model's functionality or not (embed-check) - V-20
 
 ```text
 
 ◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤ ⎡ 🧪 Test Model Embedder 🧪 ⎦ ◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤  
 
 
-📂 [Directorio absoluto] -> El modelo [id del modelo embebido activo] sera revisado para ver si es funcional en el RAG, ¿deseas ejecutar dichas pruebas?:
+📂 [Absolute directory] -> The model [active embedded model ID] will be checked to see if it is functional in the RAG, do you want to run those tests?:
 
-⚠️ La duracion de las pruebas pueden alcanzar una duracion de hasta 30 minutos dependiendo del modelo instalado.
+⚠️ The duration of the tests can reach up to 30 minutes depending on the installed model.
 
--> Saltar
-   Probar Modelo Embebido
+-> Skip
+   Test Embedded Model
 
 ```
 
-> Nota: Si el usuario presiona ESC, debera llevarlo a la pantalla de rollback (V-18).
+> Note: If the user presses ESC, it must take them to the rollback screen (V-18).
 
-### Vista cuando el usuario seleccione 🟣 Change Embedder en el menu principal, selecciona cambiar modelo, seleccione modelo local (CPU/CUDA) y después selecciona SI en la pantalla de confirmacion - V-13
+### View when the user selects 🟣 Change Embedder in the main menu, selects change model, selects local model (CPU/CUDA) and afterwards selects YES on the confirmation screen - V-13
 
 ```text
 
 ◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤ ⎡ 🟣 Change Embedder 🟣 ⎦ ◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤  
 
 
-📂 [Directorio absoluto] -> Los siguientes ficheros/directorios seran remplazados y actualizados:
+📂 [Absolute directory] -> The following files/directories will be replaced and updated:
 
-[Listar ficheros/directorios a tocar]
+[List the files/directories to touch]
 
-▏▎▍▌▋▊▉▉▉▉▉▉▉▉ Descargando ▉▉▉▉▉▉▉▉▉▊▋▌▍▎▏ 
-
-
+▏▎▍▌▋▊▉▉▉▉▉▉▉▉ Downloading ▉▉▉▉▉▉▉▉▉▊▋▌▍▎▏ 
 
 
-[Logs del instalador]
+
+
+[Installer logs]
 
 ```
 
-> Nota: Si el usuario cancela, debera llevarlo a la pantalla de rollback (V-18).
+> Note: If the user cancels, it must take them to the rollback screen (V-18).
 
-### Vista cuando el usuario seleccione 🔵 Install - V-14
+### View when the user selects 🔵 Install - V-14
 
 ```text
 
 ◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤ ⎡ 🔵 Install 🔵 ⎦ ◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤ 
 
 
-📂 [Directorio absoluto] -> El vault destino instalara los siguientes ficheros:
+📂 [Absolute directory] -> The target vault will install the following files:
 
-[Listar ficheros que seran instalados en el vault]
+[List the files that will be installed in the vault]
 
-💻 Hardware disponible:
-- RAM: [Mostrar memoria total RAM del host]
-- VRAM: [Mostrar VRAM del GPU host]
-- CPU: [Mostrar procesador del host]
+💻 Available hardware:
+- RAM: [Show the host's total RAM memory]
+- VRAM: [Show the host GPU VRAM]
+- CPU: [Show the host processor]
 
-¿Como deseas correr el modelo embedder?
+How do you want to run the embedder model?
 
--> CPU - Usar procesador
-   CUDA - Usar GPU
-   API Key - Usar OpenAI’s Embeddings API
-   Configurar mas tarde - ⚠️ Necesitas modelo para indexación
-   Cancelar
+-> CPU - Use processor
+   CUDA - Use GPU
+   API Key - Use OpenAI’s Embeddings API
+   Configure later - ⚠️ You need a model for indexing
+   Cancel
 
 ```
 
-> Nota: Si el usuario selecciona cancelar, debera regresar a la pantalla del menu principal, si selecciona configurar mas tarde, pasara directamente a V-15.
+> Note: If the user selects cancel, they must return to the main menu screen, if they select configure later, it goes directly to V-15.
 
-### Vista cuando el usuario seleccione 🔵 Install en el menu principal, seleccione el modelo y después selecciona SI en la pantalla de confirmacion - V-15
+### View when the user selects 🔵 Install in the main menu, selects the model and afterwards selects YES on the confirmation screen - V-15
 
 ```text
 
 ◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤ ⎡ 🔵 Install 🔵 ⎦ ◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤  
 
 
-📂 [Directorio absoluto] -> Los siguientes ficheros/directorios seran instalados en tu vault:
+📂 [Absolute directory] -> The following files/directories will be installed in your vault:
 
-[Listar ficheros/directorios a tocar]
+[List the files/directories to touch]
 
-▏▎▍▌▋▊▉▉▉▉▉▉▉▉ Instalando ▉▉▉▉▉▉▉▉▉▊▋▌▍▎▏ 
-
-
+▏▎▍▌▋▊▉▉▉▉▉▉▉▉ Installing ▉▉▉▉▉▉▉▉▉▊▋▌▍▎▏ 
 
 
-[Logs del instalador]
+
+
+[Installer logs]
 
 ```
 
-> Nota: Si el usuario cancela, debera llevarlo a la pantalla de rollback (V-18).
+> Note: If the user cancels, it must take them to the rollback screen (V-18).
 
-### Gestión de dependencias - V-19
+### Dependency management - V-19
 
 ```text
 
-◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤ ⎡ 📦 Dependencias 📦 ⎦ ◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤ 
+◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤ ⎡ 📦 Dependencies 📦 ⎦ ◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤ 
 
 
-📂 [Directorio absoluto] -> Dependencias que serán descargadas:
+📂 [Absolute directory] -> Dependencies that will be downloaded:
 
-[Listar todas las dependencias que se descargaran]
+[List all the dependencies that will be downloaded]
 
-❔ ¿Aceptas instalar estas dependencias? 
+❔ Do you accept installing these dependencies? 
 
--> Si
+-> Yes
    No
 
-⚠️ Ninguna de estas librerias se instalaran en tu host directamente, se generara un .venv automaticamente en .tepochcalli/.
+⚠️ None of these libraries will be installed directly on your host, a .venv will be generated automatically in .tepochcalli/.
 
 ```
 
-> Nota: Si el usuario cancela o selecciona No, debera llevarlo a la pantalla de rollback (V-18).
+> Note: If the user cancels or selects No, it must take them to the rollback screen (V-18).
 
-### Vista cuando el usuario seleccione 🔴 Remove en el menu principal y selecciona SI en la pantalla de confirmacion - V-16
+### View when the user selects 🔴 Remove in the main menu and selects YES on the confirmation screen - V-16
 
 ```text
 
 ◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤ ⎡ 🔴 Remove 🔴 ⎦ ◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤  
 
 
-📂 [Directorio absoluto] -> Los siguientes ficheros/directorios seran eliminados de tu vault:
+📂 [Absolute directory] -> The following files/directories will be deleted from your vault:
 
-[Listar ficheros/directorios/modelos a borrar]
+[List the files/directories/models to delete]
 
-▏▎▍▌▋▊▉▉▉▉▉▉▉▉ Desinstalando ▉▉▉▉▉▉▉▉▉▊▋▌▍▎▏ 
-
-
+▏▎▍▌▋▊▉▉▉▉▉▉▉▉ Uninstalling ▉▉▉▉▉▉▉▉▉▊▋▌▍▎▏ 
 
 
-[Logs del instalador]
+
+
+[Installer logs]
 
 ```
 
-> Nota: Si el usuario cancela, debera llevarlo a la pantalla de rollback (V-18).
+> Note: If the user cancels, it must take them to the rollback screen (V-18).
 
-### Resumen final - V-17
+### Final summary - V-17
 
 ```text
 
 
-🮙🮘🮙🮘🮙🮙🮘🮙🮘🮙🮙🮘🮙🮘🮙🮙🮘🮙🮘🮙 📋 Resumen 📋 🮙🮘🮙🮘🮙🮙🮘🮙🮘🮙🮙🮘🮙🮘🮙🮙🮘🮙🮘🮙  
+🮙🮘🮙🮘🮙🮙🮘🮙🮘🮙🮙🮘🮙🮘🮙🮙🮘🮙🮘🮙 📋 Summary 📋 🮙🮘🮙🮘🮙🮙🮘🮙🮘🮙🮙🮘🮙🮘🮙🮙🮘🮙🮘🮙  
 
 
-📂 [Directorio absoluto] -> Los siguientes ficheros/directorios fueron modificados:
+📂 [Absolute directory] -> The following files/directories were modified:
 
-[Listar ficheros/directorios que fueron modifcados]
+[List the files/directories that were modified]
 
-🎉 Realizaste el [Update/Install/Remove/Change Embedder] exitosamente 🎉
+🎉 You performed the [Update/Install/Remove/Change Embedder] successfully 🎉
 
-Gracias por usar Tepochcalli
+Thank you for using Tepochcalli
 
--> Salir
-   Ir al menú
+-> Exit
+   Go to menu
 
 ```
 
-> Nota: Si el usuario selecciono Configurar mas tarde de la vista V-14, deberas poner este mensaje de advertencia: ⚠️ El RAG no funcionara a menos que añadas un modelo en [Directorio donde se debe instalar el modelo embebido] y lo configures en tepochcalli.toml (ver tepochcalli.toml.example). Ademas, si no se detecta un .venv en .tepochcalli/ , sugiere al usuario ejecutar comandos para crear el .venv e instalar las dependencias en dicho .venv (Proporcionale los comandos correctos para realizarlo).
+> Note: If the user selected Configure later on view V-14, you must put this warning message: ⚠️ The RAG will not work unless you add a model in [Directory where the embedded model must be installed] and configure it in tepochcalli.toml (see tepochcalli.toml.example). Moreover, if no .venv is detected in .tepochcalli/ , suggest the user run commands to create the .venv and install the dependencies in that .venv (Provide them with the correct commands to do so).
 
-### Rollback de cancelación - V-18
+### Cancellation rollback - V-18
 
 ```text
 
 ◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤ ⎡ ⚠️ Rollback ⚠️ ⎦ ◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤◢◤ 
 
-📂 [Directorio absoluto] -> Los siguientes ficheros/directorios serán restaurados a su version original:
+📂 [Absolute directory] -> The following files/directories will be restored to their original version:
 
-[Listar ficheros/directorios a tocar]
+[List the files/directories to touch]
 
-▏▎▍▌▋▊▉▉▉▉▉▉▉▉ Rollback [Cronometro transcurrido a partir de 00:00] ▉▉▉▉▉▉▉▉▉▊▋▌▍▎▏ 
+▏▎▍▌▋▊▉▉▉▉▉▉▉▉ Rollback [Elapsed timer from 00:00] ▉▉▉▉▉▉▉▉▉▊▋▌▍▎▏ 
 
 
 
-⚠️ En caso de corrupción, restaura el vault con tu backup.
 
-[Logs del instalador]
+⚠️ In case of corruption, restore the vault with your backup.
+
+[Installer logs]
 
 ```
 
-> Nota: El usuario no puede cancelar con ESC hasta que termine el Rollback, cuando termine el rollback, regresar al menu principal.
+> Note: The user cannot cancel with ESC until the Rollback finishes, when the rollback finishes, return to the main menu.
 
 ## Appflow
 
 🔵 Install: V-14 -> V-11/12 -> V-05 -> V-15 -> V-19 -> V-15 -> V-20 -> V-15 -> V-17
-🟣 Change Embedder (cambiar modelo): V-07 -> V-10 -> V-11/12 -> V-05 -> V-13 -> V-20 -> V-13 -> V-17
-🟣 Change Embedder (borrar modelo): V-07 -> V-05 -> V-09 -> V-17
-🟣 Change Embedder (cambiar ejecución): V-07 -> V-08 -> V-17
+🟣 Change Embedder (change model): V-07 -> V-10 -> V-11/12 -> V-05 -> V-13 -> V-20 -> V-13 -> V-17
+🟣 Change Embedder (delete model): V-07 -> V-05 -> V-09 -> V-17
+🟣 Change Embedder (change execution): V-07 -> V-08 -> V-17
 🟢 Update: V-05 -> V-06 -> V-19 -> V-06 -> V-17
 🔴 Remove: V-05 -> V-16 -> V-17

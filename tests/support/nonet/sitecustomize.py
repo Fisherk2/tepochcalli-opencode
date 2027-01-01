@@ -1,21 +1,21 @@
-"""Guard canario de CERO RED: bloquea toda salida AF_INET/AF_INET6 al arrancar Python.
+"""ZERO-NETWORK canary guard: blocks all AF_INET/AF_INET6 egress at Python startup.
 
-Patrón M3(b) de Phase 1 (`test_pipeline_integration._outbound_blocked`), llevado
-al HIJO: un `sitecustomize` en `PYTHONPATH` se importa en cada proceso de
-Python que arranque con ese env — aquí, el server MCP `tepochcalli_mcp` que
-ejecuta `index_refresh`. Cualquier intento de `connect` IPv4/IPv6 LANZA
-`OSError`, así que:
+Phase 1's M3(b) pattern (`test_pipeline_integration._outbound_blocked`), taken
+to the CHILD: a `sitecustomize` on `PYTHONPATH` is imported in every Python
+process started with that env — here, the `tepochcalli_mcp` MCP server that
+runs `index_refresh`. Any IPv4/IPv6 `connect` attempt RAISES
+`OSError`, so:
 
-* una descarga del modelo o cualquier dial HTTP rompería el refresh ⇒ el tool
-  respondería `INTERNAL` canónico y el test de éxito fallaría (auto-exigente);
-* una llamada LLM por API es, ella misma, una conexión saliente — el mismo
-  guard cubre «cero red» y «cero LLM» (M3: el patch de socket es quien
-  realmente prohíbe cualquier salida, incluida la del proveedor LLM).
+* a model download or any HTTP dial would break the refresh ⇒ the tool
+would answer canonical `INTERNAL` and the success test would fail (self-demanding);
+* an LLM API call is, itself, an outbound connection — the same
+guard covers “zero network” and “zero LLM” (M3: the socket patch is what
+really forbids any egress, including the LLM provider's).
 
-`HF_HUB_OFFLINE=1` (fijado por el test) evita siquiera el intento del cliente
-HF; este guard es la red de seguridad que lo DEMUESTRA en vez de creerlo.
-Deliberadamente igual al de M3: solo `connect` — la resolución DNS del sistema
-queda fuera, como en Phase 1.
+`HF_HUB_OFFLINE=1` (set by the test) avoids even the HF client's attempt;
+this guard is the safety net that PROVES it instead of believing it.
+Deliberately equal to M3's: only `connect` — the system's DNS resolution
+stays outside, as in Phase 1.
 """
 
 from __future__ import annotations
@@ -26,7 +26,7 @@ _real_connect = socket.socket.connect
 
 
 def _guard(self: socket.socket, address: object, *args: object, **kwargs: object) -> None:
-    """Lanza `OSError` en cualquier conexión saliente IPv4/IPv6 (canario M3)."""
+    """Raise `OSError` on any IPv4/IPv6 outbound connection (M3 canary)."""
     if self.family in (socket.AF_INET, socket.AF_INET6):
         raise OSError(f"canario nonet: salida de red prohibida hacia {address!r}")
     return _real_connect(self, address, *args, **kwargs)  # type: ignore[attr-defined]

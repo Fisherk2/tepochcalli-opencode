@@ -1,25 +1,25 @@
-"""TD-2 opción B (2026-11-12): traza de progreso del refresh — en stderr, no en el contrato.
+"""TD-2 option B (2026-11-12): refresh progress trace — on stderr, not in the contract.
 
-Fuente de verdad: `docs/acceptance/documents.md` §6 — un libro de 335
-páginas tarda **50,6 s solo en extraerse** (108,5 s con indexación) y el
-usuario veía silencio; el PDF de 30 páginas (3,14 s) sí cabe en el Δ de 30 s
-(D51). La decisión del dueño es **D51 + traza por documento binario**, sin
-tocar el contrato MCP (ADR-005).
+Source of truth: `docs/acceptance/documents.md` §6 — a 335-page
+book takes **50.6 s just to extract** (108.5 s with indexing) and the
+user saw silence; the 30-page PDF (3.14 s) does fit in the 30 s Δ
+(D51). The owner's decision is **D51 + trace per binary document**, without
+touching the MCP contract (ADR-005).
 
-Tres invariantes, uno por test:
+Three invariants, one per test:
 
-1. `index_refresh` nombra en **stderr** cada documento binario procesado con su
-   tiempo de extracción; los `.md` NO generan una línea cada uno (un vault de
-   10 000 notas serían 10 000 líneas de ruido).
-2. El JSON de respuesta conserva EXACTAMENTE
-   `{scanned, indexed, skipped, elapsed_ms, locked, roots}` — cero campos
-   nuevos, mismo orden (el shape congelado de `asdict(RefreshReport)`).
-3. **stdout queda limpio**: es el canal del JSON-RPC; una línea de log ahí
-   rompe el protocolo. Se demuestra con el refresh en subproceso
-   (`REFRESH_SCRIPT`), donde stdout se lee byte a byte.
+1. `index_refresh` names in **stderr** each processed binary document with its
+extraction time; `.md` files do NOT generate one line each (a vault of
+10 000 notes would be 10 000 noise lines).
+2. The answer JSON keeps EXACTLY
+`{scanned, indexed, skipped, elapsed_ms, locked, roots}` — zero new
+fields, same order (the frozen shape of `asdict(RefreshReport)`).
+3. **stdout stays clean**: it is the JSON-RPC channel; a log line there
+breaks the protocol. Proven with the refresh in a subprocess
+(`REFRESH_SCRIPT`), where stdout is read byte for byte.
 
-El candado se traza con honestidad: si otro proceso retiene el flock, la traza
-lo dice y NO anuncia documentos que no se van a procesar.
+The lock is traced honestly: if another process holds the flock, the trace
+says so and does NOT announce documents that will not be processed.
 """
 
 from __future__ import annotations
@@ -39,11 +39,11 @@ from support.mcp_server import running_server, server_env, warm_model
 from tepochcalli_flow import app as flow_app
 from tepochcalli_flow import citation
 
-REPORT_FIELDS = ["scanned", "indexed", "skipped", "elapsed_ms", "locked", "roots"]
-"""Orden exacto de `asdict(RefreshReport)` — el contrato NO cambia con la traza."""
+REPORT_FIELDS = ["scanned", "indexed", "skipped", "elapsed_ms", "locked", "roots", "files"]
+"""Exact order of `asdict(RefreshReport)`; F4.2 beta.17 adds additive `files` at the end."""
 
 FIXTURE_PDF = Path(__file__).parents[1] / "fixtures" / "pdf" / "articulo_t7.pdf"
-"""PDF real de 1 página (el caso con extractor markitdown, el que tarda)."""
+"""Real 1-page PDF (the case with the markitdown extractor, the slow one)."""
 
 NOTA = "# Nota\n\nProsa markdown: se extrae en microsegundos y no se traza una a una.\n"
 
@@ -53,18 +53,18 @@ logging.basicConfig(stream=sys.stderr, level=logging.INFO)  # igual que __main__
 from tepochcalli_flow.app import refresh_blocking
 print(json.dumps(dataclasses.asdict(refresh_blocking())), flush=True)
 """
-"""Refresh en subproceso con stdout observable: prueba de que el log NO lo toca."""
+"""Refresh in a subprocess with observable stdout: proof the log does not touch it."""
 
 
 @pytest.fixture(scope="module")
 def model_cache(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    """Cache del modelo calentado UNA vez (la descarga en frío no es de este test)."""
+    """Model cache warmed ONCE (the cold download is not this test's)."""
     warm_model(tmp_path_factory.mktemp("vault-progress-warm"))
     return resolve_model_cache()
 
 
 def _vault_with_md_and_pdf(root: Path, cache: Path) -> tuple[Path, Path]:
-    """Vault mínimo del caso lento: 1 `.md` (sin traza) + 1 `.pdf` (con traza)."""
+    """Minimal vault of the slow case: 1 `.md` (no trace) + 1 `.pdf` (with trace)."""
     resources = root / citation.RESOURCES_DIR
     resources.mkdir(parents=True)
     (resources / "nota.md").write_text(NOTA, encoding="utf-8")
@@ -75,7 +75,7 @@ def _vault_with_md_and_pdf(root: Path, cache: Path) -> tuple[Path, Path]:
 def test_index_refresh_traces_the_pdf_in_stderr_and_keeps_the_json_shape(
     tmp_path: Path, model_cache: Path
 ) -> None:
-    """El PDF se nombra en stderr con su tiempo; el JSON sigue con las 6 claves exactas."""
+    """The PDF is named on stderr with its time; the JSON keeps the exact 6 keys."""
     vault, models_link = _vault_with_md_and_pdf(tmp_path, model_cache)
     stderr = tempfile.TemporaryFile()
 
@@ -92,22 +92,28 @@ def test_index_refresh_traces_the_pdf_in_stderr_and_keeps_the_json_shape(
     finally:
         stderr.close()
 
-    assert list(report) == REPORT_FIELDS, f"la traza no puede añadir campos: {list(report)}"
+    # F4.2 beta.17: the 6 historical keys intact and in order; the binary
+    # adds `files` at the end (additive) — normal text does not appear in it.
+    assert list(report) == REPORT_FIELDS, f"unexpected shape: {list(report)}"
+    files = report["files"]
+    assert len(files) == 1 and files[0]["path"] == "00-resources/ejemplo.pdf"
+    assert files[0]["status"] == "indexed" and isinstance(files[0]["ms"], int)
+    assert "reason" not in files[0], "with no reason in an indexing: the key is omitted"
     assert (report["scanned"], report["indexed"], report["skipped"]) == (2, 2, 0)
 
-    flat = " ".join(trace.split())  # el handler del hijo ajusta líneas: se compara el contenido
-    assert "ejemplo.pdf" in flat, f"el documento binario debe nombrarse en stderr:\n{trace}"
-    assert re.search(r"documento .*ejemplo\.pdf.*extraído en \d+ ms", flat), (
-        # el hueco entre nombre y tiempo es la columna `progress.py:NN` del handler
-        f"la traza del documento lleva su tiempo de extracción:\n{trace}"
+    flat = " ".join(trace.split())  # the child's handler adjusts lines: content is compared
+    assert "ejemplo.pdf" in flat, f"the binary document must be named on stderr:\n{trace}"
+    assert re.search(r"document .*ejemplo\.pdf.*extracted in \d+ ms", flat), (
+        # the gap between name and time is the handler's `progress.py:NN` column
+        f"the document trace carries its extraction time:\n{trace}"
     )
-    assert "nota.md" not in flat, f"los markdown no se trazan uno a uno:\n{trace}"
+    assert "nota.md" not in flat, f"markdown files are not traced one by one:\n{trace}"
     assert f"scanned={report['scanned']}" in flat, trace
     assert f"elapsed_ms={report['elapsed_ms']}" in flat, trace
 
 
 def test_refresh_stdout_carries_only_the_json_report(tmp_path: Path, model_cache: Path) -> None:
-    """Solo el JSON del reporte sale por stdout: el log jamás toca el canal del JSON-RPC."""
+    """Only the report JSON goes out over stdout: the log never touches the JSON-RPC channel."""
     vault, models_link = _vault_with_md_and_pdf(tmp_path, model_cache)
     proc = subprocess.run(
         [sys.executable, "-c", REFRESH_SCRIPT],
@@ -120,18 +126,18 @@ def test_refresh_stdout_carries_only_the_json_report(tmp_path: Path, model_cache
     assert proc.returncode == 0, proc.stderr
 
     stdout_lines = [line for line in proc.stdout.splitlines() if line.strip()]
-    assert len(stdout_lines) == 1, f"stdout debe llevar SOLO el JSON del reporte: {stdout_lines}"
+    assert len(stdout_lines) == 1, f"stdout must carry ONLY the report JSON: {stdout_lines}"
     assert list(json.loads(stdout_lines[0])) == REPORT_FIELDS
-    assert "ejemplo.pdf" in proc.stderr, f"la traza vive en stderr:\n{proc.stderr}"
+    assert "ejemplo.pdf" in proc.stderr, f"the trace lives on stderr:\n{proc.stderr}"
 
 
 def test_locked_refresh_traces_the_lock_and_announces_no_documents(
     tmp_path: Path, model_cache: Path
 ) -> None:
-    """Candado retenido ⇒ la traza lo dice y no finge progreso de documentos."""
+    """Held lock ⇒ the trace says so and feigns no document progress."""
     vault, models_link = _vault_with_md_and_pdf(tmp_path, model_cache)
     lock_fd = flow_app._acquire_refresh_lock(vault)
-    assert lock_fd is not None, "nadie retenía el candado: el acquire debe triunfar"
+    assert lock_fd is not None, "nobody held the lock: the acquire must succeed"
     stderr = tempfile.TemporaryFile()
 
     async def go() -> dict[str, object]:
@@ -148,7 +154,8 @@ def test_locked_refresh_traces_the_lock_and_announces_no_documents(
         stderr.close()
         flow_app._release_refresh_lock(lock_fd)
 
-    assert list(report) == REPORT_FIELDS
+    # Blocked: with no detail (F4.2 omits empty `files`) ⇒ the 6 historical keys.
+    assert list(report) == REPORT_FIELDS[:-1]
     assert report["locked"] is True
-    assert "candado" in trace.lower(), f"la traza debe declarar el bloqueo:\n{trace}"
-    assert "ejemplo.pdf" not in trace, f"sin update no hay documento que anunciar:\n{trace}"
+    assert "lock held" in trace.lower(), f"the trace must declare the block:\n{trace}"
+    assert "ejemplo.pdf" not in trace, f"with no update there is no document to announce:\n{trace}"

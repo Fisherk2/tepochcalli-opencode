@@ -1,8 +1,8 @@
-//! El stderr real de un gate colgado llega al portador del panel (I-1).
+//! The real stderr of a hung gate reaches the panel carrier (I-1).
 //!
-//! El doble `TIMEOUT_STATUS` de `flow_cli` bypasea `run_inner`, así que aquí
-//! se usa el `StdCommandRunner` real con un hijo que escribe stderr y cuelga:
-//! solo matar al grupo cierra los pipes y permite drenar lo escrito.
+//! The `flow_cli` `TIMEOUT_STATUS` double bypasses `run_inner`, so here
+//! the real `StdCommandRunner` is used with a child writing stderr and hanging:
+//! only killing the group closes the pipes and allows draining what was written.
 
 use std::time::{Duration, Instant};
 
@@ -14,7 +14,7 @@ use tepochcalli::ports::CommandRunner;
 #[cfg(unix)]
 #[test]
 fn int_timeout_stderr_un_gate_que_cuelga_no_pierde_su_stderr() {
-    let cwd = tempfile::tempdir().expect("tempdir del cwd");
+    let cwd = tempfile::tempdir().expect("cwd tempdir");
     let marker = "gate: conexión HF reiniciada";
     let script = format!("printf '{marker}\\n' >&2; sleep 30");
     let started = Instant::now();
@@ -27,10 +27,10 @@ fn int_timeout_stderr_un_gate_que_cuelga_no_pierde_su_stderr() {
     );
     assert_eq!(got, Err(WizardError::Timeout), "plazo vencido tipado");
 
-    let stderr = take_timeout_stderr().expect("el stderr del gate viaja al portador");
+    let stderr = take_timeout_stderr().expect("the gate's stderr travels to the carrier");
     assert!(
         stderr.contains(marker),
-        "el panel debe mostrar la causa real del gate, no un stderr vacío: {stderr:?}"
+        "the panel must show the gate's real cause, not an empty stderr: {stderr:?}"
     );
     let context = format!(
         "{stderr} {}: gate timeout after 900 s",
@@ -38,21 +38,21 @@ fn int_timeout_stderr_un_gate_que_cuelga_no_pierde_su_stderr() {
     );
     assert!(
         !context.contains("install phase failed (compensated)"),
-        "un timeout no se aplana a fallo de fase: {context}"
+        "a timeout does not flatten to a stage failure: {context}"
     );
     assert!(
         started.elapsed() < Duration::from_secs(3),
-        "el kill del grupo corta la espera: {:?}",
+        "the group kill cuts the wait: {:?}",
         started.elapsed()
     );
 }
 
-/// El portador es de un solo uso: una corrida posterior no hereda el stderr.
+/// The carrier is single-use: a later run does not inherit the stderr.
 #[cfg(unix)]
 #[test]
 fn int_timeout_stderr_el_portador_se_consume_una_sola_vez() {
     let _ = take_timeout_stderr();
-    let cwd = tempfile::tempdir().expect("tempdir del cwd");
+    let cwd = tempfile::tempdir().expect("cwd tempdir");
     let _ = StdCommandRunner.run_with_timeout(
         "sh",
         &["-c", "printf 'segundo gate\\n' >&2; sleep 30"],

@@ -1,61 +1,71 @@
-"""CLI mínimo del flow (T12, D24): `refresh` + `embed-check`.
+"""Minimal CLI of the flow (T12, D24): `refresh` + `embed-check`.
 
-Lo invoca el wizard Rust vía `CommandRunner` con el python del vault
-(`<vault>/.tepochcalli/venv/bin/python -m tepochcalli_flow …`, cwd = vault) y
-`HF_HOME`/`SENTENCE_TRANSFORMERS_HOME` apuntando a `.tepochcalli/models/`.
-Toda la salida de contrato va a stdout como UNA línea JSON (el wizard la
-parsea); los errores inesperados van a stderr con código distinto de cero.
+Invoked by the Rust wizard via `CommandRunner` with the vault python
+(`<vault>/.tepochcalli/venv/bin/python -m tepochcalli_flow …`, cwd = vault) and
+`HF_HOME`/`SENTENCE_TRANSFORMERS_HOME` pointing to `.tepochcalli/models/`.
+All contract output goes to stdout as ONE JSON line (the wizard parses
+it); unexpected errors go to stderr with a nonzero code.
 
-* `refresh`: un ciclo Δ (`app.refresh_blocking`, el mismo entrypoint que el
-  MCP `index_refresh`) e imprime `{scanned, indexed, skipped, elapsed_ms}`.
-* `embed-check --model <id>`: descarga el modelo con la ruta del flow
-  (`config.apply_model_cache_env` + `SentenceTransformer`), incrusta la frase
-  de control e imprime `{ok, model, dims, rss_peak_bytes}` o `{ok: false,
-  error_code}`. El RSS pico se mide EN ESTE PROCESO (D25). El flag opcional
-  `--trust-remote-code` solo se activa tras consentimiento explícito del wizard;
-  no hay activación automática ni en modo no-interactivo.
-* `probe-custom-code --model <id> --revision <sha>`: SOLO metadata de HF (tag
-  `custom_code`, `auto_map` de `config.json` y rutas `.py` del tree); nunca
-  descarga pesos ni importa el modelo. Imprime una línea JSON con el veredicto.
+* `refresh`: one Δ cycle (`app.refresh_blocking`, the same entrypoint as the
+  MCP `index_refresh`) and prints `{scanned, indexed, skipped, elapsed_ms}`.
+* `embed-check --model <id>`: downloads the model with the flow route
+  (`config.apply_model_cache_env` + `SentenceTransformer`), embeds the control
+  phrase and prints `{ok, model, dims, rss_peak_bytes}` or `{ok: false,
+  error_code}`. Peak RSS is measured IN THIS PROCESS (D25). The optional flag
+  `--trust-remote-code` only activates after explicit wizard consent;
+  there is no automatic activation nor in non-interactive mode.
+* `probe-custom-code --model <id> --revision <sha>`: HF metadata ONLY (tag
+  `custom_code`, `auto_map` of `config.json` and `.py` paths of the tree); it never
+  downloads weights nor imports the model. Prints one JSON line with the verdict.
+* `embed-probe` (F1.3): manual API probe the wizard asks for ONLY if the
+  user chooses it at V-12. No base URL (the wizard does not know the native
+  endpoint): model/key/version arrive via the child env
+  (`TEPOCHCALLI_PROBE_MODEL`/`_API_KEY`/`_API_VERSION`, never argv) and it exits with
+  ONE scrubbed JSON line `{ok, dims, latency_ms, cause}`.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import logging
 import os
 import sys
 import tempfile
-from dataclasses import replace
+import time
+from collections.abc import Callable, Sequence
+from dataclasses import asdict, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
-from .config import is_sha40
+from .config import EMBED_TIMEOUT_SECONDS, is_sha40, provider_cause_token
+from .latency_gate import ProviderLatencyGateError
+from .vram import InsufficientVramError
 
 if TYPE_CHECKING:
     from sentence_transformers import SentenceTransformer
 
 CONTROL_PHRASE: Final = "tepochcalli embedding check"
-"""Frase de control del gate (AC T12/T11: literal congelado del contrato)."""
+"""Control phrase of the gate (AC T12/T11: contract-frozen literal)."""
 
 ERROR_MODEL_INVALID: Final = "E_MODEL_INVALID"
-"""Código del portero: el repo no es un modelo de embeddings (plan §5.4)."""
+"""Gatekeeper code: the repo is not an embedding model (plan §5.4)."""
 
 ERROR_MODEL_DOWNLOAD_FAILED: Final = "E_MODEL_DOWNLOAD_FAILED"
-"""Fallo de red/descarga del snapshot; el código viaja al panel del wizard."""
+"""Snapshot network/download failure; the code travels to the wizard panel."""
 
 ERROR_MODEL_LOAD_FAILED: Final = "E_MODEL_LOAD_FAILED"
-"""Fallo de carga/dispositivo; también el fallback de causa desconocida."""
+"""Load/device failure; also the unknown-cause fallback."""
 
 ERROR_DEVICE_UNSUPPORTED: Final = "E_DEVICE_UNSUPPORTED"
-"""La rueda CUDA instalada no compila la arquitectura de la GPU (ADR-027 §6)."""
+"""The installed CUDA wheel does not compile the GPU's architecture (ADR-027 §6)."""
 
 SHA40_DETAIL: Final = "revision must be a 40-hex commit SHA, never a branch or tag"
-"""Detalle canónico del rechazo de un `revision` que no es SHA40 (ADR-020 §4.5)."""
+"""Canonical detail of the rejection of a non-SHA40 `revision` (ADR-020 §4.5)."""
 
-# Heurística acotada, no una taxonomía de HF/transformers: basta con los nombres
-# de las excepciones de descarga (huggingface_hub 1.33.0, verificado en su doc)
-# y marcadores estables de «repo que no es de embeddings».
+# Bounded heuristic, not an HF/transformers taxonomy: the download exception
+# names (huggingface_hub 1.33.0, verified in its doc) suffice
+# plus stable markers of “repo that is not an embedding model”.
 _DOWNLOAD_ERROR_NAMES: Final = frozenset(
     {
         "HfHubHTTPError",
@@ -79,11 +89,11 @@ _NOT_EMBEDDING_MARKERS: Final = (
 
 
 def classify_hub_error(exc: Exception) -> str:
-    """Clasifica la causa (embed gate y sondeo) en un único punto (sin importar HF).
+    """Classifies the cause (embed gate and probe) at a single point (without importing HF).
 
-    Solo mira nombres de clase y marcadores de texto: red antes que identidad
-    (un error HTTP puede nombrar el modelo), y carga como fallback seguro para
-    que una causa desconocida nunca se disfrace de `E_MODEL_INVALID`.
+    Only looks at class names and text markers: network before identity
+    (an HTTP error can name the model), and load as safe fallback so that
+    an unknown cause never disguises itself as `E_MODEL_INVALID`.
     """
     names = {base.__name__ for base in type(exc).__mro__}
     if "DeviceUnsupportedError" in names:
@@ -97,15 +107,15 @@ def classify_hub_error(exc: Exception) -> str:
 
 
 class DeviceUnsupportedError(Exception):
-    """La GPU pedida (device CUDA) no está entre las arch de la rueda instalada."""
+    """The requested GPU (CUDA device) is not among the installed wheel's architectures."""
 
 
-# Regla copiada de torch 2.14.1 `torch/cuda/__init__.py` (venv pineado):
-# `_extract_arch_version` (líneas 282-286), `_CompatInterval.__contains__`
-# (300-304: mismo major, minor >= start, fuera de `exclude`), `_CompatSet`
-# (314-327: pertenencia exacta) y `DEVICE_REQUIREMENT` (339-360). Se usa la
-# tabla BASE: las ruedas pineadas son CUDA 12.6/13.0 (<13.2), así que no
-# aplica `DEVICE_REQUIREMENT_POST_JETSON_SBSA_UNIFICATION` (365-371).
+# Rule copied from torch 2.14.1 `torch/cuda/__init__.py` (pinned venv):
+# `_extract_arch_version` (lines 282-286), `_CompatInterval.__contains__`
+# (300-304: same major, minor >= start, outside `exclude`), `_CompatSet`
+# (314-327: exact membership) and `DEVICE_REQUIREMENT` (339-360). The BASE
+# table is used: the pinned wheels are CUDA 12.6/13.0 (<13.2), so
+# `DEVICE_REQUIREMENT_POST_JETSON_SBSA_UNIFICATION` does not apply (365-371).
 _COMPAT_INTERVALS: Final = {
     50: (50, frozenset({53})),
     52: (52, frozenset({53})),
@@ -133,7 +143,7 @@ _COMPAT_SETS: Final = {
 
 
 def _arch_code(arch: str) -> int | None:
-    """Código CC de una arch (`sm_61`/`compute_86a` → 61/86); `None` si no parsea."""
+    """CC code of an arch (`sm_61`/`compute_86a` → 61/86); `None` if it does not parse."""
     parts = arch.split("_", maxsplit=2)
     if len(parts) < 2:
         return None
@@ -145,7 +155,7 @@ def _arch_code(arch: str) -> int | None:
 
 
 def _code_supports_device(device_code: int, code: int) -> bool:
-    """Compatibilidad de un binario `sm_<code>` con un device `<device_code>`."""
+    """Compatibility of an `sm_<code>` binary with a `<device_code>` device."""
     members = _COMPAT_SETS.get(code)
     if members is not None:
         return device_code in members
@@ -157,13 +167,13 @@ def _code_supports_device(device_code: int, code: int) -> bool:
             and device_code // 10 == start // 10
             and device_code % 10 >= start % 10
         )
-    # Código desconocido para la tabla: el fallback de torch es el intervalo
-    # abierto desde ese código (`_code_compatible_with_device`, líneas 419-421).
+    # Code unknown to the table: torch's fallback is the open interval
+    # from that code (`_code_compatible_with_device`, lines 419-421).
     return device_code // 10 == code // 10 and device_code % 10 >= code % 10
 
 
 def _cuda_arch_supported(major: int, minor: int, arch_list: object) -> bool:
-    """¿Alguna arch de la rueda compila el CC `(major, minor)`? (pura, sin torch)."""
+    """Check whether any wheel arch compiles CC `(major, minor)` (pure, no torch)."""
     device_code = major * 10 + minor
     if not isinstance(arch_list, (list, tuple)):
         return False
@@ -175,11 +185,11 @@ def _cuda_arch_supported(major: int, minor: int, arch_list: object) -> bool:
 
 
 def _hip_arch_supported(gcn_arch: str, arch_list: object) -> bool:
-    """¿La rueda HIP compila la gfx del device? (pertenencia normalizada).
+    """Check whether the HIP wheel compiles the device's gfx (normalized membership).
 
-    Ambas caras se normalizan por `split(":")[0]` en minúsculas: el device
-    reporta formas como `gfx1100:sramecc+` y el arch list entradas `gfx1100`
-    (o a la inversa). Pura, sin torch.
+    Both faces normalize by lowercase `split(":")[0]`: the device
+    reports forms like `gfx1100:sramecc+` and the arch list entries `gfx1100`
+    (or the reverse). Pure, no torch.
     """
     gfx = gcn_arch.split(":")[0].lower()
     if not gfx or not isinstance(arch_list, (list, tuple)):
@@ -188,29 +198,41 @@ def _hip_arch_supported(gcn_arch: str, arch_list: object) -> bool:
 
 
 def _precheck_cuda_device(device: str | None) -> None:
-    """Gate tipado ADR-027/028: device sin kernels en la rueda ⇒ error claro.
+    """ADR-027/028 typed gate: device with no kernels in the wheel ⇒ clear error.
 
-    Solo con `torch.cuda.is_available()` (en builds CPU `get_arch_list()` es
-    `[]` y `get_device_capability()` lanza: la guarda es obligatoria). Todo
-    atributo de torch se toca vía `getattr` con default: un fake o un build
-    sin CUDA salta la comprobación en vez de romper el gate con un
-    `AttributeError` disfrazado de fallo de carga. Con build HIP
-    (`torch.version.hip` truthy, ADR-028) la regla es otra rama: la gfx del
-    device (`gcnArchName`) debe pertenecer al `get_arch_list()` HIP — la
-    regla sm_ de CUDA daría falso bloqueo sobre ROCm.
+    A `cuda*` device with no usable CUDA build (`is_available()` false or
+    `torch.cuda` API absent) is typed `DeviceUnsupportedError`, never silence:
+    before it degraded to an opaque embedder `AssertionError`. With a build already
+    available, the remaining attributes are touched via `getattr` with default
+    (with no readable capability the rest of the precheck is skipped). With an HIP build
+    (`torch.version.hip` truthy, ADR-028) the rule is another branch: the device's
+    gfx (`gcnArchName`) must belong to the HIP `get_arch_list()` — the
+    CUDA sm_ rule would falsely block on ROCm.
     """
     if device is None or not device.startswith("cuda"):
         return
-    import torch
+    try:
+        import torch
+    except Exception as exc:  # noqa: BLE001 — with no torch there is no possible CUDA build
+        raise DeviceUnsupportedError(
+            f"device {device!r} requires a CUDA build of torch (torch import failed: "
+            f"{type(exc).__name__}); rerun with device=cpu"
+        ) from None
 
     cuda = getattr(torch, "cuda", None)
     is_available = getattr(cuda, "is_available", None)
     capability = getattr(cuda, "get_device_capability", None)
     arch_list = getattr(cuda, "get_arch_list", None)
     if not callable(is_available) or not callable(arch_list):
-        return
+        raise DeviceUnsupportedError(
+            f"device {device!r} requires a CUDA build of torch (torch.cuda unavailable "
+            "in this build); rerun with device=cpu"
+        )
     if not is_available():
-        return
+        raise DeviceUnsupportedError(
+            f"device {device!r} requested but CUDA is not available in this torch "
+            "build; rerun with device=cpu"
+        )
     index = 0
     if device.startswith("cuda:"):
         try:
@@ -222,7 +244,7 @@ def _precheck_cuda_device(device: str | None) -> None:
         if callable(current):
             try:
                 index = int(current())
-            except Exception:  # noqa: BLE001 — sin device legible se salta el precheck
+            except Exception:  # noqa: BLE001 — with no readable device the precheck is skipped
                 return
     if getattr(getattr(torch, "version", None), "hip", None):
         properties = getattr(cuda, "get_device_properties", None)
@@ -230,7 +252,7 @@ def _precheck_cuda_device(device: str | None) -> None:
             return
         try:
             gcn = getattr(properties(index), "gcnArchName", None)
-        except Exception:  # noqa: BLE001 — sin properties legibles se salta el precheck
+        except Exception:  # noqa: BLE001 — with no readable properties the precheck is skipped
             return
         if not isinstance(gcn, str) or not gcn:
             return
@@ -269,11 +291,11 @@ def _precheck_cuda_device(device: str | None) -> None:
 
 
 def _revision_rejection(revision: str | None) -> dict[str, str] | None:
-    """Payload del rechazo si `revision` no es SHA40; `None` si se acepta.
+    """Rejection payload if `revision` is not SHA40; `None` if accepted.
 
-    Guarda del borde de CLI (ADR-020 §4.5), compartida por `embed-check` y
-    `probe-custom-code`: un `--revision` no-SHA se rechaza ANTES de tocar la red.
-    `None` (revisión heredada) se acepta.
+    CLI edge guard (ADR-020 §4.5), shared by `embed-check` and
+    `probe-custom-code`: a non-SHA `--revision` is rejected BEFORE touching the network.
+    `None` (inherited revision) is accepted.
     """
     if revision is None or is_sha40(revision):
         return None
@@ -281,27 +303,51 @@ def _revision_rejection(revision: str | None) -> dict[str, str] | None:
 
 
 class EmbedCheckError(Exception):
-    """El embed-check no pudo medirse (plataforma sin `resource`, etc.)."""
+    """The embed-check could not be measured (platform without `resource`, etc.)."""
 
 
-def run_refresh() -> dict[str, int]:
-    """Un ciclo Δ sobre el vault y su `RefreshReport` como dict (costura de test).
+def run_refresh(
+    rebuild: bool = False,
+    directories: Sequence[str] | None = None,
+    latency_gate: bool = True,
+) -> dict[str, object]:
+    """One Δ cycle over the vault and its `RefreshReport` as a dict (test seam).
 
-    Import perezoso de `app` (arrastra `cocoindex`): el import del CLI y su
-    `--help` no pagan el arranque del motor. La raíz del vault sale de
-    `TEPOCHCALLI_VAULT_ROOT` si está (tests, MCP) o del cwd (el wizard lo fija
-    como cwd al invocar).
+    Lazy import of `app` (drags `cocoindex`): the CLI import and its
+    `--help` do not pay engine startup. The vault root comes from
+    `TEPOCHCALLI_VAULT_ROOT` if set (tests, MCP) or from the cwd (the wizard sets it
+    as cwd when invoking). `rebuild=True` (ADR-034, internal `--rebuild` flag)
+    is passed ONLY by the MCP fresh mismatch child: the wizard and the normal
+    Δ never pass it, and the hot MCP process never does either.
+    `directories`/`latency_gate` (beta.26 T05, `--root`/`--no-latency-gate`)
+    thread to `refresh_blocking`; defaults keep the wizard's no-argument
+    invocation byte-identical (configured roots, gate ON).
     """
     from .app import VAULT_ROOT_ENV, refresh_blocking
 
     os.environ.setdefault(VAULT_ROOT_ENV, str(Path.cwd()))
-    report = refresh_blocking()
-    return {
+    report = refresh_blocking(directories, latency_gate=latency_gate, rebuild=rebuild)
+    payload: dict[str, object] = {
         "scanned": report.scanned,
         "indexed": report.indexed,
         "skipped": report.skipped,
         "elapsed_ms": report.elapsed_ms,
+        # Additive (beta.23): the fresh-subprocess MCP rebuild needs to
+        # distinguish “held lock” from a real empty pass; the wizard parser
+        # ignores the extra key.
+        "locked": report.locked,
+        # Additive (beta.26 T05): the roots actually indexed, so the MCP
+        # normal child can return the same report shape; consumers ignore
+        # unknown keys (`locked` precedent).
+        "roots": list(report.roots),
     }
+    # Additive (beta.24): the child `files` detail (binaries/problems only,
+    # by-design semantics unchanged) so the MCP fresh rebuild can pass it
+    # through on the wire; consumers ignore unknown keys (`locked` precedent).
+    report_files = getattr(report, "files", ())
+    if report_files:
+        payload["files"] = [asdict(entry) for entry in report_files]
+    return payload
 
 
 def build_embedder_for_model(
@@ -311,18 +357,18 @@ def build_embedder_for_model(
     trust_remote_code: bool = False,
     device: str | None = None,
 ) -> SentenceTransformer:
-    """Materializa el snapshot de `model@revision` y lo carga desde el path estable.
+    """Materializes the snapshot of `model@revision` and loads it from the stable path.
 
-    Es la MISMA materialización del write path (`model_store.ensure_local_model`):
-    `<models>/<slug>@<sha>/` con `revision` pineada. El `embed-check` del wizard
-    (F6) usa esta función; el read path nunca descarga. Sin `revision`, se
-    hereda la del vault: debe venir declarada en el TOML como SHA de 40 hex.
-    `trust_remote_code` llega SOLO del flag explícito tras consentimiento Rust.
+    It is the SAME materialization as the write path (`model_store.ensure_local_model`):
+    `<models>/<slug>@<sha>/` with pinned `revision`. The wizard's `embed-check`
+    (F6) uses this function; the read path never downloads. With no `revision`, the
+    vault's is inherited: it must come declared in the TOML as a 40-hex SHA.
+    `trust_remote_code` arrives ONLY from the explicit flag after Rust consent.
     """
     from sentence_transformers import SentenceTransformer
 
-    # S2: la raíz sale de `config` (sin motor), NO de `.app` — importar `app`
-    # arrastra cocoindex + conector lancedb al arranque del gate en frío.
+    # S2: the root comes from `config` (no engine), NOT from `.app` — importing `app`
+    # drags cocoindex + lancedb connector into cold gate startup.
     from .config import load_config, resolve_vault_root
     from .model_store import ensure_local_model
 
@@ -337,10 +383,10 @@ def build_embedder_for_model(
             trust_remote_code=trust_remote_code,
         ),
     )
-    # El consentimiento por corrida gobierna la descarga y la carga; el TOML
-    # (`config.embedding.trust_remote_code`) NO autoriza descargar (ADR-020 §4.4).
-    # `device=` es el persistido (ADR-026): si la rueda instalada no soporta
-    # el device, el error de carga sube como fallo del gate — sin fallback.
+    # Per-run consent governs download and load; the TOML
+    # (`config.embedding.trust_remote_code`) does NOT authorize downloading (ADR-020 §4.4).
+    # `device=` is the persisted one (ADR-026): if the installed wheel does not support
+    # the device, the load error rises as a gate failure — no fallback.
     return SentenceTransformer(
         str(ensure_local_model(candidate, trust_remote_code=trust_remote_code)),
         trust_remote_code=trust_remote_code,
@@ -349,16 +395,16 @@ def build_embedder_for_model(
 
 
 def rss_peak_bytes() -> int:
-    """RSS pico del proceso actual, normalizado a BYTES (OM-6).
+    """Peak RSS of the current process, normalized to BYTES (OM-6).
 
-    `resource.getrusage(RUSAGE_SELF).ru_maxrss` informa kilobytes en Linux y
-    bytes en macOS: la rama de plataforma es el contrato, no un detalle.
+    `resource.getrusage(RUSAGE_SELF).ru_maxrss` reports kilobytes on Linux and
+    bytes on macOS: the platform branch is the contract, not a detail.
     """
     try:
         import resource
     except ImportError as exc:
         raise EmbedCheckError(
-            "medición de RSS no disponible en esta plataforma (se exige POSIX)"
+            "RSS measurement unavailable on this platform (POSIX required)"
         ) from exc
     peak = int(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)
     if sys.platform == "darwin":
@@ -373,16 +419,16 @@ def cmd_embed_check(
     trust_remote_code: bool = False,
     device: str | None = None,
 ) -> dict[str, object]:
-    """Ejecuta `embed-check` para `model` y devuelve el veredicto JSON.
+    """Run `embed-check` for `model` and returns the JSON verdict.
 
-    Materializa `<models>/<slug>@<revision>/` (una sola función,
-    `model_store.ensure_local_model`) y valida con la frase de control. Un
-    único seam (`classify_hub_error`) separa las causas con heurística
-    acotada: tags no-embedding (`E_MODEL_INVALID`), red/descarga
-    (`E_MODEL_DOWNLOAD_FAILED`), arquitectura sin kernels en la rueda
-    (`E_DEVICE_UNSUPPORTED`, precheck ADR-027 antes de construir) y
-    carga/dispositivo (`E_MODEL_LOAD_FAILED`, código de fallback). El
-    `detail` real se conserva (≤300 chars).
+    Materializes `<models>/<slug>@<revision>/` (a single function,
+    `model_store.ensure_local_model`) and validates with the control phrase. A
+    single seam (`classify_hub_error`) separates causes with a bounded
+    heuristic: non-embedding tags (`E_MODEL_INVALID`), network/download
+    (`E_MODEL_DOWNLOAD_FAILED`), architecture with no kernels in the wheel
+    (`E_DEVICE_UNSUPPORTED`, ADR-027 precheck before building) and
+    load/device (`E_MODEL_LOAD_FAILED`, fallback code). The real
+    `detail` is preserved (≤300 chars).
     """
     rejection = _revision_rejection(revision)
     if rejection is not None:
@@ -407,18 +453,81 @@ def cmd_embed_check(
         }
 
 
+def _probe_cause(exc: Exception) -> str:
+    """Return the closed provider-cause token (F1.5), via the flow's SINGLE table.
+
+    Corrector: `config.provider_cause_token` is the only status→token table;
+    this wrapper only adds the historical `network` fallback for the unclassified.
+    Never `str(exc)` — it may contain the key (plan §9).
+    """
+    return provider_cause_token(exc) or "network"
+
+
+def _embedding_dims(response: object) -> int:
+    """Dims of the first embedding (`data[0]` LiteLLM dict or object)."""
+    data = response.get("data") if isinstance(response, dict) else getattr(response, "data", None)
+    first = data[0]  # type: ignore[index]
+    embedding = first.get("embedding") if isinstance(first, dict) else first.embedding
+    return len(embedding)  # type: ignore[arg-type]
+
+
+def cmd_embed_probe(
+    model: str,
+    api_key: str,
+    api_version: str = "",
+    *,
+    embed_fn: Callable[..., object] | None = None,
+) -> dict[str, object]:
+    """ONE call to the installed LiteLLM op (F1.3) and a scrubbed verdict.
+
+    No base (this is the subcommand's only path): `litellm_model_and_kwargs`
+    with `api_base=None` leaves the native id as-is and only adds `api_version`
+    if the wizard passed it (today always empty; the Azure route does not go through here).
+    With no key there is no call: `auth` cause without touching the network.
+    """
+    if not api_key:
+        return {"ok": False, "cause": "auth"}
+    if embed_fn is None:
+        import litellm
+
+        embed_fn = litellm.embedding
+    from .config import litellm_model_and_kwargs
+
+    effective, kwargs = litellm_model_and_kwargs(model, None, api_version or None)
+    started = time.perf_counter()
+    try:
+        # Kwargs come from `litellm_model_and_kwargs` (built dict); the
+        # installed `litellm.embedding` signature does not accept that typed unpack.
+        # `timeout` goes explicit: the pinned `litellm.embedding` signature
+        # accepts it (own parameter, default 600) — shared constant 120 s.
+        response = embed_fn(  # type: ignore[call-overload]
+            model=effective, input="test", api_key=api_key, timeout=EMBED_TIMEOUT_SECONDS, **kwargs
+        )
+    except Exception as exc:  # noqa: BLE001 — the token travels; the message, never
+        return {"ok": False, "cause": _probe_cause(exc)}
+    try:
+        dims = _embedding_dims(response)
+    except Exception:  # noqa: BLE001 — unusable response: closed cause
+        return {"ok": False, "cause": "bad_request"}
+    return {
+        "ok": True,
+        "dims": dims,
+        "latency_ms": int((time.perf_counter() - started) * 1000),
+    }
+
+
 def _probe_hub_metadata(
     repo_id: str, revision: str
 ) -> tuple[frozenset[str], dict[str, object], list[str]]:
-    """Tag HF + `auto_map` del config.json + rutas `.py` del tree, SIN pesos.
+    """HF tag + `auto_map` of config.json + `.py` paths of the tree, WITHOUT weights.
 
-    APIs verificadas en `huggingface_hub 1.33.0`:
+    APIs verified in `huggingface_hub 1.33.0`:
     https://github.com/huggingface/huggingface_hub/blob/v1.33.0/docs/source/en/package_reference/hf_api.md
-    (`HfApi.model_info`, `HfApi.list_repo_tree`) y el guide de descarga para
-    `hf_hub_download` de UN solo fichero (`config.json`). Nunca se llama a
-    `snapshot_download` ni se importa el modelo. La descarga del manifiesto va a
-    un caché TEMPORAL fuera del vault (ADR-017: nada fuera del vault, ni en
-    `~/.cache`), y el tree se lista con `model_store.hub_tree_paths`.
+    (`HfApi.model_info`, `HfApi.list_repo_tree`) and the download guide for
+    a SINGLE `hf_hub_download` file (`config.json`). `snapshot_download` is never called
+    nor is the model imported. The manifest download goes to a
+    TEMPORARY cache outside the vault (ADR-017: nothing outside the vault, not even in
+    `~/.cache`), and the tree is listed with `model_store.hub_tree_paths`.
     """
     from huggingface_hub import HfApi, hf_hub_download
 
@@ -427,7 +536,7 @@ def _probe_hub_metadata(
     api = HfApi()
     info = api.model_info(repo_id, revision=revision)
     tags = frozenset(info.tags or ())
-    # Un único fichero de metadata, en un caché temporal: jamás los pesos.
+    # A single metadata file, in a temporary cache: never the weights.
     with tempfile.TemporaryDirectory() as hub_cache:
         config_path = hf_hub_download(
             repo_id, filename="config.json", revision=revision, cache_dir=hub_cache
@@ -439,7 +548,7 @@ def _probe_hub_metadata(
 
 
 def cmd_probe_custom_code(repo_id: str, revision: str) -> dict[str, object]:
-    """Veredicto de código remoto del repo pineado, sin descargar pesos ni importarlo."""
+    """Remote-code verdict of the pinned repo, without downloading weights nor importing it."""
     rejection = _revision_rejection(revision)
     if rejection is not None:
         return {"ok": False, "error": ERROR_MODEL_INVALID, **rejection}
@@ -452,7 +561,7 @@ def cmd_probe_custom_code(repo_id: str, revision: str) -> dict[str, object]:
             "repo": repo_id,
             "revision": revision,
         }
-    except Exception as exc:  # noqa: BLE001 — el detalle viaja por el canal canónico
+    except Exception as exc:  # noqa: BLE001 — the detail travels through the canonical channel
         return {
             "ok": False,
             "error": classify_hub_error(exc),
@@ -461,42 +570,83 @@ def cmd_probe_custom_code(repo_id: str, revision: str) -> dict[str, object]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Entrypoint: parsea el subcomando, imprime su JSON en stdout, devuelve el exit."""
+    """Entrypoint: parses the subcommand, prints its JSON to stdout, returns the exit."""
+    # Progress traces are INFO on stderr (TD-2): a bare CLI process has no
+    # handler and would drop them; the MCP parent forwards captured child
+    # stderr into its own log (beta.26 D-5). No-op when already configured.
+    logging.basicConfig(stream=sys.stderr, level=logging.INFO)
     parser = argparse.ArgumentParser(
         prog="python -m tepochcalli_flow",
-        description="CLI mínimo del flow: refresh + embed-check + probe-custom-code.",
+        description="Minimal flow CLI: refresh + embed-check + probe-custom-code + embed-probe.",
     )
     sub = parser.add_subparsers(dest="command", required=True)
-    sub.add_parser("refresh", help="indexa el vault e imprime el RefreshReport en JSON")
-    embed = sub.add_parser("embed-check", help="gate test-embed: frase de control + RSS pico")
-    embed.add_argument("--model", required=True, help="id del modelo de HuggingFace")
+    refresh_parser = sub.add_parser(
+        "refresh", help="indexes the vault and prints the RefreshReport as JSON"
+    )
+    refresh_parser.add_argument(
+        "--rebuild",
+        action="store_true",
+        help="ADR-034 internal: wipe derived artifacts and rebuild from scratch "
+        "(only the MCP model-mismatch fresh child passes this)",
+    )
+    refresh_parser.add_argument(
+        "--root",
+        action="append",
+        dest="roots",
+        default=None,
+        metavar="DIR",
+        help="index this vault-relative root instead of the configured ones "
+        "(repeatable; beta.26: the MCP normal local child passes one per root)",
+    )
+    refresh_parser.add_argument(
+        "--no-latency-gate",
+        action="store_false",
+        dest="latency_gate",
+        default=True,
+        help="skip the provider latency gate (beta.26: only the MCP add_source "
+        "route passes this; the default keeps the gate ON)",
+    )
+    embed = sub.add_parser("embed-check", help="test-embed gate: control phrase + peak RSS")
+    embed.add_argument("--model", required=True, help="HuggingFace model id")
     embed.add_argument(
         "--revision",
         default=None,
-        help="SHA de la revisión HF (40 hex; debe venir de tepochcalli.toml)",
+        help="HF revision SHA (40 hex; must come from tepochcalli.toml)",
     )
     embed.add_argument(
         "--trust-remote-code",
         action="store_true",
-        help="solo tras consentimiento informado explícito del usuario en el wizard",
+        help="only after explicit informed consent from the user in the wizard",
     )
     embed.add_argument(
         "--device",
         default=None,
-        help="device persistido a cargar (ADR-026); sin él, detección de la librería",
+        help="persisted device to load (ADR-026); without it, library detection",
     )
     probe = sub.add_parser(
-        "probe-custom-code", help="consulta tag/auto_map/.py del repo sin descargar pesos"
+        "probe-custom-code", help="queries tag/auto_map/.py of the repo without downloading weights"
     )
-    probe.add_argument("--model", required=True, help="id del modelo de HuggingFace")
-    probe.add_argument("--revision", required=True, help="SHA de 40 hex del commit")
+    probe.add_argument("--model", required=True, help="HuggingFace model id")
+    probe.add_argument("--revision", required=True, help="40-hex SHA of the commit")
+    sub.add_parser(
+        "embed-probe",
+        help="manual F1.3 probe: model/key via env (TEPOCHCALLI_PROBE_*), never argv",
+    )
     args = parser.parse_args(argv)
     payload: object
     try:
         if args.command == "refresh":
-            payload = run_refresh()
+            payload = run_refresh(
+                rebuild=args.rebuild, directories=args.roots, latency_gate=args.latency_gate
+            )
         elif args.command == "probe-custom-code":
             payload = cmd_probe_custom_code(args.model, args.revision)
+        elif args.command == "embed-probe":
+            payload = cmd_embed_probe(
+                os.environ.get("TEPOCHCALLI_PROBE_MODEL", ""),
+                os.environ.get("TEPOCHCALLI_PROBE_API_KEY", ""),
+                os.environ.get("TEPOCHCALLI_PROBE_API_VERSION", ""),
+            )
         else:
             payload = cmd_embed_check(
                 args.model,
@@ -504,7 +654,24 @@ def main(argv: list[str] | None = None) -> int:
                 trust_remote_code=args.trust_remote_code,
                 device=args.device,
             )
-    except Exception as exc:  # noqa: BLE001 — el traceback íntegro va a stderr, nunca al JSON
+    except InsufficientVramError as exc:
+        # D-4 channel (beta.26 T03): the typed line travels verbatim (str, not
+        # repr) so the parent parses the closed token + numbers from it.
+        print(f"tepochcalli_flow {args.command}: {exc}", file=sys.stderr)
+        return 1
+    except ProviderLatencyGateError as exc:
+        # D-4 channel (beta.26 T05): closed token + measured numbers only —
+        # never provider text — so the parent maps it to `E_PROVIDER_LATENCY`.
+        attempts = ",".join(str(int(attempt)) for attempt in exc.attempts_ms)
+        cause = exc.cause
+        print(
+            f"tepochcalli_flow {args.command}: E_PROVIDER_LATENCY "
+            f"latency_ms={int(exc.latency_ms)} threshold_ms={int(exc.threshold_ms)} "
+            f"attempts_ms={attempts} cause={cause}",
+            file=sys.stderr,
+        )
+        return 1
+    except Exception as exc:  # noqa: BLE001 — the full traceback goes to stderr, never to the JSON
         print(f"tepochcalli_flow {args.command}: {exc!r}", file=sys.stderr)
         return 1
     json.dump(payload, sys.stdout)

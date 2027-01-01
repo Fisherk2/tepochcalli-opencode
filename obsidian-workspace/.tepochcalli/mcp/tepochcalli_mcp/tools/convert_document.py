@@ -1,38 +1,37 @@
-"""Handler de `convert_document`: documento del vault → `.md` en disco → resumen (T9).
+"""`convert_document` handler: vault document → `.md` on disk → summary (T9).
 
-El defecto que esta tool cierra (ADR-009, diagnosis `fix01`): el MCP standalone
-devolvía el markdown **completo** en `content[0].text` y una conversión de 100
-páginas saturaba la ventana de contexto. Aquí el cuerpo NUNCA cruza el wire: se
-escribe a disco y la respuesta es el resumen de 5 claves de `summary.py`, leído
-del FICHERO escrito (OM-1). Convertir ≠ indexar (D49): el motor indexa los
-originales; para indexar se usa `index_refresh` o `add_source`.
+The defect this tool closes (ADR-009, diagnosis `fix01`): the standalone MCP
+returned the **full** markdown in `content[0].text` and a 100-page conversion
+saturated the context window. Here the body NEVER crosses the wire: it is
+written to disk and the response is the 5-key summary of `summary.py`, read
+from the WRITTEN file (OM-1). Converting ≠ indexing (D49): the engine indexes the
+originals; to index use `index_refresh` or `add_source`.
 
-Contrato y precedencia, en orden:
+Contract and precedence, in order:
 
-1. **Frontera B′** (D31) — `path` con `validate_input_path(..., expect="file")`:
-   inexistente o directorio ⇒ `VALIDATION_ERROR` ANTES de tocar markitdown
-   (D64; sin esto el motor lo volvería `INTERNAL` por una ruta mal escrita).
-   `output_path` con `validate_destination`: se valida su padre.
-2. **Catálogo** (D39) — extensión efectiva (`format` o la del fichero) fuera de
-   `formats.SUPPORTED_FORMATS` ⇒ `VALIDATION_ERROR` con la lista en `details`.
-3. **Conversión** — costura inyectada por el composition root (`tools/` no
-   importa markitdown). `formats.UnsupportedFormatError` ⇒ `VALIDATION_ERROR`;
-   cualquier otro fallo ⇒ `SOURCE_UNREACHABLE`. Markdown vacío o solo espacios
-   ⇒ `SOURCE_UNREACHABLE` con `GUIDE_OCR` («este conversor no hace OCR») y
-   **sin** escribir parciales.
-4. **Escritura** — `writer.write_atomic` (la MISMA función que `add_source`):
-   idéntico ⇒ no reescribe; distinto ⇒ `VALIDATION_ERROR` con alternativo
-   propuesto. Nunca se sobrescribe material del usuario (D66).
-5. **Resumen** — exactamente `summary.build_summary(escrito, …)`: `written_to`,
-   `source_uri`, `bytes`, `chars`, `preview` (+ `truncated`). Sin clave `ok`.
+1. **B′ boundary** (D31) — `path` with `validate_input_path(..., expect="file")`:
+   nonexistent or directory ⇒ `VALIDATION_ERROR` BEFORE touching markitdown
+   (D64; without this the engine would turn it into `INTERNAL` for a mistyped path).
+   `output_path` with `validate_destination`: its parent is validated.
+2. **Catalog** (D39) — effective extension (`format` or the file's) outside
+   `formats.SUPPORTED_FORMATS` ⇒ `VALIDATION_ERROR` with the list in `details`.
+3. **Conversion** — seam injected by the composition root (`tools/` does not
+   import markitdown). `formats.UnsupportedFormatError` ⇒ `VALIDATION_ERROR`;
+   any other failure ⇒ `SOURCE_UNREACHABLE`. Empty or whitespace-only markdown
+   ⇒ `SOURCE_UNREACHABLE` with `GUIDE_OCR` (“this converter does no OCR”) and
+   **without** writing partials.
+4. **Write** — `writer.write_atomic` (the SAME function as `add_source`):
+   identical ⇒ does not rewrite; different ⇒ `VALIDATION_ERROR` with a proposed
+   alternative. User material is never overwritten (D66).
+5. **Summary** — exactly `summary.build_summary(written, …)`: `written_to`,
+   `source_uri`, `bytes`, `chars`, `preview` (+ `truncated`). No `ok` key.
 
-`@errors.internal_guard` (G1) envuelve el handler completo: cualquier fallo no
-mapeado ⇒ `INTERNAL` canónico, con el traceback solo en el log stderr.
+`@errors.internal_guard` (G1) wraps the complete handler: any unmapped failure
+⇒ canonical `INTERNAL`, with the traceback only in the stderr log.
 """
 
 from __future__ import annotations
 
-import asyncio
 import logging
 from collections.abc import Callable
 from pathlib import Path
@@ -52,15 +51,15 @@ async def convert_document(
     vault_root: Callable[[], Path],
     convert: LocalConvert,
 ) -> dict[str, object]:
-    """Resumen de 5 claves del `.md` escrito — el cuerpo no viaja (D36).
+    """5-key summary of the written `.md` — the body does not travel (D36).
 
-    `convert` es la costura `convert_local(path, source_uri=…, extension_hint=…)`
-    del composition root, tipada con el Protocol `LocalConvert` (`_convert_tail`);
-    argumentos posicionales del contrato MCP: `path`,
-    `output_path?`, `format?`. W-06 (orden del dueño, 2026-11-03): `format`
-    fuerza el sufijo del destino y ADEMÁS actúa como pista de conversión
-    (`StreamInfo.extension`) — un fichero sin extensión + `format=".txt"`
-    se convierte. La cola (fallos tipados, vacío, escritura, resumen) vive en
+    `convert` is the `convert_local(path, source_uri=…, extension_hint=…)` seam
+    of the composition root, typed with the `LocalConvert` Protocol (`_convert_tail`);
+    positional arguments of the MCP contract: `path`,
+    `output_path?`, `format?`. W-06 (owner order, 2026-11-03): `format`
+    forces the destination suffix and ALSO acts as a conversion hint
+    (`StreamInfo.extension`) — a file with no extension + `format=".txt"`
+    converts. The tail (typed failures, empty, write, summary) lives in
     `tools/_convert_tail.py`.
     """
     root = vault_root().resolve()
@@ -75,9 +74,7 @@ async def convert_document(
     except paths.VaultPathError as exc:
         return errors.validation_error(str(exc), exc.details)
     return await write_converted(
-        run_convert=lambda: asyncio.to_thread(
-            convert, source, source_uri=path, extension_hint=hint
-        ),
+        run_convert=lambda: convert(source, source_uri=path, extension_hint=hint),
         target=target,
         source_uri=path,
         vault_root=root,
@@ -87,18 +84,18 @@ async def convert_document(
 
 
 def _destination_suffix(hint: str | None, source: Path) -> str:
-    """Extensión del DESTINO: `format` la fuerza; sin él, `.md` (D37).
+    """Extension of the DESTINATION: `format` forces it; without it, `.md` (D37).
 
-    `hint` es el `format` ya normalizado por el handler (el MISMO valor que
-    sirve de pista de conversión) — no se recalcula aquí. La validación del
-    catálogo usa la extensión EFECTIVA (`hint` o la del documento): fuera del
-    catálogo ⇒ `VaultPathError` (el borde lo mapea a `VALIDATION_ERROR` con
-    la lista).
+    `hint` is the `format` already normalized by the handler (the SAME value that
+    serves as conversion hint) — it is not recomputed here. Catalog validation
+    uses the EFFECTIVE extension (`hint` or the document's): outside the
+    catalog ⇒ `VaultPathError` (the edge maps it to `VALIDATION_ERROR` with
+    the list).
     """
     effective = hint or formats.normalize_suffix(source.suffix)
     if not formats.is_supported(effective):
         raise paths.VaultPathError(
-            f"formato no soportado: {effective or '(sin extensión)'!r}",
+            f"unsupported format: {effective or '(no extension)'!r}",
             {"formats": list(formats.SUPPORTED_FORMATS)},
         )
     return hint or ".md"

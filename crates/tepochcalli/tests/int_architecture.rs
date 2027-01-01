@@ -9,11 +9,11 @@
 //! the tier is readable from the filename, so a misfiled target fails here
 //! instead of a reviewer's memory.
 //!
-//! `application_has_no_infra_imports` (L3-1): tras el git mv de
-//! `archive.rs`/`fetch.rs` a `src/adapters/`, la capa de aplicación ya solo
-//! puede alcanzar la infra vía el módulo `adapters` — nunca `use
-//! crate::archive|fetch` (módulos que ya no existen) ni los crates de infra
-//! (`ureq`, `tar`, `zip`, `flate2`) por su cuenta.
+//! Application layer (L3-1): after the git mv of
+//! `archive.rs`/`fetch.rs` to `src/adapters/`, the application layer can now only
+//! reach infra via the `adapters` module — never `use
+//! crate::archive|fetch` (modules that no longer exist) nor the infra crates
+//! (`ureq`, `tar`, `zip`, `flate2`) on its own.
 
 use std::path::{Path, PathBuf};
 
@@ -78,20 +78,20 @@ fn has_tier_prefix(name: &str) -> bool {
 }
 
 /// Built at compile time so this file does not contain the marker it forbids.
-/// Un fichero e2e lanza un proceso con `bin()` (el helper compartido de
-/// `tests/common/helpers.rs`) o con `Command::new`.
+/// An e2e file launches a process with `bin()` (the shared helper of
+/// `tests/common/helpers.rs`) or with `Command::new`.
 ///
-/// El guard es TEXTUAL (substring por línea): no parsea Rust. Busca el marcador
-/// en cualquier línea que no sea comentario (`//`) y exige que no venga pegado
-/// a un identificador (así `..._no_bin()` no cuenta como llamada a `bin()`).
-/// Límite declarado: un alias o una macro que esconda el spawn no se detecta.
+/// The guard is TEXTUAL (substring per line): it does not parse Rust. It looks for the marker
+/// in any line that is not a comment (`//`) and requires it not glued
+/// to an identifier (thus `..._no_bin()` does not count as a `bin()` call).
+/// Declared limit: an alias or a macro hiding the spawn is not detected.
 const SPAWN_MARKERS: &[&str] = &[
     concat!("Command", "::new"),
     concat!("std::process", "::Command"),
     concat!("bin", "()"),
 ];
 
-/// `true` si `line` contiene `marker` sin ir pegado a un identificador.
+/// `true` if `line` contains `marker` not glued to an identifier.
 fn has_marker(line: &str, marker: &str) -> bool {
     let mut from = 0;
     while let Some(pos) = line[from..].find(marker) {
@@ -108,7 +108,7 @@ fn has_marker(line: &str, marker: &str) -> bool {
     false
 }
 
-/// `true` si el target lanza un proceso (marcadores, ignorando comentarios).
+/// `true` if the target launches a process (markers, ignoring comments).
 fn source_spawns(src: &str) -> bool {
     src.lines()
         .filter(|line| !line.trim_start().starts_with("//"))
@@ -172,8 +172,8 @@ fn int_tests_do_not_spawn_a_process() {
 #[test]
 fn application_has_no_infra_imports() {
     // `src/application/` depende de `domain` + `ports`: nombrar `adapters`
-    // (en `use` o inline) es una violación, salvo el composition root
-    // explícito de abajo. Los crates de infra quedan vetados por nombre.
+    // (in `use` or inline) is a violation, except for the composition root
+    // explicit below. Infra crates are vetoed by name.
     let dir = manifest_dir().join("src").join("application");
     let files = std::fs::read_dir(&dir)
         .expect("src/application must exist")
@@ -182,7 +182,7 @@ fn application_has_no_infra_imports() {
         .collect::<Vec<_>>();
     assert!(!files.is_empty(), "src/application must contain .rs files");
 
-    // Los módulos de TUI viven bajo `adapters`, no en la raíz que cita el plan.
+    // TUI modules live under `adapters`, not in the root the plan cites.
     const FORBIDDEN: &[&str] = &[
         "use crate::archive",
         "use crate::fetch",
@@ -197,10 +197,10 @@ fn application_has_no_infra_imports() {
         "use crate::adapters::ui_ratatui",
         "use crate::adapters::ui_selection",
     ];
-    // Composition root: `installer.rs` + `installer_venv.rs` (bootstrap de `uv`) y
-    // `prereqs.rs` (`find_tool_in`) son los puntos donde la aplicación construye
-    // infra a mano — decisión ya documentada. Cualquier otro fichero que nombre
-    // `crate::adapters` rompe la frontera.
+    // Composition root: `installer.rs` + `installer_venv.rs` (uv bootstrap) and
+    // `prereqs.rs` (`find_tool_in`) are the points where the application builds
+    // infra by hand — a decision already documented. Any other file naming
+    // `crate::adapters` breaks the boundary.
     const COMPOSITION_ROOT: &[&str] = &["installer.rs", "installer_venv.rs", "prereqs.rs"];
     let mut violations = Vec::new();
     for file in &files {
@@ -213,8 +213,8 @@ fn application_has_no_infra_imports() {
             if trimmed.starts_with("//") {
                 continue;
             }
-            // `contains` (no `starts_with`): caza también la forma inline
-            // `crate::adapters::x` dentro de una expresión.
+            // `contains` (not `starts_with`): also catches the inline form
+            // `crate::adapters::x` inside an expression.
             if trimmed.contains("crate::adapters") {
                 violations.push(format!(
                     "{}:{}: application reaches `adapters` directly: {}",
@@ -235,7 +235,7 @@ fn application_has_no_infra_imports() {
     }
     assert!(
         violations.is_empty(),
-        "application/ no toca adapters ni infra; solo domain + ports:\n{}",
+        "application/ touches neither adapters nor infra; only domain + ports:\n{}",
         violations.join("\n")
     );
 }
@@ -276,11 +276,11 @@ fn domain_has_no_infra_imports() {
     );
 }
 
-/// C7 / ADR-019 (Accepted 2026-12-01): la TUI `ratatui`/`crossterm` salió
-/// del manifest del wizard de consola. El guard de `use` solo mira `src/`,
-/// así que una dependencia reintroducida en silencio pasaría sin más. Parseo
-/// textual por secciones (std only): el nombre retirado no puede aparecer en
-/// `[dependencies]` ni `[dev-dependencies]`, ni siquiera como clave de tabla
+/// C7 / ADR-019 (Accepted 2026-12-01): the `ratatui`/`crossterm` TUI left
+/// the console wizard's manifest. The `use` guard only looks at `src/`,
+/// so a dependency reintroduced silently would pass unnoticed. Textual
+/// parsing by sections (std only): the retired name may not appear in
+/// `[dependencies]` nor `[dev-dependencies]`, not even as a table key
 /// `[dependencies.ratatui]`.
 #[test]
 fn el_manifest_no_reintegra_ratatui_ni_crossterm() {
@@ -293,8 +293,8 @@ fn el_manifest_no_reintegra_ratatui_ni_crossterm() {
         let trimmed = line.trim();
         if trimmed.starts_with('[') && trimmed.ends_with(']') {
             let seccion = trimmed.trim_start_matches('[').trim_end_matches(']');
-            // `[dependencies]`, `[dev-dependencies]` y sus variantes de
-            // tabla (`[dependencies.x]`) o por target (`[target.…​.dependencies]`).
+            // `[dependencies]`, `[dev-dependencies]` and their table variants
+            // (`[dependencies.x]`) or by target (`[target.…​.dependencies]`).
             en_dependencias = matches!(seccion, "dependencies" | "dev-dependencies")
                 || seccion.starts_with("dependencies.")
                 || seccion.starts_with("dev-dependencies.")
@@ -304,7 +304,7 @@ fn el_manifest_no_reintegra_ratatui_ni_crossterm() {
                 let clave = seccion.rsplit('.').next().unwrap_or(seccion);
                 if RETIRADAS.contains(&clave) {
                     violaciones.push(format!(
-                        "línea {}: dependencia retirada como tabla: {trimmed}",
+                        "line {}: retired dependency as table: {trimmed}",
                         n + 1
                     ));
                 }
@@ -319,13 +319,13 @@ fn el_manifest_no_reintegra_ratatui_ni_crossterm() {
                 .strip_prefix(nombre)
                 .is_some_and(|resto| resto.starts_with([' ', '=', '.', '\t']));
             if es_clave {
-                violaciones.push(format!("línea {}: {trimmed}", n + 1));
+                violaciones.push(format!("line {}: {trimmed}", n + 1));
             }
         }
     }
     assert!(
         violaciones.is_empty(),
-        "ratatui/crossterm siguen retirados del manifest (ADR-019/C7):\n{}",
+        "ratatui/crossterm stay retired from the manifest (ADR-019/C7):\n{}",
         violaciones.join("\n")
     );
 }

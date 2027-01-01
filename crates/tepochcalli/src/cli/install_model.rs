@@ -1,6 +1,6 @@
-//! I2/I3 (split de `install_phases.rs`, S3): descarga del snapshot con el CLI
-//! de HF (S2) + escritura de `tepochcalli.toml`. Orquestadas por
-//! `run_phases_stages`; el pin resuelto en I2 viaja a I3 con el plan.
+//! I2/I3 (split of `install_phases.rs`, S3): download snapshot with HF CLI
+//! (S2) + write `tepochcalli.toml`. Orchestrated by `run_phases_stages`; the
+//! pin resolved at I2 travels to I3 with the plan.
 
 use std::path::Path;
 
@@ -22,14 +22,15 @@ use tepochcalli::ports::{emit_log, Ui};
 use super::cancel_aware::CancelAwareProc;
 use super::install_phases::{resume_skip, stage_failed, RunFlags};
 
-/// Trabajo de descarga ya resuelto para I2: el pin que viaja a I3.
+/// Download job already resolved for I2 - the pin that travels to
+/// I3.
 struct ModelWork {
     revision: String,
 }
 
-/// I2 con el plan del buzón: resuelve el pin y descarga el snapshot con el
-/// CLI de HF (S2), o lo reutiliza si ya está materializado. `Ok(None)` =
-/// etapa sin descarga (ruta 5 o API externa).
+/// I2 with mailbox plan: Resolves the pin and downloads the snapshot with
+/// the HF CLI (S2), or reuses it if it is already materialized. `Ok(None)`
+/// = no download stage (path 5 or external API).
 fn resolve_and_download(
     proc: &dyn tepochcalli::ports::CommandRunner,
     vault: &VaultPath,
@@ -45,16 +46,17 @@ fn resolve_and_download(
         } => (model.clone(), revision.clone()),
     };
     let models_base = model_dir::resolve(vault.as_path())?;
-    // El pin explícito gana; sin él, el SHA del HEAD vía el CLI (S2).
-    // shortcut: los repos `gated` necesitan token, pero el runner hace
-    // `env_clear` y aquí no se pasa ninguno: la resolución del pin no pregunta
-    // (re-entrar con `--revision` si la API no responde).
+    // Explicit pin wins; without it, the SHA of the HEAD via the CLI (S2).
+    // shortcut: `gated` repos need a token, but the runner does `env_clear`
+    // and none is passed here: pin resolution doesn't ask (re-enter with
+    // `--revision` if the API doesn't respond).
     let revision = match preset_revision {
         Some(sha) => sha,
         None => match resolve_head_sha(proc, &model, None, Some(cancel)) {
             Ok(sha) => sha,
-            // Sin red y con el snapshot ya materializado, el pin sale del
-            // nombre del directorio (mismo `<slug>@<sha>` del flow).
+            // Without a network and with the snapshot already
+            // materialized, the pin comes from the directory name (same
+            // `<slug>@<sha>` as flow).
             Err(err) if offline => reuse_materialized_revision(&models_base, &model).ok_or(err)?,
             Err(err) => return Err(err),
         },
@@ -69,8 +71,8 @@ fn resolve_and_download(
         log_milestone(&format!("I2 model {model} already downloaded"));
         return Ok(Some(ModelWork { revision }));
     }
-    // El total sale del dry-run; sin red la barra muestra estado sin `%`
-    // (nunca un porcentaje inventado, R-offline-1).
+    // The total comes out of the dry-run; without network the bar shows
+    // status without `%` (never a made up percentage, R-offline-1).
     match dry_run_total_bytes(proc, &model, &revision, &dest, None, Some(cancel)) {
         Ok(Some(total)) => {
             emit_log(&format!("model: downloading {model} ({total} bytes)"));
@@ -108,8 +110,8 @@ fn resolve_and_download(
     Ok(Some(ModelWork { revision }))
 }
 
-/// Reutilización offline: el snapshot materializado del mismo slug ya fija
-/// el pin (`<slug>@<sha>`, la MISMA fórmula del flow, D59).
+/// Offline reuse: the materialized snapshot of the same slug already sets
+/// the pin (`<slug>@<sha>`, the SAME flow formula, D59).
 fn reuse_materialized_revision(models_base: &Path, model: &str) -> Option<String> {
     let prefix = snapshot_prefix(model);
     let mut best: Option<String> = None;
@@ -125,7 +127,8 @@ fn reuse_materialized_revision(models_base: &Path, model: &str) -> Option<String
         if !snapshot_is_materialized(&entry.path()) {
             continue;
         }
-        // Determinista ante varios snapshots: el mayor (orden lexicográfico).
+        // Deterministic before several snapshots: the largest (lexicographic
+        // order).
         if best.as_deref().is_none_or(|current| sha > current) {
             best = Some(sha.to_string());
         }
@@ -133,8 +136,8 @@ fn reuse_materialized_revision(models_base: &Path, model: &str) -> Option<String
     best
 }
 
-/// Reporte de I3 para I5: lo que la config ya dice (resume) o lo que el plan
-/// decidió (corrida fresca).
+/// Report from I3 to I5: what the config already says (summarize) or what
+/// the plan decided (fresh run).
 fn carried_report(plan: &InstallPlan) -> Phase6Report {
     match plan {
         InstallPlan::Local {
@@ -148,7 +151,12 @@ fn carried_report(plan: &InstallPlan) -> Phase6Report {
             report.vendor = *vendor;
             report
         }
-        InstallPlan::External { model, .. } => Phase6Report {
+        InstallPlan::External {
+            model,
+            api_base,
+            last_probe,
+            ..
+        } => Phase6Report {
             provider: "litellm".to_string(),
             model: Some(model.clone()),
             revision: None,
@@ -156,14 +164,16 @@ fn carried_report(plan: &InstallPlan) -> Phase6Report {
             vendor: None,
             dims: None,
             rss_peak_bytes: None,
+            api_base: api_base.clone(),
+            last_probe: *last_probe,
         },
         InstallPlan::Later => Phase6Report::configure_later(),
     }
 }
 
-/// I2: descarga del modelo con el CLI de HF (S2) u omisión (`--skip-model`
-/// / «configurar después» / API externa: sin pesos locales). Devuelve el plan
-/// con el pin resuelto (`None` = etapa saltada por `--resume`).
+/// I2: Download model with HF CLI (S2) or skip (`--skip-model` / "configure
+/// later" / External API: no local weights). Returns the plan with the pin
+/// resolved (`None` = stage skipped by `--resume`).
 pub(crate) fn run_i2(
     path: &VaultPath,
     flags: &RunFlags,
@@ -181,8 +191,9 @@ pub(crate) fn run_i2(
             take_install_plan()
         };
         let Some(ref inner) = selected else {
-            // Sin buzón no hay modelo decidido: uso, nunca degradado
-            // silencioso (equivale al `input` headless que fallaba antes).
+            // Without mailbox there is no model decided: use, never silent
+            // degradation (equivalent to the headless `input` that failed
+            // before).
             return Err(stage_failed(
                 ui,
                 path,
@@ -193,7 +204,8 @@ pub(crate) fn run_i2(
         };
         match resolve_and_download(aware, path, inner, stderr, cancel, flags.offline) {
             Ok(work) => {
-                // El pin resuelto (HEAD) viaja a I3 con el plan.
+                // The resolved pin (HEAD) travels to I3 with the
+                // plan.
                 if let (Some(work), Some(InstallPlan::Local { revision, .. })) =
                     (work, selected.as_mut())
                 {
@@ -219,8 +231,8 @@ pub(crate) fn run_i2(
     Ok(plan)
 }
 
-/// I3: escribe SOLO `tepochcalli.toml` (modelo + `device`). Devuelve el
-/// reporte que I5 consumirá (`None` = etapa saltada por `--resume`).
+/// I3: write ONLY `tepochcalli.toml` (model + `device`). Returns the
+/// report that I5 will consume (`None` = stage skipped by `--resume`).
 pub(crate) fn run_i3(
     path: &VaultPath,
     flags: &RunFlags,
@@ -231,8 +243,9 @@ pub(crate) fn run_i3(
     let skip_i3 = flags.resume && resume_skip(stderr, path, Stage::I3, "");
     let mut carried: Option<Phase6Report> = None;
     if !skip_i3 {
-        // I2 saltada (resume con snapshot) y buzón vacío: el plan sale del
-        // preámbulo re-preguntado; sin él no hay config que escribir.
+        // I2 skipped (resume with snapshot) and empty mailbox: the plan
+        // exits the re-questioned preamble; without it there is no config
+        // to write.
         let Some(selected) = plan.or_else(take_install_plan) else {
             return Err(stage_failed(
                 ui,
@@ -242,7 +255,8 @@ pub(crate) fn run_i3(
                 WizardError::UserAborted,
             ));
         };
-        // Con `--skip-model` la rama del embedder se omite: config `none`.
+        // With `--skip-model` the embedder branch is skipped: config
+        // `none`.
         let selected = if flags.skip_model {
             InstallPlan::Later
         } else {

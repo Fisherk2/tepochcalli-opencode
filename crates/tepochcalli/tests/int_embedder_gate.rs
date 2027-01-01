@@ -1,8 +1,8 @@
-//! F6: veredicto del gate antes de anunciar/Escribir (T6c, D59).
+//! F6: gate verdict before announcing/writing (T6c, D59).
 //!
-//! Dos guardas de seguridad: (a) un `ok` del gate SIN snapshot materializado
-//! no se anuncia como éxito ni deja config; (b) un gate fallado conserva la
-//! config preexistente byte a byte. Sin proceso hijo: `tempfile` real y los
+//! Two safety guards: (a) a gate `ok` with NO materialized snapshot
+//! is not announced as success nor leaves config; (b) a failed gate preserves the
+//! pre-existing config byte for byte. No child process: real `tempfile` and the
 //! fakes compartidos (`TapUi`, `RecordingProc`, `FakeHttp`, `FakeHost`).
 
 mod common;
@@ -17,10 +17,10 @@ use tepochcalli::domain::{CancelToken, WizardError};
 const MINILM: &str = "paraphrase-multilingual-MiniLM-L12-v2";
 
 fn tmp() -> tempfile::TempDir {
-    tempfile::tempdir().expect("tempdir para fixtures de F6")
+    tempfile::tempdir().expect("tempdir for F6 fixtures")
 }
 
-/// El gate corre con el intérprete del venv; sin él F6 falla antes del doble.
+/// The gate runs with the venv interpreter; without it F6 fails before the double.
 fn create_venv_python(vault: &Path) {
     let python = vault
         .join(".tepochcalli")
@@ -30,8 +30,8 @@ fn create_venv_python(vault: &Path) {
         } else {
             "bin/python"
         });
-    std::fs::create_dir_all(python.parent().expect("padre del intérprete")).expect("venv fixture");
-    std::fs::write(python, b"fake-python").expect("intérprete fixture");
+    std::fs::create_dir_all(python.parent().expect("interpreter's parent")).expect("venv fixture");
+    std::fs::write(python, b"fake-python").expect("fixture interpreter");
 }
 
 fn config_path(vault: &Path) -> std::path::PathBuf {
@@ -54,8 +54,8 @@ fn deps<'a>(
     }
 }
 
-/// AC T6(c): `ok:true` del CLI sin `<models>/<slug>@<sha>/` es fallo de fase.
-/// Ni panel «Embedding OK» ni config: el modelo no está en disco.
+/// AC T6(c): `ok:true` from the CLI with no `<models>/<slug>@<sha>/` is a stage failure.
+/// Neither an "Embedding OK" panel nor config: the model is not on disk.
 #[test]
 fn gate_ok_without_materialized_snapshot_fails_without_config() {
     let ui = TapUi::new(vec![0, 0], vec![MINILM.to_string()]);
@@ -64,30 +64,30 @@ fn gate_ok_without_materialized_snapshot_fails_without_config() {
     let http = local_http(MINILM);
     let vault = tmp();
     create_venv_python(vault.path());
-    // El gate dijo ok pero no dejó snapshot: no se materializó ningún modelo.
+    // The gate said ok but left no snapshot: no model was materialized.
 
     let err = tepochcalli::application::embedder_menu::run_phase6(
         &deps(&ui, &host, &proc, &http),
         vault.path(),
     )
-    .expect_err("un gate sin snapshot no puede cerrar F6");
+    .expect_err("a gate with no snapshot cannot close F6");
 
     assert_eq!(err, WizardError::PhaseFailed);
     assert!(
         !config_path(vault.path()).exists(),
-        "sin snapshot no se escribe media config"
+        "with no snapshot no half config is written"
     );
     assert!(
         !ui.captured()
             .iter()
             .any(|line| line.starts_with("PANEL Embedding OK")),
-        "no se anuncia un modelo que no está en disco: {:?}",
+        "a model that is not on disk is not announced: {:?}",
         ui.captured()
     );
 }
 
-/// Un fallo de F6 no puede pisar la config viva: el tmp+rename no se abre
-/// hasta que el gate y la verificación del snapshot han pasado.
+/// An F6 failure cannot overwrite the live config: tmp+rename does not open
+/// until the gate and the snapshot verification have passed.
 #[test]
 fn failed_gate_leaves_preexisting_config_byte_identical() {
     let before = b"[embedding]\nprovider = \"local\"\nmodel = \"keep-me\"\n";
@@ -105,7 +105,7 @@ fn failed_gate_leaves_preexisting_config_byte_identical() {
         &deps(&ui, &host, &proc, &http),
         vault.path(),
     )
-    .expect_err("un gate fallido debe fallar F6");
+    .expect_err("a failed gate must fail F6");
 
     assert_eq!(err, WizardError::PhaseFailed);
     let after = std::fs::read(dir.join("tepochcalli.toml")).expect("config intacta");

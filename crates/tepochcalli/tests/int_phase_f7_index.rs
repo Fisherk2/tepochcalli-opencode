@@ -2,7 +2,7 @@
 //!
 //! The harness builds the index on demand now (`index_refresh`), so the only
 //! observable job of this stage is the `{model, dims, revision}` sidecar that
-//! `resume`, rollback, `reindex` and `swap` read back. The proof that no
+//! `resume` and rollback read back. The proof that no
 //! Python runs is a real `venv/bin/python` fixture that fails if anybody
 //! executes it.
 
@@ -36,6 +36,8 @@ fn path1_report() -> Phase6Report {
         vendor: None,
         dims: Some(384),
         rss_peak_bytes: Some(650_000_000),
+        api_base: None,
+        last_probe: None,
     }
 }
 
@@ -48,6 +50,8 @@ fn path5_report() -> Phase6Report {
         vendor: None,
         dims: None,
         rss_peak_bytes: None,
+        api_base: None,
+        last_probe: None,
     }
 }
 
@@ -88,9 +92,9 @@ fn i5_never_executes_the_venv_interpreter_and_persists_the_metadata() {
         !marker_path.exists(),
         "I5 must not spawn the flow CLI (the interpreter would have failed)"
     );
-    assert!(report.build_deferred, "el índice lo construye el harness");
+    assert!(report.build_deferred, "the harness builds the index");
     assert_eq!((report.scanned, report.indexed), (0, 0));
-    assert_eq!(report.elapsed_ms, 0, "sin tiempo de indexación inventado");
+    assert_eq!(report.elapsed_ms, 0, "no invented indexing time");
     assert_eq!(
         report.model.as_deref(),
         Some("paraphrase-multilingual-MiniLM-L12-v2")
@@ -173,6 +177,8 @@ fn i5_external_provider_persists_model_with_null_dims_and_null_revision() {
         vendor: None,
         dims: None,
         rss_peak_bytes: None,
+        api_base: None,
+        last_probe: None,
     };
 
     let report: Phase7Report =

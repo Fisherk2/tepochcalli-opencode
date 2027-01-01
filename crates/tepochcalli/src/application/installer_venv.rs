@@ -1,14 +1,8 @@
-//! I4 (split de `installer.rs`, S3): bootstrap del `uv` pineado + venv + deps.
-//!
-//! El `uv` real vive en el OS state dir y el vault solo recibe un symlink en
-//! Unix (invariante de Codice, ADR-011); `models/`, `db/` y
-//! `tepochcalli.toml` nunca se tocan aquí (el deshacer total es T14).
-//! Re-exportado por `installer.rs` para conservar sus caminos públicos.
-//!
-//! shortcut: TODA falla de `std::fs` en este módulo se mapea a
-//! `WizardError::PermissionDenied` (convención T7); un `ENOSPC`/`ENOENT`
-//! llega al panel como permiso. Sube a diagnósticos por `ErrorKind` cuando
-//! T7/T15 los pida — hasta entonces la deuda está declarada aquí una vez.
+//! I4 (split of `installer.rs`, S3): pinned `uv` bootstrap + venv + deps. The
+//! current `uv` lives in the state dir and the vault only receives a Unix
+//! symlink (ADR-011); this module does not touch `models/`, `db/` or
+//! `tepochcalli.toml`. shortcut: Any failure of `std::fs` is mapped to
+//! `PermissionDenied` (T7).
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -51,7 +45,7 @@ pub fn run_venv_setup(proc: &dyn CommandRunner, vault: &Path) -> Result<Phase5Re
             &env,
             INSTALL_SYNC_TIMEOUT,
         )?;
-        // El venv es estado derivado: `--clear` hace la reinstalación idempotente.
+        // The venv is derived state: `--clear` makes reinstallation idempotent.
         run_checked(
             proc,
             program,
@@ -63,7 +57,8 @@ pub fn run_venv_setup(proc: &dyn CommandRunner, vault: &Path) -> Result<Phase5Re
         Ok(())
     })();
     if outcome.is_err() {
-        // La causa original manda: un fallo al compensar no la sustituye.
+        // The original cause rules: a failure to compensate does not
+        // replace it.
         let _ = compensate_phase5(vault);
     }
     outcome?;
@@ -72,15 +67,14 @@ pub fn run_venv_setup(proc: &dyn CommandRunner, vault: &Path) -> Result<Phase5Re
     })
 }
 
-/// Extra de torch por device persistido + vendor/CC sonda (ADR-026/027/028):
-/// `cuda`/`cuda:N` con vendor AMD → `rocm714` (la fila ROCm persiste el
-/// mismo device `cuda` vía el shim HIP; solo cambia la rueda); con
-/// vendor NVIDIA o desconocido, CC en [5.0, 7.5) → `cu126`, el resto de
-/// CUDA (CC ≥ 7.5, desconocido o < 5.0) → `cu130`; todo lo demás (`cpu`,
-/// `mps`, `auto` y los providers sin device —api/none—) → `cpu`. Forma de
-/// venv uniforme: el import-check y los imports del flow asumen torch
-/// presente siempre; el coste en disco de una rueda CPU donde no se usa es
-/// el precio aceptado.
+/// Extra torch per persisted device + vendor/CC probe (ADR-026/027/028):
+/// `cuda`/`cuda:N` with vendor AMD → `rocm714` (the ROCm row persists the
+/// same device `cuda` via the HIP shim; only the wheel changes); with vendor
+/// NVIDIA or unknown, CC in [5.0, 7.5) → `cu126`, the rest of CUDA (CC ≥
+/// 7.5, unknown or < 5.0) → `cu130`; everything else (`cpu`, `mps`, `auto`
+/// and the providers without device —api/none—) → `cpu`. Uniform venv form:
+/// import-check and flow imports assume torch is always present; The disk
+/// cost of a CPU wheel where it is not used is the accepted price.
 pub(crate) fn sync_extra(
     device: Option<&str>,
     vendor: Option<crate::ports::GpuVendor>,
@@ -102,8 +96,9 @@ pub(crate) fn sync_extra(
     }
 }
 
-/// Argv puro del sync de usuario (ADR-026): lock congelado, SIN el grupo dev
-/// (dev es del repo, no de quien recibe el vault) y con exactamente un extra.
+/// Pure argv from user sync (ADR-026): frozen lock, WITHOUT the dev group
+/// (dev is from the repo, not from whoever receives the vault) and with
+/// exactly one extra.
 fn sync_args(
     device: Option<&str>,
     vendor: Option<crate::ports::GpuVendor>,
@@ -121,7 +116,7 @@ fn sync_args(
     .collect()
 }
 
-/// Entorno del sync: venv del proyecto + copia explícita (N0/NTFS).
+/// Sync environment: project venv + explicit copy (N0/NTFS).
 fn sync_env() -> [(&'static str, &'static str); 2] {
     [UV_PROJECT_ENVIRONMENT, UV_LINK_MODE]
 }
@@ -152,7 +147,7 @@ pub fn run_deps_sync(
         run_checked(
             proc,
             interpreter,
-            &["-c", IMPORT_CHECK],
+            &["-P", "-c", IMPORT_CHECK],
             &project,
             &[],
             INSTALL_SYNC_TIMEOUT,
@@ -160,7 +155,8 @@ pub fn run_deps_sync(
         Ok(())
     })();
     if outcome.is_err() {
-        // La causa original manda: un fallo al compensar no la sustituye.
+        // The original cause rules: a failure to compensate does not
+        // replace it.
         let _ = compensate_phase5(vault);
     }
     outcome
@@ -170,11 +166,11 @@ pub(super) fn uv_binary_path(vault: &Path) -> PathBuf {
     runtime_dir(vault).join(UV_BIN_DIR).join(uv_binary_name())
 }
 
-/// Escanea los paquetes del `uv.lock` SIN parser TOML nuevo (spec: scan de
-/// `[[package]]`): por bloque, el primer `name =` y el primer `version =`.
-/// El paquete raíz del proyecto (`tepochcalli-flow`, editable) no es una
-/// descarga: se excluye. Pura para pinar con fixtures.
-fn parse_lock_packages(text: &str) -> Vec<(String, String)> {
+/// Scans `uv.lock` packages WITHOUT new TOML parser (spec: scan of
+/// `[[package]]`): per block, the first `name =` and the first `version
+/// =`. The project root package (`tepochcalli-flow`, editable) is not a
+/// download: it is excluded. Pure for pinning with fixtures.
+pub(crate) fn parse_lock_packages(text: &str) -> Vec<(String, String)> {
     fn field(segment: &str, key: &str) -> Option<String> {
         let prefix = format!("{key} = \"");
         segment
@@ -193,25 +189,29 @@ fn parse_lock_packages(text: &str) -> Vec<(String, String)> {
         .collect()
 }
 
-/// Filtra el lock universal (210 entradas con las cuatro variantes de
-/// torch, ADR-028) a la del extra elegido, reusando el mapeo `sync_extra`
-/// del sync real. Discriminación derivada del lock regenerado (2026-12-11):
-/// - torch por sufijo de versión (`+cpu`/`+cu126`/`+cu130`/`+rocm7.14`; el
-///   `2.14.1` pelón es la entrada darwin del extra cpu);
-/// - `nvidia-*-cu12` → cu126; `nvidia-*-cu13` y los `nvidia-*` pelones
-///   (ruedas cu13 sin sufijo en este lock) → cu130;
-/// - `cuda-toolkit`/`cuda-bindings` comparten nombre entre forks: manda la
-///   versión (`12.*` → cu126, `13.*` → cu130);
-/// - `rocm`, `rocm-sdk-*` (core/libraries + 25× device-gfx) y
-///   `triton-rocm` → rocm714.
+/// Filters the universal lock (210 entries with the four torch variants,
+/// ADR-028) to that of the chosen extra, reusing the `sync_extra` mapping
+/// of the current sync. Discrimination derived from the regenerated lock
+/// (2026-12-11):
+/// - torch by version suffix (`+cpu`/`+cu126`/`+cu130`/`+rocm7.14`; the
+///   bare `2.14.1` is the darwin entry of the extra cpu);
+/// - `nvidia-*-cu12` → cu126; `nvidia-*-cu13` and the `nvidia-*`
+///   bareheads (cu13 wheels without suffix in this lock) → cu130;
+/// - `cuda-toolkit`/`cuda-bindings` share name between forks: send version
+///   (`12.*` → cu126, `13.*` → cu130);
+/// - `rocm`, `rocm-sdk-*` (core/libraries + 25× device-gfx)
+///   and `triton-rocm` → rocm714.
 ///
-/// shortcut: el lock es universal/multiplataforma; la lista APROXIMA las
-/// descargas de la variante elegida (sin resolver markers por plataforma ni
-/// por SO). `triton` (3.8.0, una sola entrada que usan AMBAS ruedas CUDA) y
-/// `cuda-pathfinder` aparecen en las dos listas CUDA: aproximación declarada.
-fn filter_lock_packages(packages: &[(String, String)], extra: &str) -> Vec<(String, String)> {
-    /// Fork dueño de la entrada; `None` = compartida por todos los extras,
-    /// `Some("cuda")` = compartida solo por las dos ruedas CUDA.
+/// shortcut: the lock is universal/cross-platform; the list APPROXIMATES the
+/// downloads of the chosen variant (without resolving markers by platform or
+/// by OS). `triton` (3.8.0, single entry used by BOTH CUDA wheels) and
+/// `cuda-pathfinder` appear in both CUDA: declared approximation lists.
+pub(crate) fn filter_lock_packages(
+    packages: &[(String, String)],
+    extra: &str,
+) -> Vec<(String, String)> {
+    /// Fork entry owner; `None` = shared by all extras, `Some("cuda")` =
+    /// shared only by the two CUDA wheels.
     fn fork(name: &str, version: &str) -> Option<&'static str> {
         if name == "torch" {
             return Some(match version.rsplit_once('+').map(|(_, s)| s) {
@@ -253,28 +253,24 @@ fn filter_lock_packages(packages: &[(String, String)], extra: &str) -> Vec<(Stri
         .collect()
 }
 
-/// Paquetes a listar en V‑19 para este vault+device: lee el `uv.lock` ya
-/// publicado en el runtime y lo filtra por el extra del sync. `None` =
-/// lock ilegible o vacío ⇒ el panel cae al texto genérico histórico
-/// (nunca nombres inventados).
-fn locked_packages(
+/// Delta V‑19: released lock vs. old pre-release (Install: no old ⇒ all `NEW`); `None` = new
+/// unreadable ⇒ generic.
+fn locked_delta(
     vault: &Path,
-    device: Option<&str>,
-    vendor: Option<crate::ports::GpuVendor>,
-    cc: Option<(u8, u8)>,
-) -> Option<Vec<(String, String)>> {
+    extra: &str,
+    old_lock: Option<&str>,
+    old_extra: Option<&str>,
+) -> Option<Vec<String>> {
     let text = std::fs::read_to_string(runtime_dir(vault).join("uv.lock")).ok()?;
-    let packages =
-        filter_lock_packages(&parse_lock_packages(&text), sync_extra(device, vendor, cc));
-    (!packages.is_empty()).then_some(packages)
+    super::deps_delta::deps_delta(old_lock, old_extra, &text, extra)
 }
 
-/// Secuencia obligatoria de una gate dentro de la barra (F9): suspender
-/// sostenido (target oculto + watcher en pausa) → clear → panel Screen →
-/// select → al salir, clear de nuevo y repintado de la cabecera de la
-/// operación → reanudar. Durante la gate no se dibuja barra ni logs; al
-/// volver, la pantalla es cabecera + barra, sin restos de la gate. Sin
-/// salida viva (sin barra) todo se degrada a panel+select directos.
+/// Mandatory sequence of a gate inside the bar (F9): sustained suspend
+/// (target hidden + watcher paused) → clear → Screen panel → select → on
+/// exit, clear again and repaint of the operation header → resume.
+/// During the gate, no bar or logs are drawn; When you return, the
+/// screen is header + bar, without remains of the gate. Without live
+/// output (no bar) everything degrades to direct panel+select.
 fn gate_select(
     ui: &dyn Ui,
     text: &str,
@@ -297,19 +293,18 @@ fn gate_select(
     picked
 }
 
-/// V‑19 (I4 y U4): la puerta de dependencias es un solo texto y un solo
-/// contrato. `Ok(true)` = aceptada; `Ok(false)` = rechazada (el caller decide
-/// su diagnóstico); `Err` = el prompt falló (Esc/IO). Una pantalla Screen
-/// con bloque común, una pregunta: I4 y U4 ya no pueden divergir. Con lista:
-/// TODAS las dependencias del lock (filtradas por variante) ANTES del
-/// consentimiento; sin lock legible, el texto genérico de siempre.
+/// V‑19 (I4 and U4): single text and contract (`Ok(true)` accepted,
+/// `false` rejected, `Err` prompt failed). With delta: only old→new
+/// changes (beta.22, Fix 1) before consent; without lock readable,
+/// generic.
 pub fn confirm_dependencies(
     ui: &dyn Ui,
     view: &HomeView,
-    packages: Option<&[(String, String)]>,
+    delta: Option<&[String]>,
     extra: &str,
+    flip: Option<(&str, &str)>,
 ) -> Result<bool, WizardError> {
-    let screen = crate::adapters::ui_wizard::v19_screen(view, packages, extra);
+    let screen = crate::adapters::ui_wizard::v19_screen(view, delta, extra, flip);
     let picked = gate_select(
         ui,
         &screen.render(),
@@ -320,13 +315,10 @@ pub fn confirm_dependencies(
     Ok(picked == 0)
 }
 
-/// V‑19 completa (I4 + U4): pregunta compartida, aceptación implícita sin TTY
-/// y rechazo tipado. `command` nombra el flujo («install»/«update») y `stage`
-/// el hito («I4»/«U4») del log. Aviso y rechazo salen por `ui.panel` en ambos
-/// caminos (en I4 el aviso era stderr): un solo canal y una sola decisión.
-/// La lista sale del `uv.lock` del vault, filtrada por el `device` persistido
-/// (el mismo que usará el sync); sin TTY se anuncia solo el conteo.
-#[allow(clippy::too_many_arguments)] // I4/U4 comparten puerta; bundle nuevo por dos callers no compensa
+/// V‑19 full (I4 + U4): returns the delta for U5; `old_*` is the pre-publish capture (`None` in
+/// Install ⇒ all `NEW`). With skip and empty delta, without screen or question.
+#[allow(clippy::too_many_arguments)] // I4/U4 share door; new bundle for two callers does not
+                                     // compensate
 pub fn v19_gate(
     ui: &dyn Ui,
     non_interactive: bool,
@@ -336,30 +328,43 @@ pub fn v19_gate(
     device: Option<&str>,
     vendor: Option<crate::ports::GpuVendor>,
     cc: Option<(u8, u8)>,
+    flip: Option<(&str, &str)>,
     view: &HomeView,
-) -> Result<(), WizardError> {
+    old_lock: Option<&str>,
+    old_extra: Option<&str>,
+    skip_if_unchanged: bool,
+) -> Result<Option<Vec<String>>, WizardError> {
     let extra = sync_extra(device, vendor, cc);
-    let packages = locked_packages(vault, device, vendor, cc);
+    let delta = locked_delta(vault, extra, old_lock, old_extra);
+    if skip_if_unchanged && delta.as_ref().is_some_and(Vec::is_empty) {
+        return Ok(delta);
+    }
     if non_interactive {
-        let count = packages
+        let count = delta
             .as_ref()
-            .map(|packages| format!(" ({} locked packages)", packages.len()))
+            .map(|delta| format!(" ({} dependency changes)", delta.len()))
             .unwrap_or_default();
+        let change = flip.map_or_else(String::new, |(from, to)| {
+            format!(
+                "; extra change `{from} → {to}`: the environment is reinstalled \
+                 (large download)"
+            )
+        });
         ui.panel(
             "Dependencies",
             &format!(
                 "warning: {command}: dependency gate (V-19) accepted implicitly \
-                 (--non-interactive){count}"
+                 (--non-interactive){count}{change}"
             ),
         );
         super::failure::log_milestone(&format!(
-            "{stage} V-19 accepted implicitly (--non-interactive)"
+            "{stage} V-19 accepted implicitly (--non-interactive){change}"
         ));
-        return Ok(());
+        return Ok(delta);
     }
-    if confirm_dependencies(ui, view, packages.as_deref(), extra)? {
+    if confirm_dependencies(ui, view, delta.as_deref(), extra, flip)? {
         super::failure::log_milestone(&format!("{stage} V-19 accepted"));
-        Ok(())
+        Ok(delta)
     } else {
         ui.panel(
             "Dependencies",
@@ -369,14 +374,15 @@ pub fn v19_gate(
     }
 }
 
-/// V‑20: puerta OPT-IN del gate `embed-check` (Install I5 y Change C2-post).
-/// Default = `Saltar` (índice 0): omitir el gate NO es un fallo — el caller
-/// sigue con el reporte sin evidencia (dims `None`). `Ok(true)` = el usuario
-/// pidió ejecutar las pruebas. Sin TTY: omitido siempre, con el hito exacto
-/// `gate omitted: non-interactive` en el log. Esc ⇒ `Err(UserAborted)`: el
-/// lifecycle de la operación lo convierte en rollback (nunca en skip).
-/// La duración anunciada sale del presupuesto real del gate
-/// (`gate_timeout()`, 1800 s por defecto = 30 min), nunca de un literal.
+/// V‑20: OPT-IN gate of the `embed-check` gate (Install I5 and Change
+/// C2-post). Default = `Skip` (index 0): skipping the gate is NOT a failure
+/// — the caller continues with the report without evidence (dims `None`).
+/// `Ok(true)` = the user requested to run the tests. No TTY: always omitted,
+/// with the exact milestone `gate omitted: non-interactive` in the log. Esc
+/// ⇒ `Err(UserAborted)`: the lifecycle of the operation turns it into a
+/// rollback (never a skip). The announced duration comes from the current
+/// budget of the gate (`gate_timeout()`, 1800 s by default = 30 min), never
+/// from a literal.
 pub fn v20_gate(
     ui: &dyn Ui,
     non_interactive: bool,
@@ -404,18 +410,19 @@ pub fn v20_gate(
     Ok(run)
 }
 
-/// ¿El device persistido admite el reintento CPU del gate (ADR-027 §6)?
-/// Solo `cuda`/`cuda:N`: con `cpu` un segundo intento idéntico no cambia
-/// nada, y api/none ni llegan al gate. Decisión pura, sin UI.
+/// Does the persisted device support gate CPU retry (ADR-027 §6)? Only
+/// `cuda`/`cuda:N`: with `cpu` a second identical attempt does not
+/// change anything, and api/none does not even reach the gate. Pure
+/// decision, no UI.
 #[must_use]
 pub fn should_offer_cpu_retry(device: Option<&str>) -> bool {
     matches!(device, Some(d) if d == "cuda" || d.starts_with("cuda:"))
 }
 
-/// Reintento del gate en CPU tras un fallo en GPU (Install, ADR-027 §6):
-/// pregunta explícita con la causa del gate; default = reintentar (0).
-/// `Ok(true)` = reintentar; `Ok(false)` u `Err` (Esc) = abortar — el caller
-/// restaura el error ORIGINAL del gate en ambos casos (nunca el aborto).
+/// Retry of the gate on the CPU after a failure on the GPU (Install,
+/// ADR-027 §6): explicit question with the cause of the gate; default =
+/// retry (0). `Ok(true)` = retry; `Ok(false)` or `Err` (Esc) = abort — the
+/// caller restores the ORIGINAL gate error in both cases (never the abort).
 pub fn offer_cpu_retry(ui: &dyn Ui, cause: &str) -> Result<bool, WizardError> {
     let text = format!(
         "The embedder gate failed on the GPU.\nCause: {cause}\n\n\
@@ -504,9 +511,9 @@ fn set_executable(_path: &Path) -> Result<(), WizardError> {
 
 /// Run `program` with explicit argv + cwd + env; any non-zero status is a
 /// compensated phase failure (exit codes, never text, cross the boundary).
-/// Plazo de los spawns de I4 (L3-6): `uv python install` / `venv` /
-/// `sync --frozen` son red + despaquete; 600 s los guarda de colgados
-/// (kill typed `PhaseFailed`, un instalación que no deja de colgar).
+/// I4 spawns term (L3-6): `uv python install` / `venv` / `sync --frozen`
+/// are network + unpack; 600 s saves them from hanging (kill typed
+/// `PhaseFailed`, an installation that does not stop hanging).
 const INSTALL_SYNC_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(600);
 
 fn run_checked(
@@ -686,12 +693,12 @@ pub fn compensate_phase4(vault: &Path) {
     let _ = std::fs::remove_dir_all(runtime_dir(vault).join(UV_BIN_DIR));
 }
 
-/// I4 compensation (ex-I4): remove `venv/` only. `bin/` stays; `models/`,
-/// `db/` and `tepochcalli.toml` are never touched; missing dirs are a no-op. The failure is
-/// returned so the caller never reports a half-removed venv as success.
+/// I4 compensation (ex-I4): remove `venv/` only. `bin/` stays; `models/`, `db/` and
+/// `tepochcalli.toml` are never touched; missing dirs are a no-op. The failure is returned
+/// so the caller never reports a half-removed venv as success.
 pub fn compensate_phase5(vault: &Path) -> Result<(), WizardError> {
     let venv = runtime_dir(vault).join(VENV_DIR_NAME);
-    // Token fresco: la compensación corre tras el disparo de cancelación.
+    // Fresh token: compensation runs after the cancellation trigger.
     #[cfg(unix)]
     let cancel = CancelToken::new();
     #[cfg(unix)]
@@ -714,11 +721,11 @@ mod tests {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Arc;
 
-    /// Vista mínima para las pantallas-gate (bloque común real).
+    /// Minimal view for the gate screens (real common block).
     fn gate_view() -> HomeView {
         HomeView {
             spec: menu_spec(InstalledState::NotInstalled),
-            wizard: "0.1.0-beta.16".to_string(),
+            wizard: "0.1.0".to_string(),
             installed: None,
             embedder: EmbedderPresence::None,
             embedder_detail: "not configured".to_string(),
@@ -726,9 +733,9 @@ mod tests {
         }
     }
 
-    /// Ui que captura la puerta V-19 y contesta con `answer` (0 = Yes).
-    /// Con `probe` registra el estado de suspensión de la salida viva en
-    /// el momento de cada `panel`/`select` (F9).
+    /// Ui capturing the V-19 gate and answering with `answer` (0 = Yes).
+    /// With `probe` it records the live output's suspension state at
+    /// the moment of each `panel`/`select` (F9).
     struct Capture {
         panel: RefCell<Option<(String, String)>>,
         select: RefCell<Option<(String, Vec<String>, usize)>>,
@@ -761,8 +768,8 @@ mod tests {
         }
     }
 
-    /// Salida viva de prueba para las gates: solo registra suspensión y
-    /// repintados de cabecera.
+    /// Test live output for the gates: it only records suspension and
+    /// header repaints.
     #[derive(Default)]
     struct SuspendSink {
         suspended: Arc<AtomicBool>,
@@ -778,13 +785,13 @@ mod tests {
             self.suspended.store(suspended, Ordering::SeqCst);
             self.events
                 .lock()
-                .expect("eventos")
+                .expect("events")
                 .push(format!("suspend:{suspended}"));
         }
         fn repaint_header(&self) {
             self.events
                 .lock()
-                .expect("eventos")
+                .expect("events")
                 .push("repaint".to_string());
         }
     }
@@ -826,10 +833,10 @@ mod tests {
         }
     }
 
-    /// ADR-026/027/028: matriz device+vendor+CC→extra del sync de usuario,
-    /// siempre con `--no-dev` (el grupo dev no viaja al venv del usuario).
-    /// AMD manda sobre el CC (device `cuda` compartido vía HIP); NVIDIA o
-    /// desconocido: CC <7.5 (y ≥5.0) → cu126, resto de CUDA → cu130.
+    /// ADR-026/027/028: device+vendor+CC→extra matrix of the user sync,
+    /// always with `--no-dev` (the dev group does not travel to the user's venv).
+    /// AMD rules over the CC (shared `cuda` device via HIP); NVIDIA or
+    /// unknown: CC <7.5 (and ≥5.0) → cu126, rest of CUDA → cu130.
     #[test]
     fn sync_args_map_the_persisted_device_to_one_torch_extra() {
         use crate::ports::GpuVendor;
@@ -842,14 +849,14 @@ mod tests {
             (Some("cuda"), None, Some((5, 0)), "cu126"),
             (Some("cuda"), None, Some((7, 5)), "cu130"),
             (Some("cuda"), None, Some((12, 0)), "cu130"),
-            (Some("cuda"), None, Some((4, 0)), "cu130"), // ninguna rueda lo compila: gate tipado
+            (Some("cuda"), None, Some((4, 0)), "cu130"), // no wheel compiles it: typed gate
             (Some("cpu"), None, Some((6, 1)), "cpu"),
-            (None, None, None, "cpu"), // api/none: forma de venv uniforme (ver sync_extra)
+            (None, None, None, "cpu"), // api/none: uniform venv shape (see sync_extra)
             (Some("mps"), None, None, "cpu"),
             (Some("auto"), None, None, "cpu"),
             (Some("cuda"), Some(GpuVendor::Amd), None, "rocm714"),
             (Some("cuda:1"), Some(GpuVendor::Amd), None, "rocm714"),
-            // El vendor AMD gana al CC: en un host AMD no hay CC NVIDIA que valga.
+            // The AMD vendor beats the CC: on an AMD host no NVIDIA CC counts.
             (Some("cuda"), Some(GpuVendor::Amd), Some((8, 6)), "rocm714"),
             (Some("cuda"), Some(GpuVendor::Nvidia), Some((6, 1)), "cu126"),
             (Some("cpu"), Some(GpuVendor::Amd), None, "cpu"),
@@ -863,27 +870,26 @@ mod tests {
             assert_eq!(
                 sync_args(device, vendor, cc),
                 ["sync", "--frozen", "--no-dev", "--extra", extra],
-                "device {device:?} vendor {vendor:?} cc {cc:?} ⇒ un solo extra, sin dev"
+                "device {device:?} vendor {vendor:?} cc {cc:?} ⇒ a single extra, no dev"
             );
         }
         assert!(
             sync_env().contains(&("UV_LINK_MODE", "copy")),
-            "N0: copia explícita, sin fallback de hardlink entre filesystems"
+            "N0: explicit copy, no hardlink fallback between filesystems"
         );
         assert!(sync_env().contains(&("UV_PROJECT_ENVIRONMENT", "venv")));
     }
 
-    /// V-19 (I4 = U4): un único panel y una única pregunta. El caller decide
-    /// el diagnóstico del «No», pero el texto no puede volver a divergir.
+    /// V-19 (I4 = U4): a single panel/question; the text cannot diverge.
     #[test]
     fn v19_panel_and_prompt_are_one_shared_text() {
         let accept = Capture::default();
         assert_eq!(
-            confirm_dependencies(&accept, &gate_view(), None, "cpu"),
+            confirm_dependencies(&accept, &gate_view(), None, "cpu", None),
             Ok(true)
         );
-        let (title, body) = accept.panel.borrow().clone().expect("panel V-19");
-        // screen_panel: título vacío; el marco va dentro del render.
+        let (title, body) = accept.panel.borrow().clone().expect("V-19 panel");
+        // screen_panel: empty title; the frame goes inside the render.
         assert_eq!(title, "");
         assert!(body.contains("⎡ 📦 Dependencies 📦 ⎦"), "got:\n{body}");
         assert!(
@@ -895,31 +901,31 @@ mod tests {
             body.contains("Nothing is installed on your host."),
             "got:\n{body}"
         );
-        let (prompt, options, default) = accept.select.borrow().clone().expect("prompt V-19");
+        let (prompt, options, default) = accept.select.borrow().clone().expect("V-19 prompt");
         assert_eq!(prompt, "Do you accept installing these dependencies?");
         assert_eq!(options, vec!["Yes".to_string(), "No".to_string()]);
-        assert_eq!(default, 0, "«Yes» preseleccionado");
+        assert_eq!(default, 0, "'Yes' preselected");
 
         let reject = Capture {
             answer: 1,
             ..Capture::default()
         };
         assert_eq!(
-            confirm_dependencies(&reject, &gate_view(), None, "cpu"),
+            confirm_dependencies(&reject, &gate_view(), None, "cpu", None),
             Ok(false),
-            "«No» = rechazo"
+            "'No' = rejection"
         );
     }
 
-    /// Lock universal (cantidad real 210 con las cuatro variantes de torch,
-    /// ADR-028): el scan salta el raíz editable y el filtro deja UNA variante
-    /// de torch segun el extra, con su subarbol (cu12/cu13/rocm por nombre o
-    /// por version donde el nombre colisiona, p.ej. `cuda-toolkit`).
+    /// Universal lock (real count 210 with the four torch variants,
+    /// ADR-028): the scan skips the editable root and the filter leaves ONE variant
+    /// of torch per extra, with its subtree (cu12/cu13/rocm by name or
+    /// by version where the name collides, e.g. `cuda-toolkit`).
     #[test]
     fn parse_y_filtro_del_lock_dejan_solo_la_variante_elegida() {
         let lock = "version = 1\n\n[[package]]\nname = \"tepochcalli-flow\"\nversion = \"0.1.0b11\"\nsource = { editable = \".\" }\n\n[[package]]\nname = \"torch\"\nversion = \"2.14.1+cpu\"\nsource = { registry = \"https://download.pytorch.org/whl/cpu\" }\n\n[[package]]\nname = \"torch\"\nversion = \"2.14.1+cu126\"\nsource = { registry = \"https://download.pytorch.org/whl/cu126\" }\n\n[[package]]\nname = \"torch\"\nversion = \"2.14.1+cu130\"\nsource = { registry = \"https://download.pytorch.org/whl/cu130\" }\n\n[[package]]\nname = \"torch\"\nversion = \"2.14.1+rocm7.14\"\nsource = { registry = \"https://download.pytorch.org/whl/rocm7.14\" }\n\n[[package]]\nname = \"nvidia-cublas\"\nversion = \"13.1.0.3\"\n\n[[package]]\nname = \"nvidia-cublas-cu12\"\nversion = \"12.6.4.1\"\n\n[[package]]\nname = \"nvidia-cudnn-cu13\"\nversion = \"9.24.0.43\"\n\n[[package]]\nname = \"triton\"\nversion = \"3.8.0\"\n\n[[package]]\nname = \"cuda-toolkit\"\nversion = \"12.6.3\"\n\n[[package]]\nname = \"cuda-toolkit\"\nversion = \"13.0.3.0\"\n\n[[package]]\nname = \"cuda-bindings\"\nversion = \"12.9.11\"\n\n[[package]]\nname = \"cuda-bindings\"\nversion = \"13.5.1\"\n\n[[package]]\nname = \"rocm\"\nversion = \"7.14.1\"\n\n[[package]]\nname = \"rocm-sdk-core\"\nversion = \"7.14.1\"\n\n[[package]]\nname = \"rocm-sdk-device-gfx1100\"\nversion = \"7.14.1\"\n\n[[package]]\nname = \"rocm-sdk-libraries\"\nversion = \"7.14.1\"\n\n[[package]]\nname = \"triton-rocm\"\nversion = \"3.8.0\"\n\n[[package]]\nname = \"tqdm\"\nversion = \"4.67.1\"\ndependencies = [\n    { name = \"colorama\", marker = \"sys_platform == 'win32'\" },\n]\n";
         let parsed = parse_lock_packages(lock);
-        assert_eq!(parsed.len(), 18, "sin raíz editable: {parsed:?}");
+        assert_eq!(parsed.len(), 18, "with no editable root: {parsed:?}");
         assert!(
             !parsed.iter().any(|(name, _)| name == "tepochcalli-flow"),
             "{parsed:?}"
@@ -934,7 +940,7 @@ mod tests {
             !cpu.iter().any(|(_, version)| version.ends_with("+cu130")
                 || version.ends_with("+cu126")
                 || version.ends_with("+rocm7.14")),
-            "cpu jamás lista ninguna variante GPU: {cpu:?}"
+            "cpu never lists any GPU variant: {cpu:?}"
         );
         assert!(
             !cpu.iter().any(|(name, _)| name.starts_with("nvidia-")
@@ -943,7 +949,7 @@ mod tests {
                 || name == "rocm"
                 || name.starts_with("rocm-sdk-")
                 || name.starts_with("cuda-")),
-            "cpu jamás lista subárboles GPU (CUDA ni ROCm): {cpu:?}"
+            "cpu never lists GPU subtrees (neither CUDA nor ROCm): {cpu:?}"
         );
 
         let cu = filter_lock_packages(&parsed, "cu130");
@@ -953,19 +959,19 @@ mod tests {
         );
         assert!(
             !cu.iter().any(|(_, version)| version.ends_with("+cpu")),
-            "cu130 jamás lista la variante CPU: {cu:?}"
+            "cu130 never lists the CPU variant: {cu:?}"
         );
         assert!(
             !cu.iter().any(|(_, version)| version.ends_with("+cu126")),
-            "cu130 jamás lista la variante cu126: {cu:?}"
+            "cu130 never lists the cu126 variant: {cu:?}"
         );
         assert!(
             cu.iter().any(|(name, _)| name == "nvidia-cublas"),
-            "cu130 sí lista su subárbol: {cu:?}"
+            "cu130 does list its subtree: {cu:?}"
         );
 
-        // ADR-027: el fork cu126 lleva su torch y su subárbol cu12, y ningún
-        // resto de las otras dos variantes.
+        // ADR-027: the cu126 fork carries its torch and its cu12 subtree, and no
+        // residue of the other two variants.
         let cu126 = filter_lock_packages(&parsed, "cu126");
         assert!(
             cu126.contains(&("torch".into(), "2.14.1+cu126".into())),
@@ -975,11 +981,11 @@ mod tests {
             !cu126
                 .iter()
                 .any(|(_, version)| version.ends_with("+cpu") || version.ends_with("+cu130")),
-            "cu126 jamás lista torch cpu/cu130: {cu126:?}"
+            "cu126 never lists cpu/cu130 torch: {cu126:?}"
         );
         assert!(
             cu126.contains(&("nvidia-cublas-cu12".into(), "12.6.4.1".into())),
-            "cu126 sí lista su subárbol por nombre: {cu126:?}"
+            "cu126 does list its subtree by name: {cu126:?}"
         );
         assert!(
             cu126.contains(&("cuda-toolkit".into(), "12.6.3".into()))
@@ -988,21 +994,21 @@ mod tests {
                     (name == "cuda-toolkit" && version.starts_with("13."))
                         || (name == "cuda-bindings" && version.starts_with("13."))
                 }),
-            "cu126 discrimina cuda-toolkit/bindings por versión: {cu126:?}"
+            "cu126 discriminates cuda-toolkit/bindings by version: {cu126:?}"
         );
         assert!(
             !cu126.iter().any(|(name, _)| name == "nvidia-cublas"
                 || name == "nvidia-cudnn-cu13"
                 || name.ends_with("-cu13")),
-            "cu126 jamás lista el subárbol cu13: {cu126:?}"
+            "cu126 never lists the cu13 subtree: {cu126:?}"
         );
         assert!(
             cu126.iter().any(|(name, _)| name == "triton"),
-            "triton (entrada única compartida) va en ambas listas CUDA: {cu126:?}"
+            "triton (single shared entry) goes in both CUDA lists: {cu126:?}"
         );
 
-        // ADR-028: el fork rocm714 lleva su torch y su subárbol rocm-sdk,
-        // y ningún resto de los otros tres forks (ni el triton CUDA pelón).
+        // ADR-028: the rocm714 fork carries its torch and its rocm-sdk subtree,
+        // and no residue of the other three forks (not even the bare CUDA triton).
         let rocm = filter_lock_packages(&parsed, "rocm714");
         assert!(
             rocm.contains(&("torch".into(), "2.14.1+rocm7.14".into())),
@@ -1012,57 +1018,60 @@ mod tests {
             !rocm.iter().any(|(_, version)| version.ends_with("+cpu")
                 || version.ends_with("+cu126")
                 || version.ends_with("+cu130")),
-            "rocm714 jamás lista torch de otro fork: {rocm:?}"
+            "rocm714 never lists another fork's torch: {rocm:?}"
         );
         assert!(
             rocm.contains(&("rocm-sdk-device-gfx1100".into(), "7.14.1".into()))
                 && rocm.contains(&("rocm-sdk-core".into(), "7.14.1".into()))
                 && rocm.contains(&("triton-rocm".into(), "3.8.0".into())),
-            "rocm714 sí lista su subárbol: {rocm:?}"
+            "rocm714 does list its subtree: {rocm:?}"
         );
         assert!(
             !rocm.iter().any(|(name, _)| name.starts_with("nvidia-")
                 || name == "triton"
                 || name.starts_with("cuda-")),
-            "rocm714 jamás lista subárboles CUDA (triton pelón incluido): {rocm:?}"
+            "rocm714 never lists CUDA subtrees (bare triton included): {rocm:?}"
         );
         assert!(
             !cu.iter().any(|(_, version)| version.ends_with("+rocm7.14"))
                 && !cu126
                     .iter()
                     .any(|(_, version)| version.ends_with("+rocm7.14")),
-            "las listas CUDA jamás listan torch ROCm"
+            "the CUDA lists never list ROCm torch"
         );
     }
 
-    /// V‑19 con lista: el panel enumera TODAS las dependencias (ya filtradas
-    /// por el caller) ANTES de la pregunta de consentimiento.
+    /// V‑19 with a delta: the panel enumerates only the already-formatted changes
+    /// (beta.22, Fix 1) BEFORE the consent question.
     #[test]
-    fn v19_con_lista_enumera_dependencias_antes_del_si() {
-        let packages = vec![
-            ("torch".to_string(), "2.14.1+cpu".to_string()),
-            ("tqdm".to_string(), "4.67.1".to_string()),
+    fn v19_con_delta_enumera_cambios_antes_del_si() {
+        let delta = vec![
+            "torch 2.14.1+cpu -> 2.15.0+cpu".to_string(),
+            "tqdm -> NEW".to_string(),
         ];
         let accept = Capture::default();
         assert_eq!(
-            confirm_dependencies(&accept, &gate_view(), Some(&packages), "cpu"),
+            confirm_dependencies(&accept, &gate_view(), Some(&delta), "cpu", None),
             Ok(true)
         );
-        let (_, body) = accept.panel.borrow().clone().expect("panel V-19");
+        let (_, body) = accept.panel.borrow().clone().expect("V-19 panel");
         assert!(
             body.contains("Dependencies that will be downloaded: (2)"),
             "{body}"
         );
-        assert!(body.contains(" - torch 2.14.1+cpu\n"), "{body}");
-        assert!(body.contains(" - tqdm 4.67.1\n"), "{body}");
+        assert!(
+            body.contains(" - torch 2.14.1+cpu -> 2.15.0+cpu\n"),
+            "{body}"
+        );
+        assert!(body.contains(" - tqdm -> NEW\n"), "{body}");
         assert!(
             body.contains("Nothing is installed on your host."),
             "{body}"
         );
     }
 
-    /// V‑20: default Saltar (índice 0), Probar en 1, Esc aborta tipado y sin
-    /// TTY se omite SIN preguntar (ninguna respuesta scripteada consumida).
+    /// V‑20: default Skip (index 0), Test on 1, Esc aborts in a typed way and without
+    /// TTY it is skipped WITHOUT asking (no scripted answer consumed).
     #[test]
     fn v20_por_defecto_salta_y_sin_tty_omite_sin_preguntar() {
         let view = gate_view();
@@ -1074,7 +1083,7 @@ mod tests {
             "fila 0 = Saltar"
         );
         let (title, body) = skip.panel.borrow().clone().expect("panel V-20");
-        assert_eq!(title, "", "screen_panel sin envoltura ==: {title:?}");
+        assert_eq!(title, "", "screen_panel with no == wrapper: {title:?}");
         assert!(
             body.contains("⎡ 🧪 Test Model Embedder 🧪 ⎦"),
             "got:\n{body}"
@@ -1089,7 +1098,7 @@ mod tests {
             options,
             vec!["Skip".to_string(), "Test embedded model".to_string()]
         );
-        assert_eq!(default, 0, "«Saltar» preseleccionado (opt-in)");
+        assert_eq!(default, 0, "'Skip' preselected (opt-in)");
         assert!(
             prompt.contains("Do you want to run these tests?"),
             "got:\n{prompt}"
@@ -1108,20 +1117,20 @@ mod tests {
         assert_eq!(
             v20_gate(&esc, false, "I5", &view, "m"),
             Err(WizardError::UserAborted),
-            "Esc propaga el aborto (rollback del lifecycle, nunca skip)"
+            "Esc propagates the abort (lifecycle rollback, never skip)"
         );
 
         let headless = Capture::default();
         assert_eq!(v20_gate(&headless, true, "I5", &view, "m"), Ok(false));
         assert!(
             headless.select.borrow().is_none(),
-            "sin TTY no se pregunta jamás"
+            "with no TTY it is never asked"
         );
     }
 
-    /// ADR-027 §6: el reintento CPU solo se ofrece con device CUDA, y el
-    /// prompt declara causa + «sin re-descargar» con reintentar por defecto.
-    /// Esc propaga el aborto (el caller restaura el error original del gate).
+    /// ADR-027 §6: the CPU retry is only offered with a CUDA device, and the
+    /// prompt declares cause + "without re-downloading" with retry by default.
+    /// Esc propagates the abort (the caller restores the gate's original error).
     #[test]
     fn cpu_retry_prompt_only_for_cuda_and_defaults_to_retry() {
         assert!(should_offer_cpu_retry(Some("cuda")));
@@ -1140,7 +1149,7 @@ mod tests {
         assert!(body.contains("gate failed on the GPU"), "got:\n{body}");
         assert!(
             body.contains("E_DEVICE_UNSUPPORTED: GPU cc 6.1"),
-            "la causa viaja al panel: {body}"
+            "the cause travels to the panel: {body}"
         );
         assert!(
             body.contains(
@@ -1155,7 +1164,7 @@ mod tests {
             options,
             vec!["Retry on CPU".to_string(), "Abort install".to_string()]
         );
-        assert_eq!(default, 0, "«Retry on CPU» preseleccionado");
+        assert_eq!(default, 0, "'Retry on CPU' preselected");
 
         let abort = Capture {
             answer: 1,
@@ -1170,13 +1179,13 @@ mod tests {
         assert_eq!(
             offer_cpu_retry(&esc, "cause"),
             Err(WizardError::UserAborted),
-            "Esc aborta tipado (el caller restaura el error original)"
+            "Esc aborts in a typed way (the caller restores the original error)"
         );
     }
 
-    /// F9: con salida viva instalada, la gate sostiene la suspensión
-    /// durante panel y select, repinta la cabecera al salir y reanuda —
-    /// también cuando el select falla (Esc).
+    /// F9: with live output installed, the gate holds the suspension
+    /// during panel and select, repaints the header upon exit and resumes —
+    /// also when the select fails (Esc).
     #[test]
     fn las_gates_suspenden_durante_panel_y_select_y_repintan_al_salir() {
         let sink = Arc::new(SuspendSink::default());
@@ -1192,22 +1201,22 @@ mod tests {
         assert_eq!(outcome, Ok(false), "fila 0 = Saltar");
         assert!(
             ui.suspended_at.borrow().iter().all(|s| *s),
-            "panel y select ocurren con la barra suspendida: {:?}",
+            "panel and select happen with the bar suspended: {:?}",
             ui.suspended_at.borrow()
         );
         assert!(
             !sink.suspended.load(Ordering::SeqCst),
-            "al salir se reanuda"
+            "upon exit it resumes"
         );
-        let events = sink.events.lock().expect("eventos").clone();
+        let events = sink.events.lock().expect("events").clone();
         assert_eq!(
             events,
             vec!["suspend:true", "repaint", "suspend:false"],
             "secuencia F9: suspender → repintar cabecera → reanudar"
         );
 
-        // Esc en el select: la suspensión se libera igual (nunca queda
-        // la barra pausada tras abortar la gate).
+        // Esc in the select: suspension releases all the same (the bar never stays
+        // paused after aborting the gate).
         let sink = Arc::new(SuspendSink::default());
         crate::ports::set_live_output(Some(Arc::clone(&sink) as Arc<dyn LiveOutput>));
         let esc = Capture {
@@ -1220,7 +1229,7 @@ mod tests {
         assert_eq!(outcome, Err(WizardError::UserAborted));
         assert!(
             !sink.suspended.load(Ordering::SeqCst),
-            "tras Esc la barra no queda suspendida"
+            "after Esc the bar is not left suspended"
         );
     }
 }

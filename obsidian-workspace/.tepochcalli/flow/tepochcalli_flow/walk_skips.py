@@ -1,17 +1,17 @@
-"""Barrido sombra del walk: entradas que `localfs.walk_dir` traga en silencio.
+"""Shadow sweep of the walk: entries that `localfs.walk_dir` swallows in silence.
 
-Extraído de `source.py` (T3) para mantener el fichero por debajo del umbral de
-líneas sin cambiar comportamiento. El conector se traga dos casos —sin
-candidato y sin `SkipReason`— y la métrica `scanned` del refresh los dejaría
-invisibles (hallazgo #5 de CP-B): el **symlink roto** (ni `is_file()` lo sigue)
-y el **directorio ilegible** (`except PermissionError: continue` en
-`localfs/_source.py`). Este barrido ligero —solo dirents, nunca contenidos— los
-emite con su motivo para que `app._indexable_items` los cuente en
+Extracted from `source.py` (T3) to keep the file below the line
+threshold without changing behavior. The connector swallows two cases —no
+candidate and no `SkipReason`— and the refresh `scanned` metric would leave them
+invisible (finding #5 of CP-B): the **broken symlink** (not even `is_file()` follows it)
+and the **unreadable directory** (`except PermissionError: continue` in
+`localfs/_source.py`). This lightweight sweep —dirents only, never contents— emits them
+with their reason so that `app._indexable_items` counts them in
 `scanned`/`skipped`.
 
-Los tipos `SkippedSource`/`SkipReason` y el matcher por defecto viven en
-`source.py`; se importan dentro de las funciones para no crear un ciclo
-`source → walk_skips → source` al importar.
+The `SkippedSource`/`SkipReason` types and the default matcher live in
+`source.py`; they are imported inside the functions to avoid creating a cycle
+`source → walk_skips → source` at import time.
 """
 
 from __future__ import annotations
@@ -34,19 +34,19 @@ def unvisited_skips(
     *,
     path_matcher: FilePathMatcher | None = None,
 ) -> list[SkippedSource]:
-    """Entradas que el walk del conector NUNCA entrega, recuperadas con motivo (T8).
+    """Entries the connector walk NEVER delivers, recovered with a reason (T8).
 
-    `root` es el directorio de la raíz; `vault_root` ancla la cita (D41).
-    `path_matcher` respeta la misma whitelist/exclusiones que el walk real
-    (default: `build_path_matcher()`): un symlink apuntando fuera de la
-    whitelist o un directorio-punto no son asunto de esta capa.
+    `root` is the root directory; `vault_root` anchors the citation (D41).
+    `path_matcher` respects the same whitelist/exclusions as the real walk
+    (default: `build_path_matcher()`): a symlink pointing outside the
+    whitelist or a dot-directory is not this layer's business.
 
-    W4/P-01: antes eran DOS traversadas completas (symlinks rotos aparte, dirs
-    ilegibles aparte); ahora es UNA `os.walk` —internamente `scandir`, con los
-    `DirEntry` cacheados por dirent— cuyo `onerror` reporta los directorios
-    ilegibles y cuyo descenso encuentra los symlinks rotos. Los
-    directorios-punto se podan del descenso para no recorrer `.obsidian/` ni
-    `.git/`. Solo dirents, nunca contenidos.
+    W4/P-01: before they were TWO full traversals (broken symlinks apart, unreadable dirs
+    apart); now it is ONE `os.walk` —internally `scandir`, with the
+    `DirEntry` cached per dirent— whose `onerror` reports unreadable
+    directories and whose descent finds broken symlinks. Dot-
+    directories are pruned from the descent so as not to traverse `.obsidian/` or
+    `.git/`. Dirents only, never contents.
     """
     from .source import SkippedSource, SkipReason, build_path_matcher
 
@@ -54,10 +54,10 @@ def unvisited_skips(
     skips: list[SkippedSource] = []
 
     def _onerror(exc: OSError) -> None:
-        """Directorios que `localfs.walk_dir` descarta con `except PermissionError` (T8).
+        """Directories that `localfs.walk_dir` discards with `except PermissionError` (T8).
 
-        Solo cuenta `PermissionError` —el único error que el conector traga—
-        para que una carrera `ENOENT` no se finja descarte.
+        Only `PermissionError` counts —the only error the connector swallows—
+        so that an `ENOENT` race is not feigned as a discard.
         """
         if not isinstance(exc, PermissionError) or not exc.filename:
             return
@@ -73,8 +73,8 @@ def unvisited_skips(
                 dirpath,
                 normalize_source_path(dirpath.relative_to(vault_root)),
                 SkipReason.UNREADABLE_DIR,
-                f"directorio ilegible ({exc.strerror or exc}) — el conector lo omite en "
-                "silencio; sus archivos no enumerables se representan con esta entrada (T8)",
+                f"unreadable directory ({exc.strerror or exc}) — the connector silently "
+                "omits it; its non-enumerable files are represented by this entry (T8)",
             )
         )
 
@@ -93,7 +93,8 @@ def unvisited_skips(
                     path,
                     normalize_source_path(path.relative_to(vault_root)),
                     SkipReason.BROKEN_SYMLINK,
-                    "symlink roto: el objetivo no existe — el conector lo omite en silencio (F5)",
+                    "broken symlink: the target does not exist — the connector silently "
+                    "omits it (F5)",
                 )
             )
     return skips

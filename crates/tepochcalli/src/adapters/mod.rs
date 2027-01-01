@@ -4,6 +4,7 @@
 //! `map_err` — no `unwrap`/`expect` in this tree.
 
 pub mod archive;
+pub mod embedder_v12;
 pub mod fetch;
 pub mod host;
 pub mod http;
@@ -14,6 +15,7 @@ pub mod ui;
 pub mod ui_progress;
 pub mod ui_screen;
 pub mod ui_wizard;
+pub mod ui_wizard_model;
 
 pub use host::{find_tool_in, path_dirs, SysHostProbe};
 pub use http::UreqHttpClient;

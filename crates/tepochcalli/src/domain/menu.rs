@@ -275,7 +275,7 @@ mod tests {
                 ".tepochcalli/models/",
                 ".tepochcalli/db/",
             ],
-            "las rutas del swap están congeladas"
+            "the swap paths are frozen"
         );
     }
 }

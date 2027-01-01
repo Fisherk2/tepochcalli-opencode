@@ -1,35 +1,35 @@
-# Evidencia T6 — frame de fallo único y demo sin red (fase 6.10)
+# T6 evidence — single failure frame and no-network demo (phase 6.10)
 
-> Rama `fix/tui-issues`, HEAD `a166123` (T1+T4+T2+T3+T5 integrados), 2026-11-27.
-> Framework de prueba: `crates/tepochcalli/tests/int_failure_frame_contract.rs`.
-> Todo se ejecutó en primer plano vía `just`; sin push, PR, tag, deploy ni red HF real.
+> Branch `fix/tui-issues`, HEAD `a166123` (T1+T4+T2+T3+T5 integrated), 2026-11-27.
+> Test framework: `crates/tepochcalli/tests/int_failure_frame_contract.rs`.
+> Everything was run in the foreground via `just`; no push, PR, tag, deploy or real HF network.
 
-## 1. Contrato: contar emisiones, nunca `contains`
+## 1. Contract: count emissions, never `contains`
 
-El test incluye la composición real de `src/cli/` (`usage`, `flags`, `report`,
-`install`, `install_phases`) mediante `#[path]`, y un `Ui` falso que guarda cada
-llamada a `panel(title, body)` en un `Vec`. `failure_frames()` cuenta solo los
-paneles con forma de frame de fallo (`install failed…` o línea `cause:`), del
-mismo modo que el patrón de Códice `legacy-banner-single-source.test.ts` cuenta
-el banner Legacy y no cualquier aviso. Así el aviso informativo de dispositivo
-(no GPU ⇒ `Dispositivo de inferencia`) no falsea la cuenta.
+The test includes the real composition of `src/cli/` (`usage`, `flags`, `report`,
+`install`, `install_phases`) via `#[path]`, and a fake `Ui` that stores each
+call to `panel(title, body)` in a `Vec`. `failure_frames()` counts only the
+panels with the shape of a failure frame (`install failed…` or a `cause:` line), in the
+same way that the Códice pattern `legacy-banner-single-source.test.ts` counts
+the Legacy banner and not any warning. Thus the informational device warning
+(no GPU ⇒ `Dispositivo de inferencia`) does not falsify the count.
 
-| Escenario | Salida | Frames de fallo | Causa |
+| Scenario | Exit | Failure frames | Cause |
 | --- | --- | --- | --- |
-| `WizardError::Timeout` (gate vencido) | 46 | 1 | `hf_xet: connection reset gate timeout tras 900 s` |
-| `WizardError::UserAborted` (Esc antes del gate) | 41 | 1 | `estado: cancelado por el usuario — deshaciendo los cambios aplicados` |
+| `WizardError::Timeout` (gate expired) | 46 | 1 | `hf_xet: connection reset gate timeout tras 900 s` |
+| `WizardError::UserAborted` (Esc before the gate) | 41 | 1 | `estado: cancelado por el usuario — deshaciendo los cambios aplicados` |
 
-En ambos casos la causa es no vacía y distinta de `install phase failed
-(compensated)`. El doble `TimeoutGate` entrega `status = i32::MIN` con stderr
-vivo; el doble `NoHf` evita cualquier petición a HuggingFace.
+In both cases the cause is non-empty and different from `install phase failed
+(compensated)`. The `TimeoutGate` double delivers `status = i32::MIN` with live
+stderr; the `NoHf` double avoids any request to HuggingFace.
 
-## 2. RED demostrado por mutación controlada (sin cambio en el entregable)
+## 2. RED demonstrated by controlled mutation (no change to the deliverable)
 
-Sobre HEAD los dos tests nacen verdes: T1 y T2 ya corrigieron la causa raíz que
-fix05 diagnosticó. Para probar que el contrato detecta la regresión se
-reintrodujo temporalmente el aplanamiento de beta.4 en `src/cli/install.rs`
-(`let context = if false && err == WizardError::Timeout { … }`) y se ejecutó el
-filtro:
+On HEAD the two tests are born green: T1 and T2 already fixed the root cause that
+fix05 diagnosed. To prove that the contract detects the regression, the
+flattening of beta.4 was temporarily reintroduced in `src/cli/install.rs`
+(`let context = if false && err == WizardError::Timeout { … }`) and the
+filter was run:
 
 ```text
 running 2 tests
@@ -39,69 +39,69 @@ panicked at tests/int_failure_frame_contract.rs:217:
 el stderr vivo del doble llega al frame: install: phase F6 failed: gate timeout tras 900 s
 ```
 
-N=1 fallo, exactamente en la aserción de causa real. El fichero se restauró
-byte-a-byte (SHA-256 `889624805b5c4b9005689e31fcaf7e9fa409a48d9e3abea6f26edc691cb52c2b`)
-y el filtro volvió a `2 passed`. No queda ninguna modificación de producción.
+N=1 failure, exactly on the real-cause assertion. The file was restored
+byte-for-byte (SHA-256 `889624805b5c4b9005689e31fcaf7e9fa409a48d9e3abea6f26edc691cb52c2b`)
+and the filter returned to `2 passed`. No production modification remains.
 
-## 3. Demo sin red con dobles
+## 3. No-network demo with doubles
 
-* **Escenario A — timeout.** `TimeoutGate` simula el veredicto de plazo vencido
-  con `hf_xet: connection reset`; el panel lleva ese stderr vivo y la causa
-  tipada `gate timeout tras 900 s`, con salida 46.
-* **Escenario A′ — gate correcto.** `OkGate` devuelve el JSON del gate y el
-  snapshot ya está materializado en disco: `embedder: provider=local
-  paraphrase-multilingual-MiniLM-L12-v2` y cero `*.incomplete`.
-* **Escenario B — Esc en F7.** Un `Ui` falso dispara el token compartido cuando
-  `run_cancellable` anuncia `Instalando F7 (índice)` y no ejecuta el `refresh`;
-  la salida es 41 con un único frame, el `TestBackend` muestra
+* **Scenario A — timeout.** `TimeoutGate` simulates the expired-deadline verdict
+  with `hf_xet: connection reset`; the panel carries that live stderr and the typed
+  cause `gate timeout tras 900 s`, with exit 46.
+* **Scenario A′ — correct gate.** `OkGate` returns the gate JSON and the
+  snapshot is already materialized on disk: `embedder: provider=local
+  paraphrase-multilingual-MiniLM-L12-v2` and zero `*.incomplete`.
+* **Scenario B — Esc in F7.** A fake `Ui` fires the shared token when
+  `run_cancellable` announces `Instalando F7 (índice)` and does not run the `refresh`;
+  the exit is 41 with a single frame, the `TestBackend` shows
   `Cancelación registrada — aplicando compensación, no cierres la terminal`,
-  el rollback borra el runtime y `installed_version(vault) == None` habilita la
-  rama «instalación revertida tras cancelar — inspecciona `<vault>`» (la misma
-  guarda que `announce_rollback` comprueba en `int_cancel_scopes.rs`).
+  the rollback deletes the runtime and `installed_version(vault) == None` enables the
+  branch "instalación revertida tras cancelar — inspecciona `<vault>`" (the same
+  guard that `announce_rollback` checks in `int_cancel_scopes.rs`).
 
-Flags verificados en `INSTALL_SPEC` (`src/cli/install.rs`) antes de usarlos:
+Flags verified in `INSTALL_SPEC` (`src/cli/install.rs`) before using them:
 `--vault`, `--payload`, `--payload-url`, `--payload-sha256`, `--non-interactive`,
-`--skip-model`, `--resume`, `--offline`. La demo en proceso usa sus equivalentes
-`PayloadArgs.dir` y `RunFlags { non_interactive: true, resume: true, offline:
-true }`; `--non-interactive` se comprueba además en el binario real con el test
-de regresión `e2e_ui.rs:288-323`.
+`--skip-model`, `--resume`, `--offline`. The in-process demo uses its equivalents
+`PayloadArgs.dir` and `RunFlags { non_interactive: true, resume: true, offline:
+true }`; `--non-interactive` is additionally checked in the real binary with the regression
+test `e2e_ui.rs:288-323`.
 
-## 4. Mediciones registradas
+## 4. Recorded measurements
 
-| Métrica | Valor | Origen |
+| Metric | Value | Origin |
 | --- | --- | --- |
-| Frame de cancelación | `frame_ms=0` (≤200 ms) | `T6 demo B`, `TestBackend` de 90×3 |
-| Muerte del grupo del hijo | <250 ms (aserción verde) | `cancelar_mata_el_grupo_del_hijo_y_sus_descendientes` |
-| Procesos vivos tras cancelar | `ps -eo pid,comm,args` sin `uv`/`python`/`sleep` | comprobación posterior a los tests |
-| Rollback de la demo (2 000 entradas sintéticas) | `rollback_elapsed_ms=76`, cero restos | `T6 demo B` |
-| Rollback real a 101.505 entradas | **mediana 15,0 s** de 5 mediciones | calibración de T5, aceptada por el dueño con mensaje visible; **no repetida aquí** |
+| Cancellation frame | `frame_ms=0` (≤200 ms) | `T6 demo B`, 90×3 `TestBackend` |
+| Death of the child group | <250 ms (green assertion) | `cancelar_mata_el_grupo_del_hijo_y_sus_descendientes` |
+| Live processes after cancelling | `ps -eo pid,comm,args` with no `uv`/`python`/`sleep` | check after the tests |
+| Demo rollback (2 000 synthetic entries) | `rollback_elapsed_ms=76`, zero remnants | `T6 demo B` |
+| Real rollback at 101.505 entries | **median 15,0 s** of 5 measurements | T5 calibration, accepted by the owner with a visible message; **not repeated here** |
 
-**Salvedad declarada:** `<5 s` era un objetivo a calibrar, no una cota; la
-mediana medida en fuseblk es 15,0 s y el dueño la aceptó explícitamente. T6 no
-la maquilla ni la convierte en aserto. La descarga HF **real no está
-demostrada**: no hay modelo fiable en este entorno y todos los gate/loader son
-dobles. El progreso muestra modelo + HF ID + estado real **sin `%` inventado**;
-el formato con porcentaje queda para la fase 6.11.
+**Declared caveat:** `<5 s` was a goal to calibrate, not a bound; the
+median measured on fuseblk is 15,0 s and the owner accepted it explicitly. T6 does not
+dress it up or turn it into an assertion. The **real** HF download is **not
+demonstrated**: there is no reliable model in this environment and all the gate/loaders are
+doubles. Progress shows model + HF ID + real state **with no invented `%`**;
+the percentage format is left for phase 6.11.
 
-## 5. Gates y regresión
+## 5. Gates and regression
 
-* Filtros del gate, todos con `running N tests`, N≥1: `timeout_gate` (1),
-  `cancel_compartido` (7), `cancel` (varios; 5 en el primer target),
+* Gate filters, all with `running N tests`, N≥1: `timeout_gate` (1),
+  `cancel_compartido` (7), `cancel` (several; 5 in the first target),
   `rollback_tiempo` (1).
-* `just rust-ci`: verde (fmt + clippy + suite Rust completa).
-* `just quality`: verde, 711 tests Python.
-* Regresión: `int_ui_screen_ownership` (9 tests) y
-  `install_non_interactive_no_escribe_estados_de_progreso` (1 test) en verde.
-* `just md-lint`: 0 errores en este fichero; los 14 errores que reporta el gate
-  pertenecen a `docs/diagnosis/fix05-regresiones-wizard-beta4.md`, preparado por
-  el orquestador y prohibido para T6 (se reporta, no se toca).
-* `git status --short`: del trabajo de T6 solo `int_failure_frame_contract.rs` y
-  este fichero; `docs/WORKFLOW.md`, `tasks/plan.md` y `tasks/todo.md` son
-  modificaciones previas del orquestador y NO entran en este cambio. Sin
-  `venv/`, `db/`, `models/`, `.cache/` ni `target/`.
+* `just rust-ci`: green (fmt + clippy + full Rust suite).
+* `just quality`: green, 711 Python tests.
+* Regression: `int_ui_screen_ownership` (9 tests) and
+  `install_non_interactive_no_escribe_estados_de_progreso` (1 test) green.
+* `just md-lint`: 0 errors in this file; the 14 errors the gate reports
+  belong to `docs/diagnosis/fix05-regresiones-wizard-beta4.md`, prepared by
+  the orchestrator and forbidden for T6 (reported, not touched).
+* `git status --short`: from T6's work only `int_failure_frame_contract.rs` and
+  this file; `docs/WORKFLOW.md`, `tasks/plan.md` and `tasks/todo.md` are
+  prior modifications by the orchestrator and do NOT enter this change. No
+  `venv/`, `db/`, `models/`, `.cache/` or `target/`.
 
-## Veredicto
+## Verdict
 
-Contrato de un solo frame verificado con conteo, RED demostrado por mutación y
-restaurado, demo A/B con dobles y salvedad HF declarada. Sin cambios de
-producción. **GO** hacia CP6.
+Single-frame contract verified by counting, RED demonstrated by mutation and
+restored, demo A/B with doubles and declared HF caveat. No production
+changes. **GO** towards CP6.

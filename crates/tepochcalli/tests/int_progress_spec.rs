@@ -1,5 +1,5 @@
-//! T20 — progreso por hitos sobre la barra real: `Progress::done()` acota,
-//! los hitos son monótonos y la ETA no se inventa cuando no hay declaración.
+//! T20 — milestone progress over the real bar: `Progress::done()` bounds,
+//! milestones are monotonic and ETA is not invented when there is no declaration.
 
 use std::cell::Cell;
 use std::time::Duration;
@@ -33,7 +33,7 @@ fn progress_seis_hitos_monotonos_llenan_la_barra_en_el_ultimo() {
         let done = progress.done();
         assert!(
             line.contains(&format!("{done}/6")),
-            "el hito {done} debe mostrarse tal cual: {line}"
+            "milestone {done} must show as-is: {line}"
         );
         counts.push(done);
         progress.advance();
@@ -41,10 +41,10 @@ fn progress_seis_hitos_monotonos_llenan_la_barra_en_el_ultimo() {
 
     assert!(
         counts.windows(2).all(|par| par[0] <= par[1]),
-        "la barra nunca retrocede: {counts:?}"
+        "the bar never goes backwards: {counts:?}"
     );
-    assert_eq!(counts.last(), Some(&6), "el sexto hito llena la barra");
-    assert_eq!(progress.done(), 6, "advance() se acota al total");
+    assert_eq!(counts.last(), Some(&6), "the sixth milestone fills the bar");
+    assert_eq!(progress.done(), 6, "advance() is bounded to the total");
 }
 
 #[test]
@@ -55,10 +55,10 @@ fn progress_sin_estimacion_declarada_la_eta_es_literal_y_no_hay_porcentaje() {
 
     assert!(
         line.contains("ETA —"),
-        "sin base no se inventa tiempo: {line}"
+        "with no base no time is invented: {line}"
     );
     assert!(!line.contains('%'), "cero porcentajes inventados: {line}");
-    assert!(!line.contains("ETA 00:"), "ninguna cifra de ETA: {line}");
+    assert!(!line.contains("ETA 00:"), "no ETA figure: {line}");
 }
 
 #[test]
@@ -68,16 +68,16 @@ fn progress_la_eta_declarada_y_el_cronometro_inyectado_van_en_la_misma_linea() {
 
     assert!(
         line.contains("ETA 00:12"),
-        "la ETA viene del llamador: {line}"
+        "the ETA comes from the caller: {line}"
     );
     assert!(
         line.contains("elapsed 02:05"),
-        "el cronómetro es el tiempo recibido: {line}"
+        "the stopwatch is the received time: {line}"
     );
     assert!(
         line.find("elapsed")
             .is_some_and(|clock| line.find("ETA").is_some_and(|eta| eta > clock)),
-        "ETA a la derecha del cronómetro: {line}"
+        "ETA to the right of the stopwatch: {line}"
     );
 }
 
@@ -86,11 +86,11 @@ fn progress_la_linea_plana_no_tiene_escape_ansi_ni_spinner() {
     let spec = stage_spec(3, None);
     let line = stage_line(&spec, 2, Duration::from_secs(1));
 
-    assert!(!line.contains('\u{1b}'), "texto plano: {line:?}");
-    let first = line.chars().next().expect("línea no vacía");
+    assert!(!line.contains('\u{1b}'), "plain text: {line:?}");
+    let first = line.chars().next().expect("non-empty line");
     assert!(
         !matches!(first, '|' | '/' | '-' | '\\' | '⠋' | '⠙'),
-        "sin spinner fuera del TTY: {line}"
+        "no spinner outside the TTY: {line}"
     );
 }
 
@@ -106,8 +106,8 @@ fn progress_el_default_del_puerto_ejecuta_el_trabajo_sin_pantalla() {
         ran.set(true);
     });
 
-    assert!(ran.get(), "el default corre el trabajo en línea");
-    assert!(!cancel.is_cancelled(), "la UI por defecto no cancela");
+    assert!(ran.get(), "the default runs the work inline");
+    assert!(!cancel.is_cancelled(), "the default UI does not cancel");
 }
 
 #[test]
@@ -119,7 +119,7 @@ fn progress_el_gate_anidado_corre_en_linea_con_la_barra_activa() {
     assert_eq!(
         progress.done(),
         1,
-        "el hito anidado cuenta en la barra activa"
+        "the nested milestone counts in the active bar"
     );
 
     let mut ran = false;
@@ -129,9 +129,13 @@ fn progress_el_gate_anidado_corre_en_linea_con_la_barra_activa() {
         &mut || ran = true,
     );
     set_active_progress(None);
-    assert!(ran, "el gate corre aunque no haya pantalla");
-    assert!(!has_active_progress(), "el guard se limpia al terminar");
+    assert!(ran, "the gate runs even with no screen");
+    assert!(!has_active_progress(), "the guard clears upon finishing");
 
     advance_active_stage();
-    assert_eq!(progress.done(), 1, "fuera de la barra no se inventan hitos");
+    assert_eq!(
+        progress.done(),
+        1,
+        "outside the bar no milestones are invented"
+    );
 }

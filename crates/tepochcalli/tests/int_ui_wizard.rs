@@ -1,22 +1,19 @@
-//! V-05…V-17 en proceso: las pantallas comparten el bloque común y el grafo
-//! no salta etapas. Sin TTY ni hijo: constructores puros de `adapters` más
-//! fakes de `common` para los prompts.
-
-mod common;
+//! V-05…V-17 in-process: screens share the common block and the graph
+//! skips no stages. No TTY nor child: pure `adapters` constructors plus
+//! local fakes for the prompts.
 
 use std::cell::RefCell;
 
-use common::{FakeHttp, TapUi};
 use tepochcalli::adapters::ui_screen::{
     CONTACT_FOOTER, KEYS_MENU, KEYS_OPERATION, REPO_FOOTER, SEPARATOR,
 };
 use tepochcalli::adapters::ui_wizard::{
     api_screen, ask_submenu, change_embedder_screen, execution_screen, graph, hf_id_screen,
-    mode_screen, plan_input, progress_screen, rollback_screen, summary_screen, v05_screen,
-    v19_screen, v20_screen, EmbedderSub, VStep,
+    mode_screen, progress_screen, rollback_screen, summary_screen, v05_screen, v19_screen,
+    v20_screen, EmbedderSub, VStep,
 };
 use tepochcalli::application::{EmbedderPresence, HomeView};
-use tepochcalli::domain::{installed_state, menu_spec, EmbedderChoice, MenuAction, WizardError};
+use tepochcalli::domain::{installed_state, menu_spec, MenuAction, WizardError};
 use tepochcalli::ports::{HostFacts, MenuView, Ui};
 
 fn view(installed: Option<&str>, presence: EmbedderPresence) -> HomeView {
@@ -34,7 +31,7 @@ fn facts() -> HostFacts {
     HostFacts {
         ram_total_gb: Some(16.0),
         ram_available_gb: Some(8.0),
-        gpus: Vec::new(),
+        ..Default::default()
     }
 }
 
@@ -48,7 +45,7 @@ fn v07_v08_v14_share_the_hardware_block_byte_for_byte() {
             "- RAM: 16.0 GiB (measured)\n- VRAM: no GPU detected\n- CPU: {} (host architecture)\n",
             std::env::consts::ARCH
         ),
-        "el texto del bloque de hardware es el de la instantánea del dueño"
+        "the hardware block text is that of the owner's snapshot"
     );
     let installed = view(Some("0.1.0-beta.6"), EmbedderPresence::LocalModel);
     for screen in [
@@ -60,7 +57,7 @@ fn v07_v08_v14_share_the_hardware_block_byte_for_byte() {
         let body = screen.render();
         assert!(
             body.contains(&block),
-            "{} debe llevar el bloque idéntico:\n{body}",
+            "{} must carry the identical block:\n{body}",
             screen.title
         );
     }
@@ -98,7 +95,7 @@ fn all_v_screens_carry_the_common_block() {
         v05_screen(MenuAction::Install, &installed, None)
             .render()
             .starts_with("Tepochcalli 0.1.0-beta.7 · Installed version 0.1.0-beta.6 · embedder:"),
-        "la versión instalada sale solo de `.tepochcalli/pyproject.toml`"
+        "the installed version comes only from `.tepochcalli/pyproject.toml`"
     );
     for (screen, keys) in screens {
         let rendered = screen.render();
@@ -109,59 +106,30 @@ fn all_v_screens_carry_the_common_block() {
         ] {
             assert!(
                 rendered.contains(expected),
-                "falta `{expected}` en la pantalla {}: \n{rendered}",
+                "`{expected}` is missing in screen {}: \n{rendered}",
                 screen.title
             );
         }
-        // Corrector 2026-12-10: con marco no hay separador; el pie falta
-        // solo en la pantalla de operación (progress_screen).
+        // Correction 2026-12-10: with a frame there is no separator; the footer is missing
+        // only in the operation screen (progress_screen).
         assert!(
             !rendered.contains(SEPARATOR),
-            "vista con marco, sin separador: {}",
+            "framed view, no separator: {}",
             screen.title
         );
         if screen.title == "🟢 Update 🟢" {
             assert!(
                 !rendered.contains(REPO_FOOTER),
-                "operaciones sin pie: {rendered}"
+                "operations with no footer: {rendered}"
             );
         } else {
             assert!(
                 rendered.contains(REPO_FOOTER) && rendered.contains(CONTACT_FOOTER),
-                "pie presente en {}: \n{rendered}",
+                "footer present in {}: \n{rendered}",
                 screen.title
             );
         }
     }
-}
-
-#[test]
-fn v11_suggestion_is_text_and_v12_names_where_the_key_is_saved() {
-    let v = view(None, EmbedderPresence::None);
-    let hf = hf_id_screen(&v, &[".tepochcalli/tepochcalli.toml"]).render();
-    assert!(
-        hf.contains("https://huggingface.co/models?other=embeddings")
-            && hf.contains("https://huggingface.co/models?other=text-embeddings-inference")
-            && hf.contains("https://huggingface.co/models?other=text-embeddings\n")
-            && hf.contains("https://huggingface.co/models?other=embedding"),
-        "las 4 URLs de etiquetas de la guía:\n{hf}"
-    );
-    assert!(
-        hf.contains(".tepochcalli/tepochcalli.toml"),
-        "la lista de ficheros a tocar va al frente:\n{hf}"
-    );
-    assert!(
-        hf.contains("ibm-granite/granite-embedding-311m-multilingual-r2"),
-        "la sugerencia va en el texto: {hf}"
-    );
-    assert!(
-        !hf.contains("-> ibm-granite"),
-        "ningún modelo queda preseleccionado: {hf}"
-    );
-    let api = api_screen(&v, &[".tepochcalli/tepochcalli.toml"]).render();
-    assert!(api.contains("API Key"), "{api}");
-    assert!(api.contains(".tepochcalli/tepochcalli.toml"), "{api}");
-    assert!(api.contains("600"), "{api}");
 }
 
 #[test]
@@ -208,7 +176,7 @@ fn six_routes_do_not_skip_a_screen() {
         ),
     ];
     for (got, expected) in cases {
-        assert_eq!(got, expected, "el grafo del dueño no se salta etapas");
+        assert_eq!(got, expected, "the owner's graph skips no stages");
     }
 }
 
@@ -228,21 +196,15 @@ fn v14_keeps_configure_later_and_shows_hardware_without_a_bar() {
             "falta `{expected}`:\n{rendered}"
         );
     }
-    assert!(
-        !rendered.contains("ETA"),
-        "sin ETA antes de V-05: {rendered}"
-    );
-    assert!(
-        !rendered.contains("%"),
-        "sin barra antes de V-05: {rendered}"
-    );
-    // La fila «Configurar después» sigue en el menú real (guía visual no exhaustiva).
+    assert!(!rendered.contains("ETA"), "no ETA before V-05: {rendered}");
+    assert!(!rendered.contains("%"), "no bar before V-05: {rendered}");
+    // The "Configure later" row stays in the real menu (non-exhaustive visual guide).
     let rows = tepochcalli::application::embedder_rows(&facts());
     assert!(
         rows.iter().any(|(choice, label)| *choice
             == tepochcalli::domain::EmbedderChoice::ConfigureLater
             && label.contains("Configure later")),
-        "la fila de RAG degraded se conserva"
+        "the degraded RAG row is preserved"
     );
 }
 
@@ -259,7 +221,7 @@ fn v18_progress_screens_have_the_operation_help_and_no_enter() {
         let rendered = progress_screen(&v, title, &[".tepochcalli/"]).render();
         assert!(rendered.contains(KEYS_OPERATION), "{title}: {rendered}");
         assert!(!rendered.contains("Enter = elegir"), "{title}: {rendered}");
-        assert!(rendered.contains("rollback"), "aviso de V-18 en {title}");
+        assert!(rendered.contains("rollback"), "V-18 notice in {title}");
     }
 }
 
@@ -284,32 +246,32 @@ fn v18_named_restored_files_and_keeps_the_common_block() {
             "falta `{expected}`:\n{rendered}"
         );
     }
-    // Corrector 2026-12-10: V-18 sin línea de teclas y sin pie (guía).
+    // Correction 2026-12-10: V-18 with no key line and no footer (guide).
     assert!(
         !rendered.contains(KEYS_OPERATION) && !rendered.contains(REPO_FOOTER),
-        "V-18 sin teclas ni pie:\n{rendered}"
+        "V-18 with no keys nor footer:\n{rendered}"
     );
 }
 
-/// F9: V-19 y V-20 son pantallas completas con bloque común (versión,
-/// separador, teclas, pie), no paneles crudos dentro de la barra.
+/// F9: V-19 and V-20 are complete screens with the common block (version,
+/// separator, keys, footer), not raw panels inside the bar.
 #[test]
 fn v19_y_v20_llevan_el_bloque_comun_completo() {
     let v = view(Some("0.1.0-beta.6"), EmbedderPresence::LocalModel);
-    let packages = vec![("torch".to_string(), "2.14.1+cpu".to_string())];
-    let v19 = v19_screen(&v, Some(&packages), "cpu").render();
+    let delta = vec!["torch 2.14.1+cpu -> 2.15.0+cpu".to_string()];
+    let v19 = v19_screen(&v, Some(&delta), "cpu", None).render();
     for expected in [
         "Tepochcalli 0.1.0-beta.7 · Installed version 0.1.0-beta.6",
         KEYS_MENU,
         "📂 /tmp/tepochcalli-vault",
         "⎡ 📦 Dependencies 📦 ⎦",
         "Dependencies that will be downloaded: (1)",
-        " - torch 2.14.1+cpu\n",
+        " - torch 2.14.1+cpu -> 2.15.0+cpu\n",
         "`uv sync --frozen --no-dev --extra cpu`",
         REPO_FOOTER,
         CONTACT_FOOTER,
     ] {
-        assert!(v19.contains(expected), "V-19 sin `{expected}`:\n{v19}");
+        assert!(v19.contains(expected), "V-19 without `{expected}`:\n{v19}");
     }
 
     let v20 = v20_screen(&v, "BAAI/bge-m3", 30).render();
@@ -323,12 +285,12 @@ fn v19_y_v20_llevan_el_bloque_comun_completo() {
         REPO_FOOTER,
         CONTACT_FOOTER,
     ] {
-        assert!(v20.contains(expected), "V-20 sin `{expected}`:\n{v20}");
+        assert!(v20.contains(expected), "V-20 without `{expected}`:\n{v20}");
     }
 }
 
-/// Vault con snapshot pineado + TOML local: la vista V-07 lee de disco
-/// la lista y los campos del modelo activo.
+/// Vault with a pinned snapshot + local TOML: the V-07 view reads from disk
+/// the list and the active model's fields.
 fn vault_con_modelo() -> tempfile::TempDir {
     let dir = tempfile::tempdir().expect("vault fixture");
     let runtime = dir.path().join(".tepochcalli");
@@ -353,9 +315,11 @@ fn v07_lista_y_campos_del_modelo_activo() {
     v.vault = dir.path().to_string_lossy().into_owned();
     let rendered = change_embedder_screen(&v, &facts()).render();
     for expected in [
-        &format!("BAAI__bge-m3@{}", "a".repeat(40))[..],
+        // S3b row format with the preferred-format "Weights" (never the
+        // raw directory name/sum the pre-S3 listing showed).
+        "BAAI/bge-m3 @ aaaaaaa (Weights 2.38 MiB) (active)",
         "- Model: BAAI/bge-m3",
-        "- Weight: 2.5 MB",
+        "- Weights 2.38 MiB",
         "- HuggingFace ID: BAAI/bge-m3",
         "- Execution: CPU",
         "- RAM: 16.0 GiB (measured)",
@@ -363,7 +327,7 @@ fn v07_lista_y_campos_del_modelo_activo() {
     ] {
         assert!(
             rendered.contains(expected),
-            "V-07 sin `{expected}`:\n{rendered}"
+            "V-07 without `{expected}`:\n{rendered}"
         );
     }
     assert!(
@@ -372,7 +336,7 @@ fn v07_lista_y_campos_del_modelo_activo() {
     );
 }
 
-/// Ui que graba opciones y paneles para fijar qué se presenta al Select.
+/// Ui recording options and panels to pin what is presented to the Select.
 #[derive(Default)]
 struct RecordingUi {
     options: RefCell<Vec<String>>,
@@ -411,49 +375,23 @@ impl Ui for RecordingUi {
 fn v07_sin_modelo_local_no_presenta_opciones_bloqueadas() {
     let v = view(Some("0.1.0-beta.6"), EmbedderPresence::None);
     let ui = RecordingUi::default();
-    let picked = ask_submenu(&ui, &v).expect("submenú sin modelo");
+    let picked = ask_submenu(&ui, &v).expect("submenu with no model");
     assert_eq!(picked, Some(EmbedderSub::ChangeModel));
     assert_eq!(
         ui.options.borrow().as_slice(),
         ["Change Model - Local or API Key", "Cancel"],
-        "solo habilitadas al Select"
+        "only enabled ones to the Select"
     );
     let body = ui.panel_body.borrow().clone();
     assert!(
         body.contains("Change execution mode - CUDA or CPU [Blocked option]")
             && body.contains("Delete Local Model [Blocked option]"),
-        "bloqueadas visibles en el cuerpo:\n{body}"
+        "blocked ones visible in the body:\n{body}"
     );
 }
 
-/// V-11: un id no plausible repinta la pantalla con el error y re-pide;
-/// el válido sigue el flujo (aceptar) sin tocar red real (http fake).
-#[test]
-fn v11_id_invalido_repinta_con_error_y_repide() {
-    let v = view(Some("0.1.0-beta.6"), EmbedderPresence::LocalModel);
-    let ui = TapUi::new(
-        vec![0],
-        vec!["../bad id".to_string(), "BAAI/bge-m3".to_string()],
-    );
-    let http = FakeHttp::new(std::collections::HashMap::new());
-    let accepted = plan_input(
-        &ui,
-        &v,
-        Some((EmbedderChoice::LocalCpu, None)),
-        &[".tepochcalli/models/"],
-        &http,
-    )
-    .expect("tras el re-prompt el id válido cierra");
-    assert!(accepted);
-    let captured = ui.captured().join("\n");
-    assert!(
-        captured.contains("Invalid HuggingFace model ID"),
-        "el repintado con error quedó en la captura:\n{captured}"
-    );
-}
-
-/// V-17: nombre humano de la acción (nunca el Debug) y notas de la guía
-/// (configure-later / venv ausente) solo cuando aplican.
+/// V-17: human name of the action (never the Debug) and guide notes
+/// (configure-later / missing venv) only when they apply.
 #[test]
 fn v17_nombre_humano_y_notas_de_la_guia() {
     let v = view(Some("0.1.0-beta.6"), EmbedderPresence::LocalModel);
@@ -468,20 +406,20 @@ fn v17_nombre_humano_y_notas_de_la_guia() {
     .render();
     assert!(
         done.contains("completed the Change Embedder successfully"),
-        "nombre humano:\n{done}"
+        "human name:\n{done}"
     );
     assert!(
         !done.contains("ChangeEmbedder successfully"),
-        "jamás el Debug del enum:\n{done}"
+        "never the enum Debug:\n{done}"
     );
     assert!(
         done.contains("The RAG will not work unless you add a model in /vault/.tepochcalli/models")
             && done.contains("tepochcalli.toml.example"),
-        "nota configure-later:\n{done}"
+        "configure-later note:\n{done}"
     );
     assert!(
-        done.contains("No .venv found") && done.contains("tepochcalli update"),
-        "nota de venv ausente:\n{done}"
+        done.contains("No .venv found") && done.contains("uvx tepochcalli update"),
+        "missing-venv note:\n{done}"
     );
 
     let clean = summary_screen(
@@ -495,6 +433,6 @@ fn v17_nombre_humano_y_notas_de_la_guia() {
     .render();
     assert!(
         !clean.contains("will not work unless") && !clean.contains("No .venv found"),
-        "sin notas cuando no aplican:\n{clean}"
+        "no notes when they do not apply:\n{clean}"
     );
 }

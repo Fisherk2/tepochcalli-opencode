@@ -16,10 +16,10 @@ pub struct CommandOutput {
     pub stderr: String,
 }
 
-/// Runs external commands (`uv`, `python -m tepochcalli_flow`, …).
-/// Never `shell = true`: the program path is always explicit.
-/// El stderr del hijo se reenvía en vivo a la salida viva activa
-/// ([`crate::ports::LiveOutput`]); el `CommandOutput` conserva el texto completo.
+/// Runs external commands (`uv`, `python -m tepochcalli_flow`, …). Never `shell =
+/// true`: the program path is always explicit. The child stderr is forwarded live
+/// to the active live output ([`crate::ports::LiveOutput`]); the `CommandOutput`
+/// preserves the full text.
 pub trait CommandRunner {
     /// Run `program` with `args` in `cwd` and the given extra `env` pairs.
     fn run(
@@ -30,9 +30,9 @@ pub trait CommandRunner {
         env: &[(&str, &str)],
     ) -> Result<CommandOutput, WizardError>;
 
-    /// Run with a plazo duro (L3-6): un hijo colgado es KILLED y el resultado
-    /// es el `PhaseFailed` tipado — nunca un instalador colgado eterno.
-    /// Default = sin deadline: los spawns sin riesgo de hang quedan como están.
+    /// Run with a hard term (L3-6): a hanging child is KILLED and the result is
+    /// the typed `PhaseFailed` — never an eternal hanging installer. Default =
+    /// no deadline: spawns without risk of hang remain as they are.
     fn run_with_timeout(
         &self,
         program: &str,
@@ -45,9 +45,9 @@ pub trait CommandRunner {
         self.run(program, args, cwd, env)
     }
 
-    /// Como `run_with_timeout`, pero honra `cancel` (R-offline-2): token ya
-    /// disparado ⇒ `UserAborted` sin spawn; el runner real además mata al
-    /// hijo a mitad. Default: solo la comprobación previa.
+    /// Like `run_with_timeout`, but honors `cancel` (R-offline-2): token
+    /// already fired ⇒ `UserAborted` without spawn; the real runner also
+    /// kills the child halfway through. Default: preflight only.
     fn run_cancellable(
         &self,
         program: &str,

@@ -1,7 +1,7 @@
-//! El payload por defecto (sin ningún flag `--payload*`) viaja en la rueda:
-//! I1 lo fusiona desde el directorio embebido y NINGÚN request llega a la base
-//! de Releases. `TEPOCHCALLI_PAYLOAD_DIR` fija un fixture local; el loopback
-//! registrador demodra que no hay sidecar ni GET de asset.
+//! The default payload (with no `--payload*` flag) travels in the wheel:
+//! I1 merges it from the embedded directory and NO request reaches the Releases
+//! base. `TEPOCHCALLI_PAYLOAD_DIR` sets a local fixture; the loopback
+//! recorder proves there is no sidecar nor asset GET.
 
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
@@ -136,9 +136,9 @@ fn default_install_uses_the_embedded_payload_without_touching_releases() {
     let server = Loopback::serve(vec![]);
 
     let vault = dir.path().join("vault");
-    // I4/I5/I2/I3 se saltean por marker + artefacto y queda hermético; I1
-    // queda sin marcar: es la etapa bajo test (fusión local, sin red).
-    // L3-3 artifact-first: el fixture sirve los artefactos que el probe exige.
+    // I4/I5/I2/I3 skip by marker + artifact and it stays hermetic; I1
+    // stays unmarked: it is the stage under test (local merge, no network).
+    // L3-3 artifact-first: the fixture serves the artifacts the probe requires.
     std::fs::create_dir_all(vault.join(".tepochcalli")).expect("state dir");
     std::fs::write(
         vault.join(".tepochcalli").join(".install-state"),
@@ -180,7 +180,7 @@ fn default_install_uses_the_embedded_payload_without_touching_releases() {
 
     assert!(
         requests.is_empty(),
-        "el path embebido no puede sondear ni descargar: {requests:?}"
+        "the embedded path can neither probe nor download: {requests:?}"
     );
     assert_eq!(out.status.code(), Some(0), "stderr:\n{stderr}");
     // I1 merged the tree from the local fixture, not from a tarball, and

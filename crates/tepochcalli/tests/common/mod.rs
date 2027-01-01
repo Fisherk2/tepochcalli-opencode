@@ -1,10 +1,10 @@
-//! Fakes de los 5 ports + fixtures compartidos de runtime: scripted,
-//! in-memory, std-only (más `sha2`/`tempfile`, ya deps del crate — sin
+//! Fakes for the 5 ports + shared runtime fixtures: scripted,
+//! in-memory, std-only (plus `sha2`/`tempfile`, already crate deps — no
 //! dependencias nuevas).
 
-// `common` es módulo compartido: cada target usa un subconjunto de los fakes,
-// así que lo no usado en ese target no es código muerto. Un único allow aquí
-// cubre el módulo y sus submódulos (helpers).
+// `common` is a shared module: each target uses a subset of the fakes,
+// so what is unused in that target is not dead code. A single allow here
+// covers the module and its submodules (helpers).
 #![allow(dead_code)]
 
 pub mod helpers;
@@ -24,9 +24,9 @@ use tepochcalli::ports::{
 };
 use tepochcalli::WizardError;
 
-/// Respuesta metadata-only del probe del flow: los scripts antiguos solo
-/// modelaban `embed-check`/`refresh`, así que el fake responde el probe sin
-/// consumirlos (ni spawnea nada). Un test que quiera otra respuesta usa
+/// Metadata-only response of the flow probe: old scripts only
+/// modelled `embed-check`/`refresh`, so the fake answers the probe without
+/// consuming them (it spawns nothing). A test wanting another answer uses
 /// `with_probe`.
 #[must_use]
 pub fn probe_ok() -> CommandOutput {
@@ -39,8 +39,8 @@ pub fn probe_ok() -> CommandOutput {
     }
 }
 
-/// Probe con código personalizado: los ficheros `.py` que el guard debe
-/// listar en la advertencia, con el mismo SHA de 40 hex del fixture neutral.
+/// Probe with a custom code: the `.py` files the guard must
+/// list in the warning, with the same 40-hex SHA as the neutral fixture.
 pub fn recording_probe_custom(
     model: &str,
     sha: &str,
@@ -131,7 +131,10 @@ impl HttpClient for FakeHttp {
 
     fn download(&self, url: &str, dest: &Path, expected_sha256: &str) -> Result<(), WizardError> {
         let bytes = self.get(url)?;
-        let actual = format!("{:x}", Sha256::digest(&bytes));
+        let actual: String = Sha256::digest(&bytes)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
         if actual != expected_sha256 {
             return Err(WizardError::PayloadCorrupt);
         }
@@ -141,12 +144,12 @@ impl HttpClient for FakeHttp {
 
     fn probe(&self, url: &str) -> Result<(), WizardError> {
         let _ = url;
-        // Los fixtures existentes modelan payloads, no alcanzabilidad; los tests de T13 usan DeadNetwork.
+        // Existing fixtures model payloads, not reachability; T13 tests use DeadNetwork.
         Ok(())
     }
 }
 
-/// Red caída: `probe` falla tipado y no sirve nada (R-offline-1).
+/// Network down: `probe` fails in a typed way and serves nothing (R-offline-1).
 pub struct DeadNetwork;
 
 impl HttpClient for DeadNetwork {
@@ -169,13 +172,14 @@ impl HttpClient for DeadNetwork {
 }
 
 /// `HostProbe` fake: fully configurable fixtures, `None` = probe failed.
-/// Con contador de snapshots (L5-1): el menú debe capturar los facts UNA
-/// vez por corrida, no re-probar por fila.
+/// With a snapshot counter (L5-1): the menu must capture the facts ONCE
+/// per run, not re-probe per row.
 pub struct FakeHost {
     ram_total_gb: Option<f64>,
     ram_available_gb: Option<f64>,
     disk_free_gb: Option<f64>,
     gpus: Vec<GpuInfo>,
+    gpu_tool_present: bool,
     snapshots: RefCell<usize>,
 }
 
@@ -192,21 +196,30 @@ impl FakeHost {
             ram_available_gb,
             disk_free_gb,
             gpus,
+            gpu_tool_present: false,
             snapshots: RefCell::new(0),
         }
     }
 
-    /// Snapshots servidos: 1 por corrida del menú (pin L5-1). `allow` porque
-    /// targets sin este pin no lo tocan (common es módulo compartido).
+    /// Express a present `nvidia-smi`/`rocm-smi` that produced no GPU: an
+    /// empty `gpus` answers `GpuProbeOutcome::Failed` instead of `ToolAbsent`.
+    #[must_use]
+    pub fn with_gpu_probe_failed(mut self) -> Self {
+        self.gpu_tool_present = true;
+        self
+    }
+
+    /// Snapshots served: 1 per menu run (pin L5-1). `allow` because
+    /// targets without this pin do not touch it (common is a shared module).
     #[allow(dead_code)]
     pub fn snapshot_count(&self) -> usize {
         *self.snapshots.borrow()
     }
 }
 
-/// Host sin GPU para los `UpdateDeps` de test (U4/U5 inertes por artefacto):
-/// `FakeHost` no es `Sync` (lleva `RefCell`), así que no puede vivir en un
-/// `static`; el leak por llamada es el coste aceptado en tests.
+/// Host with no GPU for the `UpdateDeps` test (U4/U5 inert by artifact):
+/// `FakeHost` is not `Sync` (it holds a `RefCell`), so it cannot live in a
+/// `static`; the leak per call is the accepted cost in tests.
 pub fn no_gpu_host() -> &'static FakeHost {
     Box::leak(Box::new(FakeHost::new(None, None, None, Vec::new())))
 }
@@ -228,12 +241,19 @@ impl HostProbe for FakeHost {
         self.gpus.clone()
     }
 
+    fn gpu_probe_outcome(&self, gpus: &[GpuInfo]) -> tepochcalli::ports::GpuProbeOutcome {
+        tepochcalli::ports::GpuProbeOutcome::from_probe(self.gpu_tool_present, gpus)
+    }
+
     fn snapshot(&self) -> tepochcalli::ports::HostFacts {
         *self.snapshots.borrow_mut() += 1;
+        let gpus = self.gpus.clone();
+        let gpu_probe_outcome = self.gpu_probe_outcome(&gpus);
         tepochcalli::ports::HostFacts {
             ram_total_gb: self.ram_total_gb,
             ram_available_gb: self.ram_available_gb,
-            gpus: self.gpus.clone(),
+            gpus,
+            gpu_probe_outcome,
         }
     }
 }
@@ -269,8 +289,8 @@ impl PayloadSource for FakePayload {
         })
     }
 
-    // El fake no reimplementa la semántica de staging: delega en el adaptador
-    // real (los tests de H7 ejercitan el camino de producción).
+    // The fake does not reimplement staging semantics: it delegates to the real
+    // adapter (H7 tests exercise the production path).
     fn stage_scopes(
         &self,
         dest: &Path,
@@ -282,9 +302,9 @@ impl PayloadSource for FakePayload {
     }
 }
 
-/// `Ui` fake de cancelación (H7/H8): delega en [`HeadlessUi`] y, en
-/// `run_cancellable`, dispara el token ANTES del trabajo — el caso determinista
-/// «el usuario canceló al abrir la pantalla».
+/// Cancellation fake `Ui` (H7/H8): delegates to [`HeadlessUi`] and, in
+/// `run_cancellable`, fires the token BEFORE the work — the deterministic case
+/// "the user cancelled when opening the screen".
 #[derive(Default)]
 pub struct CancellingUi {
     inner: HeadlessUi,
@@ -368,7 +388,7 @@ impl Ui for ScriptedUi {
     }
 
     fn input_secret(&self, _prompt: &str) -> Result<String, WizardError> {
-        // Misma cola que `input`: el script no especifica eco.
+        // Same queue as `input`: the script does not specify echo.
         self.script
             .borrow_mut()
             .inputs
@@ -379,7 +399,7 @@ impl Ui for ScriptedUi {
     fn panel(&self, _title: &str, _body: &str) {}
 
     fn menu(&self, view: &MenuView<'_>) -> Result<MenuAction, WizardError> {
-        // Misma cola que `select`: el guion elige por índice de botón.
+        // Same queue as `select`: the script picks by button index.
         let index = self
             .script
             .borrow_mut()
@@ -390,25 +410,25 @@ impl Ui for ScriptedUi {
     }
 }
 
-// --- RecordingProc: CommandRunner fake que REGISTRA argv/env (T12/T16) ---
+// --- RecordingProc: CommandRunner fake that RECORDS argv/env (T12/T16) ---
 
-/// Una invocación hija registrada: programa, argv, cwd y env (copias propias).
+/// A recorded child invocation: program, argv, cwd and env (own copies).
 #[derive(Debug, Clone)]
 pub struct Call {
-    /// Programa lanzado (intérprete del venv o binario).
+    /// Launched program (venv interpreter or binary).
     pub program: String,
-    /// Argumentos, en orden.
+    /// Arguments, in order.
     pub args: Vec<String>,
-    /// Directorio de ejecución.
+    /// Execution directory.
     pub cwd: PathBuf,
-    /// Variables de entorno explícitas de la llamada.
+    /// Explicit environment variables of the call.
     pub env: Vec<(String, String)>,
 }
 
-/// `CommandRunner` fake que REGISTRA cada llamada antes de repertir el
-/// guion: única forma de afirmar «no se lanzó el gate» / «la clave llegó
-/// solo al env de un hijo» (FakeProc no guarda argv/env). Guion agotado
-/// (o llamada inesperada) es `Internal` — bug del test.
+/// `CommandRunner` fake that RECORDS each call before replaying the
+/// script: the only way to assert "the gate was not launched" / "the key reached
+/// only a child's env" (FakeProc does not store argv/env). Script exhausted
+/// (or unexpected call) is `Internal` — a test bug.
 pub struct RecordingProc {
     script: RefCell<VecDeque<Result<CommandOutput, WizardError>>>,
     calls: RefCell<Vec<Call>>,
@@ -435,12 +455,12 @@ impl RecordingProc {
         self
     }
 
-    /// Calls registradas hasta ahora (copias propias), sin el probe.
+    /// Calls recorded so far (own copies), without the probe.
     pub fn calls(&self) -> Vec<Call> {
         self.calls.borrow().clone()
     }
 
-    /// Llamadas al probe de metadatos (argv completo, sin huesos).
+    /// Metadata probe calls (full argv, no bones).
     pub fn probe_calls(&self) -> Vec<Call> {
         self.probe_calls.borrow().clone()
     }
@@ -479,48 +499,48 @@ impl CommandRunner for RecordingProc {
     }
 }
 
-// --- TapUi: Ui fake que graba todo y responde por guion (T11(g)) ---
+// --- TapUi: fake Ui that records everything and answers by script (T11(g)) ---
 
-/// Evento de UI grabado, en orden de llamada (la respuesta viene del script,
-/// nunca del evento).
+/// Recorded UI event, in call order (the answer comes from the script,
+/// never from the event).
 #[derive(Debug, Clone)]
 pub enum UiEvent {
-    /// `select`: prompt, opciones y fila preseleccionada.
+    /// `select`: prompt, options and preselected row.
     Select {
         /// Prompt mostrado.
         prompt: String,
-        /// Opciones mostradas, en orden.
+        /// Options shown, in order.
         options: Vec<String>,
         /// Fila preseleccionada.
         default: usize,
     },
-    /// `input`: prompt (canal con eco) y el relleno por omisión ofrecido
-    /// (`None` = sin default — pin ADR-020 de los prompts de id libre).
+    /// `input`: prompt (echo channel) and the default fill offered
+    /// (`None` = no default — ADR-020 pin of the free-id prompts).
     Input {
         /// Prompt mostrado.
         prompt: String,
-        /// Valor por omisión ofrecido al usuario, si lo hay.
+        /// Default value offered to the user, if any.
         default: Option<String>,
     },
-    /// `input_secret`: prompt (canal SIN eco).
+    /// `input_secret`: prompt (channel with NO echo).
     Secret {
         /// Prompt mostrado.
         prompt: String,
     },
-    /// `panel`: título y cuerpo.
+    /// `panel`: title and body.
     Panel {
-        /// Título del panel.
+        /// Panel title.
         title: String,
-        /// Cuerpo del panel.
+        /// Panel body.
         body: String,
     },
 }
 
 /// `Ui` fake that records every prompt/panel (never the answers) and
 /// answers from its script; exhausted script is `UserAborted` (same
-/// invariant as `ScriptedUi`). `captured()` expone los formatos de captura
-/// EXACTOS que aserta `int_embedder_menu`; `events()` da la secuencia
-/// ordenada para los tests de orden de pasos y de paneles.
+/// invariant as `ScriptedUi`). `captured()` exposes the exact capture formats
+/// asserted by `int_embedder_menu`; `events()` gives the sequence
+/// ordered for the step-order and panel tests.
 pub struct TapUi {
     selects: RefCell<VecDeque<usize>>,
     inputs: RefCell<VecDeque<String>>,
@@ -537,12 +557,12 @@ impl TapUi {
         }
     }
 
-    /// Eventos grabados, en orden.
+    /// Recorded events, in order.
     pub fn events(&self) -> Vec<UiEvent> {
         self.events.borrow().clone()
     }
 
-    /// Captura de texto con los formatos exactos del menú:
+    /// Text capture with the menu's exact formats:
     /// `SELECT default={d} {prompt} :: {opts}` · `INPUT {p}` ·
     /// `SECRET INPUT {p}` · `PANEL {t} :: {b}`.
     pub fn captured(&self) -> Vec<String> {
@@ -565,7 +585,7 @@ impl TapUi {
             .collect()
     }
 
-    /// `(título, cuerpo)` de los paneles emitidos, en orden de llamada.
+    /// `(title, body)` of the emitted panels, in call order.
     pub fn panels(&self) -> Vec<(String, String)> {
         self.events
             .borrow()
@@ -625,16 +645,16 @@ impl Ui for TapUi {
     }
 
     fn menu(&self, view: &MenuView<'_>) -> Result<MenuAction, WizardError> {
-        // Delegación: graba un `Select` con los labels del menú y valida el
-        // índice contra los botones habilitados.
+        // Delegation: records a `Select` with the menu labels and validates the
+        // index against the enabled buttons.
         let labels: Vec<&str> = view.spec.buttons.iter().map(|b| b.action.label()).collect();
         let index = self.select("menu", &labels, 0)?;
         choose(view.spec, index)
     }
 }
 
-/// `MenuView` de los tests de puerto: versiones fijas y embedder sin
-/// configurar (los valores reales los arma `home_view` en producción).
+/// `MenuView` of the port tests: fixed versions and embedder without
+/// configuring (the real values are built by `home_view` in production).
 pub fn menu_view(spec: &MenuSpec) -> MenuView<'_> {
     MenuView {
         spec,
@@ -645,17 +665,17 @@ pub fn menu_view(spec: &MenuSpec) -> MenuView<'_> {
     }
 }
 
-// --- Fixtures de vault instalado y del gate (T16/T17) ---
+// --- Fixtures of an installed vault and of the gate (T16/T17) ---
 
-/// Host estándar de swap/menú/atomicidad: 16 GiB RAM (total y disponible),
-/// 100 GiB libres y sin GPU.
+/// Standard host for swap/menu/atomicity: 16 GiB RAM (total and available),
+/// 100 GiB free and no GPU.
 pub fn host_16gb() -> FakeHost {
     FakeHost::new(Some(16.0), Some(16.0), Some(100.0), Vec::new())
 }
 
-/// Núcleo de vault ya instalado (T16/T17): dirs del runtime, config local,
-/// sidecar de índice, índice vivo e intérprete del venv. El resto del
-/// fixture (caches HF, ficheros de usuario) queda en cada test.
+/// Core of an already-installed vault (T16/T17): runtime dirs, local config,
+/// index sidecar, live index and venv interpreter. The rest of the
+/// fixture (HF caches, user files) stays in each test.
 pub fn seed_runtime(vault: &Path, config_model: &str, meta_model: &str) {
     let rt = vault.join(".tepochcalli");
     for dir in ["db", "models", "bin", "venv/bin"] {
@@ -677,9 +697,9 @@ pub fn seed_runtime(vault: &Path, config_model: &str, meta_model: &str) {
         .expect("venv python fixture");
 }
 
-/// Salida OK del gate test-embed (contrato T12). El `rss` es `Option`:
-/// el parse de producción admite su ausencia y el fixture puede omitirlo
-/// (`None`); un `u64` directo sigue valiendo para los fixtures con medida.
+/// OK output of the test-embed gate (T12 contract). `rss` is `Option`:
+/// production parsing admits its absence and the fixture may omit it
+/// (`None`); a direct `u64` still works for fixtures with a measurement.
 pub fn gate_ok(
     model: &str,
     dims: u32,
@@ -697,7 +717,7 @@ pub fn gate_ok(
     })
 }
 
-/// Salida OK de un hijo fake (`status` 0, stderr vacío).
+/// OK output of a fake child (`status` 0, empty stderr).
 pub fn cmd_ok(stdout: &str) -> Result<CommandOutput, WizardError> {
     Ok(CommandOutput {
         status: 0,
@@ -706,8 +726,8 @@ pub fn cmd_ok(stdout: &str) -> Result<CommandOutput, WizardError> {
     })
 }
 
-/// Directorios de backup de Update (`<prefix><UTC>`) en la raíz del vault,
-/// ordenados. Los backups nunca se purgan (ADR-024 §4.3).
+/// Update backup directories (`<prefix><UTC>`) at the vault root,
+/// sorted. Backups are never purged (ADR-024 §4.3).
 pub fn backup_dirs(vault: &Path) -> Vec<PathBuf> {
     let mut out: Vec<PathBuf> = std::fs::read_dir(vault)
         .expect("vault readable")
@@ -725,9 +745,9 @@ pub fn backup_dirs(vault: &Path) -> Vec<PathBuf> {
     out
 }
 
-/// `Ui` que captura la `ProgressSpec` y el contador de `done()` de cada
-/// `run_stages`, delegando el resto en `TapUi` (paneles/eventos). Lo que
-/// asertan los tests es la DECLARACIÓN de hitos del producto, no el render.
+/// `Ui` that captures the `ProgressSpec` and the `done()` counter of each
+/// `run_stages`, delegating the rest to `TapUi` (panels/events). What the
+/// tests assert is the product's milestone DECLARATION, not the render.
 pub struct ProgressTapUi {
     inner: TapUi,
     specs: RefCell<Vec<ProgressSpec>>,
@@ -735,22 +755,36 @@ pub struct ProgressTapUi {
 }
 
 impl ProgressTapUi {
-    /// Sin guion: los flujos que solo declaran hitos nunca piden respuestas.
+    /// No script: flows that only declare milestones never ask for answers.
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// Specs de cada `run_stages`, en orden de llamada.
+    /// With script (beta.18): captures specs AND answers prompts like `TapUi`.
+    pub fn with_script(selects: Vec<usize>, inputs: Vec<String>) -> Self {
+        Self {
+            inner: TapUi::new(selects, inputs),
+            specs: RefCell::new(Vec::new()),
+            done: RefCell::new(Vec::new()),
+        }
+    }
+
+    /// Text capture delegated to the internal `TapUi`.
+    pub fn captured(&self) -> Vec<String> {
+        self.inner.captured()
+    }
+
+    /// Specs of each `run_stages`, in call order.
     pub fn specs(&self) -> Vec<ProgressSpec> {
         self.specs.borrow().clone()
     }
 
-    /// Contador de `done()` tras cada `run_stages`, en orden de llamada.
+    /// `done()` counter after each `run_stages`, in call order.
     pub fn done(&self) -> Vec<usize> {
         self.done.borrow().clone()
     }
 
-    /// Paneles emitidos, en orden (delegado en `TapUi`).
+    /// Emitted panels, in order (delegated to `TapUi`).
     pub fn panels(&self) -> Vec<(String, String)> {
         self.inner.panels()
     }
@@ -807,18 +841,18 @@ impl Ui for ProgressTapUi {
     }
 }
 
-/// `LiveOutput` que captura las líneas de log de la operación (F7: scans y
-/// avisos viajan por `emit_log`, no por paneles). Se instala con
-/// [`LogSink::install`] en el hilo del test y se retira con
-/// [`LogSink::uninstall`]. Opcionalmente cancela un token al ver una
-/// línea (punto determinista de cancelación a mitad de corrida).
+/// `LiveOutput` capturing the operation's log lines (F7: scans and
+/// warnings travel via `emit_log`, not via panels). Installed with
+/// [`LogSink::install`] on the test thread and removed with
+/// [`LogSink::uninstall`]. Optionally cancels a token upon seeing a
+/// line (deterministic cancellation point mid-run).
 pub struct LogSink {
     lines: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
     cancel_on: Option<(String, CancelToken)>,
 }
 
 impl LogSink {
-    /// Sink que solo captura, instalado como salida viva de este hilo.
+    /// Sink that only captures, installed as live output of this thread.
     pub fn install() -> std::sync::Arc<Self> {
         let sink = std::sync::Arc::new(Self {
             lines: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
@@ -830,8 +864,8 @@ impl LogSink {
         sink
     }
 
-    /// Sink que además dispara `token` al capturar una línea que contiene
-    /// `needle` (sustituye al antiguo trigger por panel R1).
+    /// Sink that also fires `token` when capturing a line containing
+    /// `needle` (replaces the old panel trigger R1).
     pub fn install_cancelling(needle: &str, token: CancelToken) -> std::sync::Arc<Self> {
         let sink = std::sync::Arc::new(Self {
             lines: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
@@ -843,14 +877,14 @@ impl LogSink {
         sink
     }
 
-    /// Retira la salida viva instalada por este sink.
+    /// Removes the live output installed by this sink.
     pub fn uninstall() {
         set_live_output(None);
     }
 
-    /// Líneas capturadas, unidas por `\n`.
+    /// Captured lines, joined by `\n`.
     pub fn text(&self) -> String {
-        self.lines.lock().expect("líneas del sink").join("\n")
+        self.lines.lock().expect("lines of the sink").join("\n")
     }
 }
 
@@ -863,7 +897,7 @@ impl LiveOutput for LogSink {
         }
         self.lines
             .lock()
-            .expect("líneas del sink")
+            .expect("lines of the sink")
             .push(line.to_string());
     }
 

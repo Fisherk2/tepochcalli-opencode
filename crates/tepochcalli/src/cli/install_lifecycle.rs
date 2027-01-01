@@ -1,7 +1,7 @@
-//! Ciclo de vida del install (split de `install.rs`, S3): primer write,
-//! compensación V-18 y reporte del rollback. `install.rs` conserva el
-//! composition root (flags, gates, destino); aquí vive lo que corre DESPUÉS
-//! de la preparación, tal como anticipaba la cabecera de `install.rs`.
+//! Install life cycle (split of `install.rs`, S3): first write, V-18
+//! compensation and rollback reporting. `install.rs` preserves the root
+//! composition (flags, gates, destination); Here is what runs AFTER
+//! preparation, just as the `install.rs` header anticipated.
 
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
@@ -20,7 +20,8 @@ use super::install::PreparedInstall;
 use super::install_phases::run_phases;
 use super::report::report_failure;
 
-/// R-offline-3 (T15): huella read-only del vault ANTES del primer write.
+/// R-offline-3 (T15): read-only fingerprint of the vault BEFORE the
+/// first write.
 pub(crate) fn capture_and_ensure(
     ui: &dyn tepochcalli::ports::Ui,
     raw: &str,
@@ -28,9 +29,9 @@ pub(crate) fn capture_and_ensure(
     prompt: &CancelToken,
     prompt_guard: &mut Option<SigintGuard>,
 ) -> Result<(VaultPath, InstallSnapshot), u8> {
-    // Un config/fichero vivo ilegible aborta AQUÍ, antes del primer write:
-    // sin snapshot no hay rollback fiable y el rollback no puede borrar lo
-    // que el snapshot no pudo leer.
+    // An unreadable config/live file aborts HERE, before the first write:
+    // without snapshot there is no reliable rollback and rollback cannot
+    // erase what the snapshot could not read.
     let snapshot = match InstallSnapshot::capture(Path::new(raw)) {
         Ok(snapshot) => snapshot,
         Err(err) => {
@@ -43,18 +44,19 @@ pub(crate) fn capture_and_ensure(
             ))
         }
     };
-    // Alcance prompt: un Ctrl+C apenas antes del primer write no toca nada.
+    // Scope prompt: a Ctrl+C just before the first write does not touch
+    // anything.
     if prompt.is_cancelled() {
         return Err(WizardError::UserAborted.exit_code());
     }
     match ensure_vault_dir(Path::new(raw)) {
         Ok(path) => Ok((path, snapshot)),
         Err(err) => {
-            // Orden: causa (panel tipado) → estado MEDIDO del rollback → exit.
-            // El panel se emite SIEMPRE: sin causa, el 42 no explica nada.
+            // Order: cause (typed panel) → MEASURED rollback status → exit.
+            // The panel is ALWAYS issued: without cause, 42 explains nothing.
             let code = report_failure(ui, None, "install: vault directory failed", err, None);
-            // V-18 aplica también aquí: retirar el guard antes de compensar
-            // deja el manejador por omisión para una salida forzada.
+            // V-18 applies here too: removing the guard before compensating
+            // leaves the default handler for a forced exit.
             drop(prompt_guard.take());
             allow_forced_exit(stderr);
             if !compensate_and_announce(ui, stderr, Path::new(raw), &snapshot, false) {
@@ -65,9 +67,10 @@ pub(crate) fn capture_and_ensure(
     }
 }
 
-/// V-18: `signal-hook` mantiene su handler global aunque se dropee el guard,
-/// así que un SIGINT sin acción registrada se DESCARTA. Registrar el shutdown
-/// condicional devuelve al usuario la salida forzada (130, como SIGINT).
+/// V-18: `signal-hook` keeps its global handler even if the guard is dropped,
+/// so a SIGINT with no registered action is DISCARDED. Registering the
+/// conditional shutdown returns the forced exit (130, like SIGINT) to the
+/// user.
 pub(crate) fn allow_forced_exit(stderr: &mut dyn std::io::Write) {
     let forced = Arc::new(AtomicBool::new(true));
     if signal_hook::flag::register_conditional_shutdown(
@@ -77,8 +80,8 @@ pub(crate) fn allow_forced_exit(stderr: &mut dyn std::io::Write) {
     )
     .is_err()
     {
-        // Sin registro, un segundo SIGINT se descarta: el aviso no puede
-        // prometer una salida que no existe.
+        // Without registration, a second SIGINT is discarded: the
+        // warning cannot promise output that does not exist.
         let _ = writeln!(
             stderr,
             "install: warning: could not register the forced V-18 exit"
@@ -86,16 +89,16 @@ pub(crate) fn allow_forced_exit(stderr: &mut dyn std::io::Write) {
     }
 }
 
-/// Una línea de anuncio: a la consola (stderr) y, con el mismo texto, al
-/// log de la corrida (S2: el archivo no debe acabar en «stage failed»).
+/// An announcement line: to the console (stderr) and, with the same
+/// text, to the run log (S2: the file must not end in "stage failed").
 fn emit(stderr: &mut dyn std::io::Write, line: &str) {
     let _ = writeln!(stderr, "{line}");
     log_milestone(line);
 }
 
-/// V-18: aviso ANTES de la compensación. Disuade de interrumpir, pero no lo
-/// impide: una salida forzada a mitad puede dejar restos y no se promete lo
-/// contrario en ese camino.
+/// V-18: notice BEFORE compensation. It discourages interruption, but it
+/// does not prevent it: a forced exit halfway through can leave remains and
+/// the opposite is not promised on that path.
 pub(crate) fn cancel_notice(stderr: &mut dyn std::io::Write) {
     emit(
         stderr,
@@ -103,10 +106,10 @@ pub(crate) fn cancel_notice(stderr: &mut dyn std::io::Write) {
     );
 }
 
-/// Alcance FASE (I1–I5): el token se comparte con la UI, los gates y el
-/// watcher de `kill_group`. El guard se retira ANTES de V-18: el aviso se
-/// imprime primero y un segundo SIGINT permite la salida forzada (decisión
-/// del dueño 2026-12-02), con el riesgo de restos que el aviso disuade.
+/// PHASE Scope (I1–I5): The token is shared with the UI, gates, and
+/// `kill_group` watcher. The guard leaves BEFORE V-18: the notice is
+/// printed first and a second SIGINT allows forced departure (owner
+/// decision 2026-12-02), with the risk of debris that the notice deters.
 pub(crate) fn run_phases_and_rollback(
     prepared: &PreparedInstall,
     stdout: &mut dyn std::io::Write,
@@ -123,24 +126,27 @@ pub(crate) fn run_phases_and_rollback(
         stderr,
         &cancel,
     );
-    // I-3: una señal tardía no reetiqueta un fallo de fase ya decidido.
+    // I-3: A late signal does not relabel an already decided phase
+    // fault.
     if code == 0 && cancel.is_cancelled() {
         code = WizardError::UserAborted.exit_code();
     }
-    // V-18 (decisión del dueño 2026-12-02): el guard de fase se retira ANTES
-    // de compensar; un segundo SIGINT llega al manejador por omisión y puede
-    // terminar la aplicación. El aviso disuade, pero no impide la salida.
+    // V-18 (owner decision 2026-12-02): phase guard removed BEFORE
+    // compensating; a second SIGINT reaches the default handler and can
+    // terminate the application. The warning deters, but does not prevent
+    // departure.
     drop(sigint);
     allow_forced_exit(stderr);
 
-    // La evidencia de escritura decide si un 41 compensa (ADR-019: «vault
-    // byte-idéntico» solo vale si no se escribió nada). Esc en V-10 sale 41
-    // sin rollback; Esc tras I1 (V-19 incluida) compensa.
+    // The write evidence decides whether a 41 pays (ADR-019: "vault
+    // byte-identical" only counts if nothing was written). Esc on V-10
+    // comes out 41 without rollback; Esc after I1 (V-19 included)
+    // compensates.
     let wrote = prepared.snapshot.wrote_phases(prepared.vault.as_path());
     if cancel.should_compensate(code, wrote) {
-        // El motivo se captura ANTES del rollback (I-3): un Ctrl+C durante la
-        // compensación no puede decir «revertida tras cancelar» cuando la
-        // fase ya había fallado con otro código.
+        // The reason is captured BEFORE the rollback (I-3): a Ctrl+C during
+        // offset cannot say "rollback after abort" when the phase had already
+        // failed with other code.
         let cancelled = cancel.is_cancelled() && code == WizardError::UserAborted.exit_code();
         if !compensate_and_announce(
             prepared.ui.as_ref(),
@@ -149,20 +155,21 @@ pub(crate) fn run_phases_and_rollback(
             &prepared.snapshot,
             cancelled,
         ) {
-            // P0-1: no se afirma lo que no se midió; si quedan restos, se
-            // devuelve el código de fase fallida, no el del fallo original.
+            // P0-1: what was not measured is not stated; If there are
+            // traces left, the failed phase code is returned, not the
+            // original failure code.
             return WizardError::PhaseFailed.exit_code();
         }
     }
     code
 }
 
-/// Compensación V-18 compartida por `run_phases_and_rollback` y
-/// `capture_and_ensure`: aviso → pantalla V‑18 PREDICHA bajo la barra (entra
-/// ANTES de compensar, con cronómetro vivo y avance por bloque) → rollback
-/// medido → reporte MEDIDO. Devuelve `false` si quedan restos; el llamador
-/// decide el 42. La barra de rollback es la ÚNICA durante la compensación:
-/// sin ella, un borrado largo parecía un cuelgue con la barra congelada.
+/// V-18 compensation shared by `run_phases_and_rollback` and
+/// `capture_and_ensure`: warning → PREDICTED V-18 screen under the bar
+/// (enters BEFORE compensation, with live timer and progress per block) →
+/// measured rollback → MEASURED report. Returns `false` if remnants remain;
+/// the caller decides 42. The rollback bar is the ONLY one during clearing:
+/// without it, a long erase looked like a hang with the bar frozen.
 fn compensate_and_announce(
     ui: &dyn Ui,
     stderr: &mut dyn std::io::Write,
@@ -193,9 +200,9 @@ fn compensate_and_announce(
     announce_rollback(stderr, vault, cancelled, &report)
 }
 
-/// Escribe el resultado MEDIDO del rollback (P0-1). Devuelve `true` cuando no
-/// quedó ningún resto; `preserved` nunca cuenta como resto. `elapsed_ms` va
-/// primero para que una compensación larga deje de parecer un cuelgue.
+/// Writes the MEASURED result of the rollback (P0-1). Returns `true` when
+/// there are no remainders left; `preserved` never counts as remainder.
+/// `elapsed_ms` goes first so that a long offset stops looking like a hang.
 pub(crate) fn announce_rollback(
     stderr: &mut dyn std::io::Write,
     vault: &Path,
@@ -209,10 +216,10 @@ pub(crate) fn announce_rollback(
         elapsed_ms,
         error,
     } = report;
-    // V-18 entra limpia con el bloque común; la lista de restaurados es la
-    // evidencia MEDIDA del rollback, no una promesa (P0-1). F10: clear
-    // antes de reescribirla — la pantalla del plan ya se pintó como
-    // cabecera del rollback y no debe quedar duplicada en pantalla.
+    // V-18 enters clean with the common block; the restored list is
+    // MEASURED evidence of the rollback, not a promise (P0-1). F10: clear
+    // before rewriting — the plan screen has already been painted as the
+    // rollback header and should not be duplicated on the screen.
     let screen = tepochcalli::adapters::ui_wizard::rollback_screen(&home_view(vault), compensated);
     let rendered = screen.render();
     tepochcalli::ports::clear_screen();
@@ -280,7 +287,7 @@ mod tests {
 
     #[test]
     fn un_fallo_de_fase_no_se_afirma_revertido_tras_cancelar() {
-        let vault = tempfile::tempdir().expect("tempdir del vault");
+        let vault = tempfile::tempdir().expect("vault tempdir");
         let mut stderr = Vec::new();
         assert!(announce_rollback(
             &mut stderr,
@@ -291,19 +298,19 @@ mod tests {
         let text = String::from_utf8(stderr).expect("utf-8");
         assert!(
             !text.contains("reverted after cancel"),
-            "sin motivo de cancelación no se afirma: {text}"
+            "with no cancellation reason it is not claimed: {text}"
         );
         assert!(text.contains("rollback applied"), "{text}");
     }
 
-    /// S2: cada línea del anuncio llega también al log de la corrida, con
-    /// el mismo texto que vio la consola (pid 47: único en esta suite).
+    /// S2: each announcement line also reaches the run log, with
+    /// the same text the console saw (pid 47: unique in this suite).
     #[test]
     fn el_anuncio_de_rollback_queda_en_el_log_de_la_corrida() {
         use tepochcalli::application::failure::{begin_run_log_in, end_run_log, run_log_path_in};
 
-        let vault = tempfile::tempdir().expect("tempdir del vault");
-        let dir = tempfile::tempdir().expect("tempdir del log");
+        let vault = tempfile::tempdir().expect("vault tempdir");
+        let dir = tempfile::tempdir().expect("log tempdir");
         end_run_log();
         begin_run_log_in(dir.path(), 47);
         let mut stderr = Vec::new();
@@ -315,8 +322,7 @@ mod tests {
         ));
         end_run_log();
 
-        let body =
-            std::fs::read_to_string(run_log_path_in(dir.path(), 47)).expect("log de la corrida");
+        let body = std::fs::read_to_string(run_log_path_in(dir.path(), 47)).expect("run log");
         assert!(body.contains("install: rollback elapsed_ms=1"), "{body}");
         assert!(body.contains("install: undone: I1"), "{body}");
         assert!(body.contains("rollback applied"), "{body}");
@@ -324,7 +330,7 @@ mod tests {
 
     #[test]
     fn un_error_de_compensacion_tiene_su_propia_clave() {
-        let vault = tempfile::tempdir().expect("tempdir del vault");
+        let vault = tempfile::tempdir().expect("vault tempdir");
         let mut stderr = Vec::new();
         assert!(announce_rollback(
             &mut stderr,
@@ -336,7 +342,7 @@ mod tests {
         assert!(text.contains("install: undone: I1"), "{text}");
         assert!(
             !text.contains("undone: error while undoing"),
-            "el error no es una fase deshecha: {text}"
+            "the error is not an undone phase: {text}"
         );
         assert!(
             text.contains("install: error while undoing: permission denied"),

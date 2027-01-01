@@ -1,44 +1,44 @@
-# Spec: Cuerpos de los 9 comandos del payload (inglés materializado, contrato español)
+# Spec: Bodies of the payload's 9 commands (materialized English, Spanish contract)
 
-* **Status:** Approved (BLUEPRINT APPROVED 2026-11-09 — gate concedido por congelamiento del dueño: 40 skills definitivas, `cf17f31`/`2e62e60`) · **Enmendada 2026-11-09** (D-P5-2: skills citadas alineadas al congelado de 40; reglas V2 re-verificadas contra el tag v2.2.6)
-* **Fase:** Phase 4 (diseño) — Phase 5 ejecuta literal, sin reinterpretación (D-P4-1)
+* **Status:** Approved (BLUEPRINT APPROVED 2026-11-09 — gate granted by owner freeze: 40 definitive skills, `cf17f31`/`2e62e60`) · **Amended 2026-11-09** (D-P5-2: cited skills aligned to the freeze of 40; V2 rules re-verified against tag v2.2.6)
+* **Phase:** Phase 4 (design) — Phase 5 executes literally, with no reinterpretation (D-P4-1)
 * **Date:** 2026-11-04
 * **Author:** Technical Writer (calpulli T6, Phase 4)
-* **Reviewers:** Product Owner (usuario)
-* **Traceability:** [docs/BACKLOG.md](../docs/BACKLOG.md) BACKLOG.md §2 / US-008 (tabla de comandos y fases metodológicas); [specs/spec-agent-workflow.md](spec-agent-workflow.md) (D9.2 comandos→bandejas, D9.3 desviación de Pochteca, frontmatter de evidencia e informes); [specs/spec-payload-skills.md](spec-payload-skills.md) §Tabla de invocación (qué tools ejecuta cada comando — no se duplica aquí); [specs/spec-payload-permissions.md](spec-payload-permissions.md) (superficie de escritura por agente); [specs/spec-payload-vault.md](spec-payload-vault.md) §Reglas de formato OpenCode V2 (frontmatter permitido, `!`cmd`` y `@paths` prohibidos, D-P4-6 idioma, D-P4-8 guía canónica `command_example.md`)
+* **Reviewers:** Product Owner (user)
+* **Traceability:** [docs/BACKLOG.md](../docs/BACKLOG.md) BACKLOG.md §2 / US-008 (commands and methodological phases table); [specs/spec-agent-workflow.md](spec-agent-workflow.md) (D9.2 commands→trays, D9.3 Pochteca deviation, evidence and report frontmatter); [specs/spec-payload-skills.md](spec-payload-skills.md) §Invocation table (which tools each command executes — not duplicated here); [specs/spec-payload-permissions.md](spec-payload-permissions.md) (per-agent write surface); [specs/spec-payload-vault.md](spec-payload-vault.md) §OpenCode V2 format rules (allowed frontmatter, forbidden `!`cmd`` and `@paths`, D-P4-6 language, D-P4-8 canonical guide `command_example.md`)
 
 ## Summary
 
-Esta spec es dueña de los **9 cuerpos de comando** (`.opencode/commands/*.md`) y de su
-frontmatter, movidos aquí desde [specs/spec-payload-vault.md](spec-payload-vault.md) al partirse el
-blueprint. El artefacto que Phase 5 materializa va en **inglés** (D-P4-6); los tres cuerpos
-españoles ya congelados se conservan como **contrato de referencia** (§Contrato de referencia).
-La tabla de invocación 9×4 y la matriz de skills viven en
-[specs/spec-payload-skills.md](spec-payload-skills.md) y **no se repiten** aquí; esta spec solo
-declara qué tools MCP invoca cada cuerpo.
+This spec owns the **9 command bodies** (`.opencode/commands/*.md`) and their
+frontmatter, moved here from [specs/spec-payload-vault.md](spec-payload-vault.md) when the
+blueprint was split. The artifact Phase 5 materializes is in **English** (D-P4-6); the three already-frozen
+Spanish bodies are kept as the **reference contract** (§Reference contract).
+The 9×4 invocation table and the skills matrix live in
+[specs/spec-payload-skills.md](spec-payload-skills.md) and are **not repeated** here; this spec only
+states which MCP tools each body invokes.
 
-## Contrato de cada comando
+## Contract of each command
 
-Presupuesto por cuerpo: **≤35 líneas** (mismo techo que §Testing Strategy del blueprint).
-`agent:` solo puede ser uno de los cuatro primary con trabajo de pipeline (Itzamná no ejecuta).
+Per-body budget: **≤35 lines** (same ceiling as the blueprint's §Testing Strategy).
+`agent:` may only be one of the four primaries with pipeline work (Kukulkán does not execute).
 
-| Comando | `agent:` | Bandeja (D9.2) | Frontmatter | Cuerpo (líneas) |
+| Command | `agent:` | Tray (D9.2) | Frontmatter | Body (lines) |
 | --- | --- | --- | --- | --- |
-| `/rubric` | nezahualcoyotl | `01-tasks/` | `{command, agent, date}` | 24 líneas |
-| `/research` | pochteca | `01-tasks/research/` | `{agent, timestamp, fuentes, método, procedencia}` | 30 líneas |
-| `/validate` | chilam | `04-review/` | `{command, agent, target_doc, verdict}` | 26 líneas |
-| `/synthesize` | nezahualcoyotl | `01-tasks/` | `{command, agent, phase, date}` | 24 líneas |
-| `/cite` | chilam | `03-citations/` | `{command, agent, style, date}` | 24 líneas |
-| `/draft` | tlacuilo | `02-drafts/` | `{command, agent, outline, date}` | 24 líneas |
-| `/review` | chilam | `04-review/` | `{command, agent, target_doc, verdict}` | 24 líneas |
-| `/transform` | tlacuilo | `05-outputs/` | `{command, agent, source_draft, formats, date}` | 25 líneas |
-| `/update` | tlacuilo | `02-drafts/` | `{command, agent, date, revision_note}` | 24 líneas |
+| `/rubric` | nezahualcoyotl | `01-tasks/` | `{command, agent, date}` | 24 lines |
+| `/research` | pochteca | `01-tasks/research/` | `{agent, timestamp, fuentes, método, procedencia}` | 30 lines |
+| `/validate` | chilam | `04-review/` | `{command, agent, target_doc, verdict}` | 26 lines |
+| `/synthesize` | nezahualcoyotl | `01-tasks/` | `{command, agent, phase, date}` | 24 lines |
+| `/cite` | chilam | `03-citations/` | `{command, agent, style, date}` | 24 lines |
+| `/draft` | tlacuilo | `02-drafts/` | `{command, agent, outline, date}` | 24 lines |
+| `/review` | chilam | `04-review/` | `{command, agent, target_doc, verdict}` | 24 lines |
+| `/transform` | tlacuilo | `05-outputs/` | `{command, agent, source_draft, formats, date}` | 25 lines |
+| `/update` | tlacuilo | `02-drafts/` | `{command, agent, date, revision_note}` | 24 lines |
 
-## Cuerpos congelados (inglés)
+## Frozen bodies (English)
 
-Nueve bloques, cada uno el archivo completo (frontmatter + cuerpo). Esqueleto de casa tomado de
+Nine blocks, each the complete file (frontmatter + body). House skeleton taken from
 `command_example.md`: `## Pre-Flight` · `## Phase …` · `## Escalation` · `## Suggested Next Step`
-cerrado con cita en bloque. Sin `model`, sin `subagent`, sin `subtask`.
+closed with a block quote. No `model`, no `subagent`, no `subtask`.
 
 ### `/rubric`
 
@@ -310,41 +310,41 @@ Doubt about intent or arguments: `question`.
 > Update applied. Run `/review` to re-check the draft, or `/transform` to refresh the artifacts.
 ```
 
-## Mapa de los 7 elementos obligatorios
+## Map of the 7 mandatory elements
 
-(c) lista solo las tools que el cuerpo invoca de verdad; las 7 están nombradas en su `Pre-Flight`
-y el catálogo de decisión es la skill `tepochcalli-mcp` (no se duplica aquí).
+(c) lists only the tools the body actually invokes; the 7 are named in its `Pre-Flight`
+and the decision catalog is the `tepochcalli-mcp` skill (not duplicated here).
 
-| Comando | (a) fase UH | (b) args | (c) tools MCP | (d) `E_*` | (e) bandeja · frontmatter | (f) cita | (g) no-contaminación |
+| Command | (a) UH phase | (b) args | (c) MCP tools | (d) `E_*` | (e) tray · frontmatter | (f) citation | (g) non-contamination |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| `/rubric` | Definición | `$ARGUMENTS` | `search`, `rag_status` | `rag_status()` + `fix_hint` | `01-tasks/` · `{command, agent, date}` | `source_path » heading (chars x–y)` | WARN + continue |
-| `/research` | Recolección | `$ARGUMENTS` | `search`, `index_refresh`, `add_source`, `rag_status` | `rag_status()` + `fix_hint` | `01-tasks/research/` · `{agent, timestamp, fuentes, método, procedencia}` | `source_path » heading (chars x–y)` + URL | WARN + continue |
-| `/validate` | Evaluación Crítica | `$1` | `search`, `rag_status` | `rag_status()` + `fix_hint` | `04-review/` · `{command, agent, target_doc, verdict}` | `source_path » heading (chars x–y)` | WARN + continue |
-| `/synthesize` | Análisis | `$ARGUMENTS` | `search`, `rag_status` | `rag_status()` + `fix_hint` | `01-tasks/` · `{command, agent, phase, date}` | `source_path » heading (chars x–y)` | WARN + continue |
-| `/cite` | Gestión Bibliográfica | `$1` | `rag_status` (+ `search` solo a petición) | `rag_status()` + `fix_hint` | `03-citations/` · `{command, agent, style, date}` | `source_path » heading (chars x–y)` | WARN + continue |
-| `/draft` | Redacción | `$1`, `$ARGUMENTS` | `search`, `rag_status` | `rag_status()` + `fix_hint` | `02-drafts/` · `{command, agent, outline, date}` | `source_path » heading (chars x–y)` | WARN + continue |
-| `/review` | Refinamiento | `$1` | `search`, `rag_status` | `rag_status()` + `fix_hint` | `04-review/` · `{command, agent, target_doc, verdict}` | `source_path » heading (chars x–y)` | WARN + continue |
-| `/transform` | Diseminación | `$1`, `$ARGUMENTS` | `search`, `list_formats`, `convert_document`, `convert_base64`, `rag_status` | `rag_status()` + `fix_hint` | `05-outputs/` · `{command, agent, source_draft, formats, date}` | `source_path » heading (chars x–y)` | WARN + continue |
-| `/update` | Mantenimiento | `$1`, `$ARGUMENTS` | `search`, `index_refresh`, `add_source`, `rag_status` | `rag_status()` + `fix_hint` | `02-drafts/` · `{command, agent, date, revision_note}` | `source_path » heading (chars x–y)` | WARN + continue |
+| `/rubric` | Definition | `$ARGUMENTS` | `search`, `rag_status` | `rag_status()` + `fix_hint` | `01-tasks/` · `{command, agent, date}` | `source_path » heading (chars x–y)` | WARN + continue |
+| `/research` | Collection | `$ARGUMENTS` | `search`, `index_refresh`, `add_source`, `rag_status` | `rag_status()` + `fix_hint` | `01-tasks/research/` · `{agent, timestamp, fuentes, método, procedencia}` | `source_path » heading (chars x–y)` + URL | WARN + continue |
+| `/validate` | Critical evaluation | `$1` | `search`, `rag_status` | `rag_status()` + `fix_hint` | `04-review/` · `{command, agent, target_doc, verdict}` | `source_path » heading (chars x–y)` | WARN + continue |
+| `/synthesize` | Analysis | `$ARGUMENTS` | `search`, `rag_status` | `rag_status()` + `fix_hint` | `01-tasks/` · `{command, agent, phase, date}` | `source_path » heading (chars x–y)` | WARN + continue |
+| `/cite` | Bibliographic management | `$1` | `rag_status` (+ `search` only on request) | `rag_status()` + `fix_hint` | `03-citations/` · `{command, agent, style, date}` | `source_path » heading (chars x–y)` | WARN + continue |
+| `/draft` | Writing | `$1`, `$ARGUMENTS` | `search`, `rag_status` | `rag_status()` + `fix_hint` | `02-drafts/` · `{command, agent, outline, date}` | `source_path » heading (chars x–y)` | WARN + continue |
+| `/review` | Refinement | `$1` | `search`, `rag_status` | `rag_status()` + `fix_hint` | `04-review/` · `{command, agent, target_doc, verdict}` | `source_path » heading (chars x–y)` | WARN + continue |
+| `/transform` | Dissemination | `$1`, `$ARGUMENTS` | `search`, `list_formats`, `convert_document`, `convert_base64`, `rag_status` | `rag_status()` + `fix_hint` | `05-outputs/` · `{command, agent, source_draft, formats, date}` | `source_path » heading (chars x–y)` | WARN + continue |
+| `/update` | Maintenance | `$1`, `$ARGUMENTS` | `search`, `index_refresh`, `add_source`, `rag_status` | `rag_status()` + `fix_hint` | `02-drafts/` · `{command, agent, date, revision_note}` | `source_path » heading (chars x–y)` | WARN + continue |
 
-## Contrato de referencia (español)
+## Reference contract (Spanish)
 
-Los tres cuerpos congelados el 2026-10-28 (`/research`, `/validate`, `/cite`) se conservan
-**verbatim** aquí como contrato de referencia: si un cuerpo inglés y su referencia discrepan en
-semántica, manda la referencia y se corrige el inglés (nunca al revés). Reglas de fidelidad:
+The three bodies frozen on 2026-10-28 (`/research`, `/validate`, `/cite`) are kept
+**verbatim** below as the reference contract — their Spanish is a frozen data literal, not spec prose: if an English body and its reference diverge in
+semantics, the reference governs and the English is corrected (never the reverse). Fidelity rules:
 
-* **Estados de `procedencia` idénticos:** `verificada`, `web_search_unconfirmed`, `no_encontrada`,
-  `inaccesible`; `inaccesible` ≠ `no_encontrada` y un estado no confirmado jamás se presenta como
+* **Identical `procedencia` states:** `verificada`, `web_search_unconfirmed`, `no_encontrada`,
+  `inaccesible`; `inaccesible` ≠ `no_encontrada` and an unconfirmed state is never presented as
   `verificada`.
-* **Gate determinista idéntico:** cero juicio de modelo y cero red en `/cite`; referencia sin
-  `procedencia` ⇒ FALLA nombrando al culpable con cero salida parcial; 0 supervivientes ⇒ fallo.
-* **Clasificaciones de claim idénticas:** `respaldada`, `sin_ancla`, `cita_ajena`, `sin_cita`; la
-  ambigüedad nunca cuenta como `respaldada`.
-* **Nombres de campo intactos:** el frontmatter es dato, no prosa — `fuentes`, `método`,
-  `procedencia`, `estado`, `fuente`, `url_o_doi`, `fecha_consulta` se copian literalmente en los
-  cuerpos ingleses. Traducirlos rompería el contrato que leen `/cite`, `/validate` y el `AGENTS.md`.
-* **Cualquier divergencia semántica** se registra como enmienda fechada en esta spec (y en la spec
-  que corresponda), nunca como reescritura silenciosa.
+* **Identical deterministic gate:** zero model judgement and zero network in `/cite`; a reference without
+  `procedencia` ⇒ FAILS naming the culprit with zero partial output; 0 survivors ⇒ failure.
+* **Identical claim classifications:** `respaldada`, `sin_ancla`, `cita_ajena`, `sin_cita`; ambiguity
+  never counts as `respaldada`.
+* **Field names intact:** frontmatter is data, not prose — `fuentes`, `método`,
+  `procedencia`, `estado`, `fuente`, `url_o_doi`, `fecha_consulta` are copied literally into the
+  English bodies. Translating them would break the contract read by `/cite`, `/validate` and `AGENTS.md`.
+* **Any semantic divergence** is recorded as a dated amendment in this spec (and in the
+  corresponding spec), never as a silent rewrite.
 
 **`/research`** (`agent: pochteca`):
 
@@ -442,43 +442,43 @@ default APA).
    `fix_hint`, no el error crudo.
 ```
 
-## Reglas transversales
+## Cross-cutting rules
 
-* **Prohibido `` !`cmd` ``** (ejecuta shell al evaluar el comando, fuera de los permisos del
-  agente) y **prohibido `@paths`** (en plantillas guardadas queda como texto plano). Recuento en
-  los 9 bloques: **0 y 0**.
-* **Una bandeja por comando** (D9.2, mapeo total y único). Leer otras bandejas no es salida.
-* **`/transform` cita solo skills existentes hoy** y **declara los gaps** (Jupyter, R,
-  Graphviz/PlantUML, LaTeX de manuscrito) como pendientes de Phase 5: nunca inventa un nombre de
-  skill ni simula el artefacto.
-* **Frontmatter mínimo:** `description` (una línea) + `agent`. Sin `model`, sin `subagent`, sin
-  `subtask`; el cuerpo es la plantilla (V2 no admite `template` en Markdown).
-* **Idioma:** inglés dentro de los bloques; solo son contrato los nombres propios, las bandejas,
-  las tools, los estados/`claves` de `procedencia`, los tokens de enum (`ok_con_avisos`,
-  `rechazado`, `respaldada`, `sin_ancla`, `cita_ajena`, `sin_cita`) y el formato de cita (D-P4-6).
-  El chequeo de marcadores excluye esos contratos: `con` dentro de `ok_con_avisos` no es prosa.
-* **Presupuesto:** ningún cuerpo supera 35 líneas; si hace falta más, se recorta prosa, no gates.
+* **Forbidden `` !`cmd` ``** (runs shell when the command is evaluated, outside the agent's
+  permissions) and **forbidden `@paths`** (in stored templates it stays plain text). Count across
+  the 9 blocks: **0 and 0**.
+* **One tray per command** (D9.2, total and unique mapping). Reading other trays is not output.
+* **`/transform` cites only skills existing today** and **declares the gaps** (Jupyter, R,
+  Graphviz/PlantUML, manuscript LaTeX) as pending for Phase 5: it never invents a skill
+  name nor fakes the artifact.
+* **Minimal frontmatter:** `description` (one line) + `agent`. No `model`, no `subagent`, no
+  `subtask`; the body is the template (V2 admits no `template` in Markdown).
+* **Language:** English inside the blocks; only proper names, trays,
+  tools, the `procedencia` states/`keys`, the enum tokens (`ok_con_avisos`,
+  `rechazado`, `respaldada`, `sin_ancla`, `cita_ajena`, `sin_cita`) and the citation format (D-P4-6) are contract.
+  The marker check excludes those contracts: `con` inside `ok_con_avisos` is not prose.
+* **Budget:** no body exceeds 35 lines; if more is needed, prose is cut, not gates.
 
 ## Open Questions
 
-* **Enmienda 2026-11-12 (formato canónico ongoing, 12 commits `2072121..c815eb0`):**
-  sin reescritura — peculiaridades que entraron y esta spec registra: Pre-Flight en los
-  9 cuerpos; cadena revA→B con techo revAA (`review`/`update`, resto byte-idéntico);
-  `transform` dispatcher EN de 7 ramas (A-G) hacia `05-outputs/` con deny-list explícita
-  de lo no cubierto; `update` quirúrgico de un solo scope que prohíbe re-planificar el
-  outline; deny-lists (`database-lookup` retirada: cero refs, rol cubierto por
-  `osint-skills`+`literature-search-engine`+`websearch-engine`; `anydoc` retirado de
-  `tepochcalli-mcp`). Los cuerpos del payload mandan; divergencia = enmienda fechada.
-* `/cite` declara `style` en su frontmatter de salida: ¿el estilo se repite en cada entrada o solo
-  en la cabecera de la bibliografía? (decisión de Phase 5; no altera el gate).
-* Los cuerpos ingleses conservan las claves de frontmatter en español por contrato de datos: ¿se
-  documenta esa excepción en el `AGENTS.md` del vault o basta esta spec? (propuesta: basta aquí).
+* **Amendment 2026-11-12 (ongoing canonical format, 12 commits `2072121..c815eb0`):**
+  no rewrite — peculiarities that entered and this spec records: Pre-Flight in the
+  9 bodies; the revA→B chain capped at revAA (`review`/`update`, the rest byte-identical);
+  `transform` as an English 7-branch dispatcher (A-G) toward `05-outputs/` with an explicit deny-list
+  of what is not covered; surgical single-scope `update` forbidding re-planning of the
+  outline; deny-lists (`database-lookup` removed: zero refs, its role covered by
+  `osint-skills`+`literature-search-engine`+`websearch-engine`; `anydoc` removed from
+  `tepochcalli-mcp`). The payload bodies govern; divergence = dated amendment.
+* `/cite` declares `style` in its output frontmatter: is the style repeated on every entry or only
+  in the bibliography header? (Phase 5 decision; does not alter the gate).
+* The English bodies keep frontmatter keys in Spanish by data contract: is that
+  exception documented in the vault `AGENTS.md` or does this spec suffice? (proposal: here suffices).
 
 ## References
 
-* `command_example.md` (raíz, untracked, D-P4-8) — guía canónica de formato seguida para el esqueleto
-* [specs/spec-payload-vault.md](spec-payload-vault.md) — reglas de formato V2 y blueprint del que se movieron estos cuerpos
-* [specs/spec-payload-skills.md](spec-payload-skills.md) — tabla 9×4 (skills, tools y MCPs por comando)
-* [specs/spec-payload-permissions.md](spec-payload-permissions.md) — escritura permitida por agente
-* [specs/spec-agent-workflow.md](spec-agent-workflow.md) — D9.2/D9.3 y contrato de frontmatter
-* [docs/BACKLOG.md](../docs/BACKLOG.md) BACKLOG.md §2 / US-008 — fases metodológicas (fuente de verdad)
+* `command_example.md` (root, untracked, D-P4-8) — canonical format guide followed for the skeleton
+* [specs/spec-payload-vault.md](spec-payload-vault.md) — V2 format rules and the blueprint these bodies were moved from
+* [specs/spec-payload-skills.md](spec-payload-skills.md) — 9×4 table (skills, tools and MCPs per command)
+* [specs/spec-payload-permissions.md](spec-payload-permissions.md) — writing allowed per agent
+* [specs/spec-agent-workflow.md](spec-agent-workflow.md) — D9.2/D9.3 and frontmatter contract
+* [docs/BACKLOG.md](../docs/BACKLOG.md) BACKLOG.md §2 / US-008 — methodological phases (source of truth)

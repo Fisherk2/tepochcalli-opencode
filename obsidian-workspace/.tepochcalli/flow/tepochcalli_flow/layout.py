@@ -1,9 +1,9 @@
-"""Layout del runtime `.tepochcalli/` — ruta ÚNICA de verdad para app/reader/verify (D11).
+"""Layout of the `.tepochcalli/` runtime — SINGLE path of truth for app/reader/verify (D11).
 
-Constantes de layout compartidas: antes vivían duplicadas en `app`, el adaptador
-y `verify` con docstrings cross-module («sin importar app», «mismo relativo»).
-Un solo módulo sin motor --std diseño en spec-vault-structure.md-- del que
-apuntan write-path, read-path, verificador y tests.
+Shared layout constants: before they lived duplicated in `app`, the adapter
+and `verify` with cross-module docstrings (“without importing app”, “same relative”).
+One engine-free module --std design in spec-vault-structure.md-- from which
+the write-path, read-path, verifier and tests point.
 """
 
 from __future__ import annotations
@@ -12,35 +12,35 @@ from pathlib import Path
 from typing import Final
 
 DB_RELPATH: Final = Path(".tepochcalli/db/tepochcalli.lance")
-"""Base LanceDB embebida bajo el vault (ADR-002; spec-rag-engine §Target)."""
+"""Embedded LanceDB base under the vault (ADR-002; spec-rag-engine §Target)."""
 
 TABLE_NAME: Final = "chunks"
-"""Tabla única del índice (spec-rag-engine §Target LanceDB + índices)."""
+"""Single table of the index (spec-rag-engine §Target LanceDB + indexes)."""
 
 ENGINE_STATE_RELPATH: Final = Path(".tepochcalli/db/cocoindex")
-"""Estado derivado del engine (D14): bajo `db/`, gitignored, junto a LanceDB.
+"""Derived engine state (D14): under `db/`, gitignored, next to LanceDB.
 
-Co-localizado con `DB_RELPATH` para que un solo `rm -r .tepochcalli/db/` —la
-promesa de spec-rag-engine §Rollback— reconstruya LanceDB y el estado del
-engine a la vez; jamás en `flow/`, que es código fuente versionado
+Co-located with `DB_RELPATH` so that a single `rm -r .tepochcalli/db/` —the
+promise of spec-rag-engine §Rollback— rebuilds LanceDB and the engine state
+at the same time; never in `flow/`, which is versioned source code
 (spec-vault-structure §gitignore).
 """
 
 LOCK_RELPATH: Final = Path(".tepochcalli/db/refresh.lock")
-"""Lock file del refresh bajo `.tepochcalli/db/` — decisión deliberada T8 (T2, D14).
+"""Refresh lock file under `.tepochcalli/db/` — deliberate decision T8 (T2, D14).
 
-* **Ubicación:** `db/` es el artefacto gitignored que el refresh PROTEGE
-  (LanceDB + estado del engine): candado junto a lo que muta, sin ensuciar
-  `git status` y limpiado por el mismo `rm -r .tepochcalli/db/` del rollback.
-* **El candado NO es el archivo: es el lock exclusivo del SO sobre él.** El
-  kernel lo libera aunque el proceso muera con SIGKILL, así que UN CRASH NO
-  PUEDE DEJAR UN CANDADO RETENIDO. Un lock file residual (p. ej. con el pid de
-  un proceso muerto) es inofensivo: no retiene lock alguno y la siguiente
-  pasada lo reutiliza — jamás se borra, porque el par `unlink`/`create`
-  introduce carreras entre adquirentes.
-* Segunda invocación concurrente ⇒ el lock falla ⇒ `RefreshReport(...,
-  locked=True)` SIN arrancar update: cierra el doble-write que ADR-002 §6
-  acepta como riesgo.
-* Rama POSIX (`fcntl.flock`) + rama Windows (`msvcrt.locking`, ADR-003); la
-  win32 no tiene cobertura en la CI de fase 1 (solo se prueba el flock real).
+* **Location:** `db/` is the gitignored artifact the refresh PROTECTS
+  (LanceDB + engine state): lock next to what it mutates, without dirtying
+  `git status` and cleaned by the same `rm -r .tepochcalli/db/` of the rollback.
+* **The lock is NOT the file: it is the OS exclusive lock on it.** The
+  kernel releases it even if the process dies with SIGKILL, so A CRASH CANNOT
+  LEAVE A HELD LOCK. A residual lock file (e.g. with the pid of a
+  dead process) is harmless: it holds no lock and the next
+  pass reuses it — it is never deleted, because the `unlink`/`create` pair
+  introduces races between contenders.
+* Second concurrent invocation ⇒ the lock fails ⇒ `RefreshReport(...,
+  locked=True)` WITHOUT starting an update: it closes the double-write that ADR-002 §6
+  accepts as a risk.
+* POSIX branch (`fcntl.flock`) + Windows branch (`msvcrt.locking`, ADR-003); the
+  win32 has no coverage in phase 1 CI (only the real flock is tested).
 """

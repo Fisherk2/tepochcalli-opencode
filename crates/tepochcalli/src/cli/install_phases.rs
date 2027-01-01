@@ -1,10 +1,10 @@
 //! I1–I5 with `--resume` skips (marker + artifacts, never a re-download):
 //! the sequential stage runner shared by every `install` invocation.
 //!
-//! Orquestador delgado (S3): la costura compartida (`Step`,
-//! `run_phase_step`, `milestone`) y el preámbulo de embedder viven aquí; cada
-//! etapa vive en su módulo (`install_tree` = I1, `install_model` = I2/I3,
-//! `install_venv_deps` = I4/I5).
+//! Thin Orchestrator (S3): Shared stitching (`Step`, `run_phase_step`,
+//! `milestone`) and embedder preamble live here; each stage lives in its
+//! module (`install_tree` = I1, `install_model` = I2/I3, `install_venv_deps`
+//! = I4/I5).
 
 use tepochcalli::adapters::{StdCommandRunner, SysHostProbe, UreqHttpClient};
 use tepochcalli::application::embedder_menu::{
@@ -59,20 +59,22 @@ pub(crate) struct RunFlags {
     pub(crate) non_interactive: bool,
     /// `--skip-model`: omit I2 and the I3 embedder branch (degraded install).
     pub(crate) skip_model: bool,
-    /// `--model`: el embedder local ya decidido (sin menú ni prompt de ID).
+    /// `--model`: the local embedder already decided (without menu or ID
+    /// prompt).
     pub(crate) model: Option<String>,
-    /// `--revision`: SHA-40 que fija el pin (opcional con `--model`).
+    /// `--revision`: SHA-40 setting the pin (optional with
+    /// `--model`).
     pub(crate) revision: Option<String>,
-    /// `--device`: `cpu`/`cuda`/`cuda:N` (S7, solo con `--model`); sin él el
-    /// device sale del TOML vivo.
+    /// `--device`: `cpu`/`cuda`/`cuda:N` (S7, only with `--model`); without
+    /// it the device exits the TOML alive.
     pub(crate) device: Option<String>,
 }
 
 /// The one failure exit of I1–I5: same panel, stage and vault path; the
 /// caller only decides the mapping (some stages are not offline-mapped).
 pub(crate) fn phase_failed(ui: &dyn Ui, path: &VaultPath, stage: Stage, err: WizardError) -> u8 {
-    // El log ya está abierto: el panel añade su bloque de diagnóstico y la
-    // línea de la etapa deja el motivo y el tiempo acumulado antes de él.
+    // The log is now open: the panel adds its diagnostic block and the
+    // stage line leaves the reason and the accumulated time before it.
     log_milestone(&format!("stage {} failed", stage.name()));
     report_failure(
         ui,
@@ -83,8 +85,8 @@ pub(crate) fn phase_failed(ui: &dyn Ui, path: &VaultPath, stage: Stage, err: Wiz
     )
 }
 
-/// `phase_failed` con el mapeo offline ya aplicado: una sola forma para los
-/// `Step::Failed` de I2/I4/I5 (`offline` ⇒ `NetDownload` es `OfflineNoCache`).
+/// `phase_failed` with offline mapping already applied: one way for I2/I4/I5
+/// `Step::Failed` (`offline` ⇒ `NetDownload` is `OfflineNoCache`).
 pub(crate) fn stage_failed(
     ui: &dyn Ui,
     path: &VaultPath,
@@ -95,8 +97,9 @@ pub(crate) fn stage_failed(
     phase_failed(ui, path, stage, offline_map(flags.offline, err))
 }
 
-/// Cancelación compartida: aborto tipado en el hito alcanzado, con panel,
-/// para que `run_phases_and_rollback` deshaga lo aplicado hasta ahí.
+/// Shared cancellation: typed abort at the milestone reached, with panel,
+/// so that `run_phases_and_rollback` undoes what was applied up to that
+/// point.
 pub(crate) fn cancelled(
     ui: &dyn Ui,
     path: &VaultPath,
@@ -108,20 +111,21 @@ pub(crate) fn cancelled(
         .then(|| phase_failed(ui, path, stage, WizardError::UserAborted))
 }
 
-/// Resultado de una etapa corrida bajo la pantalla y el token compartido. La
-/// cola (compensar, marcar el hito, mapear offline) queda en el llamador.
+/// Result of a stage run under the screen and the shared token. The queue
+/// (compensate, mark the milestone, map offline) is left with the caller.
 pub(crate) enum Step<T> {
-    /// El trabajo terminó bien.
+    /// The job ended well.
     Done(T),
-    /// El trabajo falló con el error tipado de la etapa.
+    /// The job failed with the stage typo.
     Failed(WizardError),
-    /// El token disparó: el panel ya se emitió y este es el código de salida.
+    /// The token fired: the panel has already been issued and this is the
+    /// exit code.
     Cancelled(u8),
 }
 
-/// Corre el trabajo de una etapa bajo `ui.run_cancellable` y sondea el token
-/// compartido en cuanto la pantalla devuelve el control. El título conserva
-/// el contrato de las UIs (`I4 (Creating virtual environment…)`).
+/// Runs the one-stage job under `ui.run_cancellable` and polls the shared
+/// token as soon as the screen returns control. The title preserves the
+/// contract of the UIs (`I4 (Creating virtual environment…)`).
 pub(crate) fn run_phase_step<T>(
     ui: &dyn Ui,
     path: &VaultPath,
@@ -137,22 +141,22 @@ pub(crate) fn run_phase_step<T>(
         path.as_path().display()
     );
     ui.run_cancellable(&title, cancel, &mut || outcome = Some(work()));
-    // La cancelación gana al error del trabajo (mismo orden que antes).
+    // Cancellation beats job error (same order as before).
     if let Some(code) = cancelled(ui, path, stage, cancel) {
         return Step::Cancelled(code);
     }
     match outcome {
         Some(Ok(value)) => Step::Done(value),
         Some(Err(err)) => Step::Failed(err),
-        // Una UI que no ejecuta el trabajo sin disparar el token no puede
-        // inventar un resultado: fallo interno tipado, como el sentinel previo.
+        // A UI that does not execute the job without firing the token cannot
+        // invent a result: typed internal failure, like the previous sentinel.
         None => Step::Failed(WizardError::Internal),
     }
 }
 
-/// Cierra un `Step`: `Done` pasa por `on_done`, cancelación y fallo ya tienen
-/// su salida (código de salida emitido por el panel del llamador). Quita el
-/// `Cancelled`/`Failed` repetido en las cinco etapas.
+/// Closes a `Step`: `Done` goes through `on_done`, cancellation and failure
+/// already have their exit (exit code issued by the caller panel). Remove the
+/// repeated `Cancelled`/`Failed` in all five stages.
 pub(crate) fn finish_step<T>(
     step: Step<T>,
     on_done: impl FnOnce(&T),
@@ -168,9 +172,9 @@ pub(crate) fn finish_step<T>(
     }
 }
 
-/// Contexto que comparten todas las etapas: destino, flags y UI. Agrupa los
-/// tres argumentos que viajan juntos y deja sitio al trabajo propio de cada
-/// etapa en las firmas.
+/// Context shared by all stages: destination, flags and UI. It groups the
+/// three arguments that travel together and leaves room for the work of
+/// each stage in the signatures.
 #[derive(Clone, Copy)]
 pub(crate) struct StageCtx<'a> {
     pub(crate) path: &'a VaultPath,
@@ -178,8 +182,8 @@ pub(crate) struct StageCtx<'a> {
     pub(crate) ui: &'a dyn Ui,
 }
 
-/// Cierra un hito de la barra y sondea el token en el mismo punto: el patrón
-/// que comparten las cinco etapas.
+/// Closes a bar milestone and polls the token at the same point: the pattern
+/// shared by all five stages.
 pub(crate) fn milestone(
     ui: &dyn Ui,
     path: &VaultPath,
@@ -192,16 +196,16 @@ pub(crate) fn milestone(
     cancelled(ui, path, stage, cancel).map_or(Ok(()), Err)
 }
 
-/// Nomenclatura visible de la etapa en curso (`I1 Copying workspace files…`):
-/// se fija ANTES del trabajo de la etapa y `milestone()` la limpia al cerrar,
-/// para que la barra nombre la etapa durante toda la espera.
+/// Visible naming of the current stage (`I1 Copying workspace files…`): set
+/// BEFORE the stage work and `milestone()` clears it on close, so that the
+/// bar names the stage throughout the wait.
 fn begin_stage(stage: Stage) {
     set_active_stage_label(Some(&format!("{} {}", stage.name(), stage.ui_label())));
 }
 
-/// Checklist degraded (4c-6): una salida 5 deja el RAG sin índice — las
-/// órdenes exactas de re-entrada van en stdout (no se pierden entre el ruido
-/// de stderr del install).
+/// Checklist degraded (4c-6): an output of 5 leaves the RAG without an index
+/// — the exact re-entry commands go to stdout (they are not lost in the
+/// noise of install stderr).
 fn announce_degraded(stdout: &mut dyn std::io::Write, provider: &str) {
     if provider != "none" {
         return;
@@ -210,12 +214,12 @@ fn announce_degraded(stdout: &mut dyn std::io::Write, provider: &str) {
         stdout,
         "\n== RAG degraded: no embedder (route 5) ==\n\
          The index was not built. Re-enter:\n  \
-         1) tepochcalli config embedder --confirm\n  \
-         2) tepochcalli reindex --confirm\n"
+         1) uvx tepochcalli config embedder --confirm\n  \
+         2) run `index_refresh()` from the harness\n"
     );
 }
 
-/// V-5 contracción: en pipe una sola línea (count + muestra), en tty el detalle.
+/// V-5 contraction: in pipe a single line (count + sample), in tty the detail.
 fn announce_skipped(_stderr: &mut dyn std::io::Write, skipped: &[std::path::PathBuf]) {
     use std::io::IsTerminal;
 
@@ -249,9 +253,10 @@ fn announce_skipped(_stderr: &mut dyn std::io::Write, skipped: &[std::path::Path
     }
 }
 
-/// I1–I5 with `--resume` skips (marker + artifacts, never a re-download).
-/// Una sola barra de cinco hitos envuelve todas las etapas; `run_cancellable`
-/// sigue siendo la costura de cada etapa y recibe el token compartido.
+/// I1–I5 with `--resume` skips (marker + artifacts, never a re-download). A
+/// single bar of five milestones wraps around all the stages;
+/// `run_cancellable` remains the seam of each stage and receives the shared
+/// token.
 pub(crate) fn run_phases(
     path: &VaultPath,
     payload: &PayloadArgs,
@@ -261,8 +266,8 @@ pub(crate) fn run_phases(
     stderr: &mut dyn std::io::Write,
     cancel: &CancelToken,
 ) -> u8 {
-    // El token viene del composition root: lo comparten la barra, el SIGINT
-    // y los gates. Cancelar desde la pantalla detiene la descarga.
+    // The token comes from the composition root: it is shared by the bar,
+    // the SIGINT and the gates. Cancel from the screen stops the download.
     let spec = install_progress_spec(
         format!("Installing into {}", path.as_path().display()),
         path.as_path(),
@@ -270,19 +275,20 @@ pub(crate) fn run_phases(
     let mut result = None;
     ui.run_stages(&spec, cancel, &mut |progress| {
         set_active_progress(Some(progress));
-        // V-14/V-11/V-12 ya se pintaron FUERA de la barra (CLI/home o
-        // `prepare_install`) y su respuesta está en el buzón: no se toca.
-        // Aquí solo queda el camino headless, sin pantalla ni V-05. Con
-        // `--resume` y las etapas de embedder ya resueltas no se consume la
-        // cola de respuestas (el plan vive en la config).
+        // V-14/V-11/V-12 have already been painted OUTSIDE the bar
+        // (CLI/home or `prepare_install`) and their response is in the
+        // mailbox: it is not touched. Here only the headless path remains,
+        // without screen or V-05. With `--resume` and the embedder stages
+        // already resolved, the response queue is not consumed (the plan
+        // lives in the config).
         let stages_cached = flags.resume
             && tepochcalli::application::is_phase_done(path.as_path(), Stage::I2)
             && tepochcalli::application::is_phase_done(path.as_path(), Stage::I3);
         if !stages_cached && !has_preselected() {
             let selected: Result<(), WizardError> = match flags.model.as_deref() {
                 Some(model) => {
-                    // `--model` fija la fila local y el ID: sin menú ni V-11.
-                    // S7: `--device` gana al TOML vivo.
+                    // `--model` sets local row and ID: no menu or V-11. S7:
+                    // `--device` beats live TOML.
                     preselect_model(
                         path.as_path(),
                         model,
@@ -319,7 +325,7 @@ pub(crate) fn run_phases(
     result.unwrap_or(WizardError::Internal.exit_code())
 }
 
-/// Cuerpo de I1–I5 con el contador de la barra exterior.
+/// I1–I5 body with outer bar counter.
 fn run_phases_stages(
     path: &VaultPath,
     payload: &PayloadArgs,
@@ -329,32 +335,33 @@ fn run_phases_stages(
     stderr: &mut dyn std::io::Write,
     cancel: &CancelToken,
 ) -> Result<(), u8> {
-    // I1: unión de árboles + merge `mcp.servers`; devuelve si el override
-    // http quedó autorizado (⇒ `https_only = false` en lo que sigue).
+    // I1: join trees + merge `mcp.servers`; returns whether the http
+    // override was allowed (⇒ `https_only = false` in the following).
     begin_stage(Stage::I1);
     let (mirror_http, skipped) = run_i1(path, payload, flags, ui, stderr, cancel)?;
-    // hito 1/5: I1 payload + merge
+    // milestone 1/5: I1 payload + merge
     milestone(ui, path, Stage::I1, cancel)?;
-    // V-5 contracción: en pipe una sola línea (count + muestra), en tty el detalle.
+    // V-5 contraction: in pipe a single line (count + sample), in tty the detail.
     announce_skipped(&mut *stderr, &skipped);
     log_milestone(&format!(
         "I1 workspace files: {} file(s) unchanged",
         skipped.len()
     ));
-    // L4-2: https_only salvo mirror http autorizado en I1 (el guard del
-    // client deja pasar loopback siempre). Construcción pura, tras I1.
+    // L4-2: https_only except authorized http mirror on I1 (the client
+    // guard always allows loopback to pass). Pure construction, after
+    // I1.
     let http = UreqHttpClient::with_https_only(!mirror_http);
-    // I4/I5 reciben `&dyn HttpClient`: el adaptador comparte el token sin cambiar
-    // la firma pública de `run_phase4`.
+    // I4/I5 receive `&dyn HttpClient`: adapter shares token without changing
+    // public signature of `run_phase4`.
     let aware_http = CancelAwareHttp {
         inner: &http,
         cancel,
     };
-    // I2: descarga del modelo con el CLI de HF (S2) u omisión (`--skip-model`
-    // / «configurar después» / API externa: sin pesos locales).
+    // I2: Download model with HF CLI (S2) or skip (`--skip-model` /
+    // "configure later" / External API: no local weights).
     let proc = StdCommandRunner;
-    // I4/I5 pasan por `run_with_timeout`: el adaptador lo convierte en
-    // `run_cancellable` para que el gate y el `sync` mueran al cancelar.
+    // I4/I5 go through `run_with_timeout`: the adapter makes it
+    // `run_cancellable` so that the gate and `sync` die on cancel.
     let aware = CancelAwareProc {
         inner: &proc,
         cancel,
@@ -362,28 +369,29 @@ fn run_phases_stages(
     };
     begin_stage(Stage::I2);
     let plan: Option<InstallPlan> = run_i2(path, flags, ui, stderr, cancel, &aware)?;
-    // hito 2/5: I2 modelo
+    // milestone 2/5: I2 model
     milestone(ui, path, Stage::I2, cancel)?;
-    // I3: escribe SOLO `tepochcalli.toml` (modelo + `device`).
+    // I3: writes ONLY `tepochcalli.toml` (model + `device`).
     begin_stage(Stage::I3);
     let carried: Option<Phase6Report> = run_i3(path, flags, ui, stderr, plan)?;
-    // hito 3/5: I3 config
+    // milestone 3/5: I3 config
     milestone(ui, path, Stage::I3, cancel)?;
-    // I4: puerta V-19 primero; luego bootstrap del `uv` pineado como
-    // sub-paso (uv reubicado a I4) y creación del venv.
+    // I4: V-19 door first; then bootstrap the pinned `uv` as a
+    // sub-step (uv relocated to I4) and create the venv.
     begin_stage(Stage::I4);
     run_i4(path, flags, ui, stderr, cancel, &aware_http, &aware)?;
-    // hito 4/5: I4 venv
+    // milestone 4/5: I4 venv
     milestone(ui, path, Stage::I4, cancel)?;
-    // I5: deps en el venv; al final: gate `test-embed` + `index-meta.json`
-    // (con `revision`) + verificación estructural (gate/sidecar/verificación de I5).
+    // I5: deps in venv; at the end: gate `test-embed` + `index-meta.json` (with
+    // `revision`) + structural check (gate/sidecar/I5 check).
     let ctx = StageCtx { path, flags, ui };
     begin_stage(Stage::I5);
     let carried = run_i5(&ctx, stderr, cancel, &aware, &http, carried)?;
-    // hito 5/5: I5 deps + gate + verificación
+    // milestone 5/5: I5 deps + gate +
+    // verification
     milestone(ui, path, Stage::I5, cancel)?;
-    // La ruta del vault y el aviso de degradado salen siempre en el camino
-    // de éxito (también con todo saltado por `--resume`).
+    // The vault path and the downgrade warning always come out on the
+    // success path (also with everything skipped by `--resume`).
     let provider: String = carried
         .as_ref()
         .map(|report| report.provider.clone())
@@ -394,8 +402,8 @@ fn run_phases_stages(
     Ok(())
 }
 
-/// Spec de la barra del install: los cinco hitos (I1–I5) sin ETA declarada —
-/// el install no conoce una estimación.
+/// Install bar spec: the five milestones (I1–I5) with no declared ETA —
+/// install does not know an estimate.
 fn install_progress_spec(title: String, vault: &std::path::Path) -> ProgressSpec {
     let view = tepochcalli::application::home_view(vault);
     let header = tepochcalli::ports::operation_screen(
@@ -429,8 +437,8 @@ mod tests {
     fn install_declara_cinco_hitos_sin_eta_inventada() {
         let spec = install_progress_spec("Instalando".to_string(), std::path::Path::new("/vault"));
         assert_eq!(spec.steps, Stage::install_all().len());
-        assert_eq!(spec.steps, 5, "I1–I5 son los cinco hitos de la barra");
-        assert!(spec.eta.is_none(), "sin estimación declarada, ETA —");
+        assert_eq!(spec.steps, 5, "I1–I5 are the bar's five milestones");
+        assert!(spec.eta.is_none(), "with no declared estimate, ETA —");
     }
 
     use std::collections::VecDeque;
@@ -438,7 +446,7 @@ mod tests {
     use tepochcalli::adapters::HeadlessUi;
     use tepochcalli::ports::MenuView;
 
-    /// Ui de test: cancela en I4 y no ejecuta su trabajo (no hay `uv` real).
+    /// Test Ui: cancels in I4 and does not run its work (there is no real `uv`).
     struct CancelOnI4Ui(HeadlessUi);
 
     impl Ui for CancelOnI4Ui {
@@ -476,11 +484,11 @@ mod tests {
 
     #[test]
     fn i4_cancelado_con_el_token_compartido_devuelve_user_aborted() {
-        let vault_dir = tempfile::tempdir().expect("tempdir del vault");
+        let vault_dir = tempfile::tempdir().expect("vault tempdir");
         let raw = vault_dir.path().to_str().expect("ruta utf-8");
         let vault = VaultPath::new(raw).expect("vault path");
         let root = vault.as_path();
-        // Resume con I1/I2/I3 resueltas por artefacto; I4 queda pendiente.
+        // Resume with I1/I2/I3 artifact-resolved; I4 stays pending.
         std::fs::create_dir_all(root.join(".tepochcalli")).expect("runtime dir fixture");
         std::fs::write(root.join(".tepochcalli/.install-intent"), "done\n").expect("I1 fixture");
         std::fs::create_dir_all(root.join(".tepochcalli/models/m@sha")).expect("I2 fixture");
@@ -517,6 +525,6 @@ mod tests {
             &cancel,
         );
         assert_eq!(code, WizardError::UserAborted.exit_code());
-        assert!(cancel.is_cancelled(), "el token disparado es el compartido");
+        assert!(cancel.is_cancelled(), "the fired token is the shared one");
     }
 }

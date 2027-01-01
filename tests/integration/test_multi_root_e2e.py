@@ -1,17 +1,17 @@
-"""T2 e2e: índice multi-raíz con `source_path` relativo al vault (ADR-010 §4.10).
+"""T2 e2e: multi-root index with vault-relative `source_path` (ADR-010 §4.10).
 
-Fuente de verdad: `specs/spec-rag-engine.md` §Fuentes/§Target,
-`specs/spec-vault-structure.md` §Raíces del índice y ADR-010 §4.10:
+Source of truth: `specs/spec-rag-engine.md` §Sources/§Target,
+`specs/spec-vault-structure.md` §Index roots and ADR-010 §4.10:
 
-* `refresh_blocking(directories=[...])` indexa N raíces recursivamente.
-* `source_path` es relativo al VAULT (`materiales/…`, `documentos/…`), no a la
-  raíz pedida.
-* El slice del fichero ORIGINAL reproduce `text` (identidad F1) con el
-  `source_path` nuevo.
-* `RefreshReport.roots` es aditivo; `scanned == indexed + skipped`.
+* `refresh_blocking(directories=[...])` indexes N roots recursively.
+* `source_path` is relative to the VAULT (`materiales/…`, `documentos/…`), not to the
+requested root.
+* The slice of the ORIGINAL file reproduces `text` (F1 identity) with the
+new `source_path`.
+* `RefreshReport.roots` is additive; `scanned == indexed + skipped`.
 
-El update corre en SUBPROCESO (environment global de cocoindex, patrón T9/T8);
-el cache de modelo queda fuera del repo (`model_cache`, T11).
+The update runs in a SUBPROCESS (cocoindex global environment, T9/T8 pattern);
+the model cache stays outside the repo (`model_cache`, T11).
 """
 
 from __future__ import annotations
@@ -30,7 +30,7 @@ from tepochcalli_flow import citation, parsers
 from tepochcalli_flow.layout import DB_RELPATH
 
 FIXTURE_PDF = Path(__file__).parents[1] / "fixtures" / "pdf" / "articulo_t7.pdf"
-"""PDF real de 1 página con texto extraíble (fixture compartido con T3/T11)."""
+"""Real 1-page PDF with extractable text (fixture shared with T3/T11)."""
 
 CLIMA = "# Clima\n\nLa aridez del altiplano condiciona el calendario agrícola.\n"
 ARTICULO = "# Artículo\n\nTexto del artículo que vive bajo documentos/pdf.\n"
@@ -47,7 +47,7 @@ print(json.dumps(dataclasses.asdict(report)), flush=True)
 def test_custom_roots_are_indexed_recursively_with_vault_relative_citations(
     tmp_path: Path,
 ) -> None:
-    """`materiales/1-geografia/clima.md` y `documentos/pdf/articulo.md` entran con su ruta."""
+    """`materiales/1-geografia/clima.md` and `documentos/pdf/articulo.md` enter with their path."""
     vault = tmp_path / "vault"
     (vault / "materiales" / "1-geografia").mkdir(parents=True)
     (vault / "documentos" / "pdf").mkdir(parents=True)
@@ -75,7 +75,7 @@ def test_custom_roots_are_indexed_recursively_with_vault_relative_citations(
         timeout=600,
         check=False,
     )
-    assert proc.returncode == 0, f"refresh multi-raíz falló:\n{proc.stdout}\n{proc.stderr}"
+    assert proc.returncode == 0, f"multi-root refresh failed:\n{proc.stdout}\n{proc.stderr}"
     report = json.loads(proc.stdout.strip().splitlines()[-1])
 
     assert report["roots"] == ["materiales", "documentos"]
@@ -95,7 +95,7 @@ def test_custom_roots_are_indexed_recursively_with_vault_relative_citations(
             int(str(row["char_start"])),
             int(str(row["char_end"])),
             str(row["text"]),
-        ), f"identidad F1 rota en {source_path}"
+        ), f"F1 identity broken in {source_path}"
         assert row["doc_kind"] == "md"
 
 
@@ -107,7 +107,7 @@ print(json.dumps(dataclasses.asdict(refresh_blocking(directories={roots!r}))), f
 
 
 def _refresh_roots(vault: Path, roots: list[str]) -> tuple[dict[str, object], Path]:
-    """Indexa `roots` en subproceso y devuelve `(report, symlink de modelos)`."""
+    """Indexes `roots` in a subprocess and returns `(report, models symlink)`."""
     cache = resolve_model_cache()
     models_link = link_model_cache(vault, cache)
     env = {
@@ -126,16 +126,16 @@ def _refresh_roots(vault: Path, roots: list[str]) -> tuple[dict[str, object], Pa
         timeout=600,
         check=False,
     )
-    assert proc.returncode == 0, f"refresh de raíces falló:\n{proc.stdout}\n{proc.stderr}"
+    assert proc.returncode == 0, f"roots refresh failed:\n{proc.stdout}\n{proc.stderr}"
     return json.loads(proc.stdout.strip().splitlines()[-1]), models_link
 
 
 def test_a_pdf_under_a_nested_root_is_cited_vault_relative_with_extract_offsets(
     tmp_path: Path,
 ) -> None:
-    """`materiales/1-geografia/x.pdf`: cita vault-relativa y slice del extracto.
+    """`materiales/1-geografia/x.pdf`: vault-relative citation and extract slice.
 
-    `offsets_ref="extract"` porque el binario no es el espacio de cita (D50).
+    `offsets_ref="extract"` because the binary is not the citation space (D50).
     """
     vault = tmp_path / "vault"
     target = vault / "materiales" / "1-geografia"
@@ -157,7 +157,7 @@ def test_a_pdf_under_a_nested_root_is_cited_vault_relative_with_extract_offsets(
         int(str(row["char_start"])),
         int(str(row["char_end"])),
         str(row["text"]),
-    ), "el slice del extracto reproduce el texto de la fila"
+    ), "the extract slice reproduces the row's text"
 
     async def search() -> dict[str, object]:
         async with running_server(server_env(vault, models_link)) as session:
@@ -173,7 +173,7 @@ def test_a_pdf_under_a_nested_root_is_cited_vault_relative_with_extract_offsets(
 
 
 def test_a_file_root_indexes_only_that_file(tmp_path: Path) -> None:
-    """Una raíz puede ser un fichero suelto: solo entra el fichero pedido (D46)."""
+    """A root can be a single file: only the requested file enters (D46)."""
     vault = tmp_path / "vault"
     (vault / "materiales").mkdir(parents=True)
     (vault / "materiales" / "a.md").write_text("# A\n\nprosa.\n", encoding="utf-8")
@@ -188,7 +188,7 @@ def test_a_file_root_indexes_only_that_file(tmp_path: Path) -> None:
 
 
 def test_overlapping_roots_count_each_file_once(tmp_path: Path) -> None:
-    """Raíces solapadas (`materiales` + `materiales/1-geografia`) cuentan cada fichero una vez."""
+    """Overlapping roots (`materiales` + `materiales/1-geografia`) count each file once."""
     vault = tmp_path / "vault"
     (vault / "materiales" / "1-geografia").mkdir(parents=True)
     (vault / "materiales" / "a.md").write_text("# A\n\nprosa.\n", encoding="utf-8")
@@ -196,7 +196,7 @@ def test_overlapping_roots_count_each_file_once(tmp_path: Path) -> None:
 
     report, _models = _refresh_roots(vault, ["materiales", "materiales/1-geografia"])
 
-    assert report["scanned"] == 2, "cada fichero cuenta una vez aunque las raíces se solapen"
+    assert report["scanned"] == 2, "each file counts once even if the roots overlap"
     rows = _read_rows(vault)
     assert {str(row["source_path"]) for row in rows} == {
         "materiales/a.md",
@@ -205,7 +205,7 @@ def test_overlapping_roots_count_each_file_once(tmp_path: Path) -> None:
 
 
 def _read_rows(vault: Path) -> list[dict[str, object]]:
-    """Lee la tabla `chunks` completa desde el disco (solo lectura)."""
+    """Read the complete `chunks` table from disk (read-only)."""
     import lancedb
 
     async def _go() -> list[dict[str, object]]:

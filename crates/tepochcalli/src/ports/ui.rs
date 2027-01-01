@@ -1,5 +1,12 @@
 //! `Ui`: the five interactions the installer needs (`TtyUi` with `dialoguer`
 //! prompts, `HeadlessUi` scripted, and the `ScriptedUi`/`TapUi` fakes in tests).
+//!
+//! Threshold 701-1000 justified with warning (CODE_STYLE): the port ships the
+//! pure screen/progress/log formatting shared by `application` and `adapters`
+//! together with its unit tests; splitting it would scatter the shared
+//! constants and the `LiveOutput`/progress thread-locals. Going below 700
+//! requires extracting the progress/log helpers into their own port module
+//! (no rush).
 
 use std::cell::RefCell;
 use std::io::{IsTerminal, Write};
@@ -22,36 +29,37 @@ pub struct MenuView<'a> {
     pub wizard: &'a str,
     /// Canonical installed version (`None` = no runtime yet).
     pub installed: Option<&'a str>,
-    /// Embedder state, already worded (`externo (API key)`/…).
+    /// Embedder state, already worded (`external (API key)`/…).
     pub embedder: &'a str,
     /// Resolved vault path, already rendered as text by the caller.
     pub vault: &'a str,
 }
 
-/// Separador bajo la cabecera (solo vistas sin marco: el menú).
+/// Separator under the header (frameless views only: the menu).
 pub const SEPARATOR: &str = "────────────────────────────────────";
-/// Ayuda de las pantallas con selector.
+/// Help for screens with selector.
 pub const KEYS_MENU: &str = "↑/↓/Tab = move · Enter = select · Esc = exit";
-/// Ayuda de las vistas de operación: no hay filas que elegir.
+/// Operation Views Help: There are no rows to choose from.
 pub const KEYS_OPERATION: &str = "↑/↓/Tab = move · Esc = exit";
-/// Pie: enlace del repositorio (R-017).
+/// Footer: repository link (R-017).
 pub const REPO_FOOTER: &str = "⭐ https://github.com/Fisherk2/tepochcalli-opencode";
-/// Pie: correo de contacto (R-017).
+/// Footer: contact email (R-017).
 pub const CONTACT_FOOTER: &str = "✉️ dev@fisherk2.com";
 
-/// Marco decorativo del pegado del dueño. El menú principal no lo lleva.
+/// Owner's decorative pasting frame. The main menu does not have it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Decoration {
-    /// Menú principal: solo el separador ASCII.
+    /// Main menu: ASCII separator only.
     None,
-    /// `⎡ … ⎦ ◢◤…` de V-05…V-16 y V-18.
+    /// `⎡ … ⎦ ◢◤…` of V-05…V-16 and V-18.
     Angles,
-    /// `🮙🮘 … 📋 Resumen 📋 …` de V-17.
+    /// `🮙🮘 … 📋 Summary 📋 …` of V-17.
     Summary,
 }
 
 impl Decoration {
-    /// Línea decorativa con el título de la pantalla, si la lleva.
+    /// Decorative line with the title of the screen, if it has
+    /// one.
     #[must_use]
     pub fn line(self, title: &str) -> Option<String> {
         match self {
@@ -65,8 +73,8 @@ impl Decoration {
     }
 }
 
-/// Cabecera común: versión del wizard, versión instalada (solo de
-/// `.tepochcalli/pyproject.toml`, resuelta por el llamador) y embedder.
+/// Common header: wizard version, installed version (only from
+/// `.tepochcalli/pyproject.toml`, resolved by the caller) and embedder.
 #[must_use]
 pub fn header_line(wizard: &str, installed: Option<&str>, embedder: &str) -> String {
     let installed = match installed {
@@ -76,7 +84,7 @@ pub fn header_line(wizard: &str, installed: Option<&str>, embedder: &str) -> Str
     format!("Tepochcalli {wizard} · {installed} · embedder: {embedder}")
 }
 
-/// Aviso de estado del menú, con el icono y la copia de la instantánea.
+/// Menu status notice, with icon and snapshot copy.
 #[must_use]
 pub fn menu_status(view: &MenuView<'_>) -> String {
     match installed_state(view.installed, view.wizard) {
@@ -102,11 +110,26 @@ pub fn menu_status(view: &MenuView<'_>) -> String {
     }
 }
 
-/// Hardware del host (`💻 Hardware available:` de V-07/V-10/V-14): cifras
-/// medidas por `HostProbe`, nunca estimaciones como promesas (D8.1).
-/// ADR-028: una línea `- VRAM:` por GPU detectada (con su `(cc X.Y)` en
-/// NVIDIA o `({gfx})` en AMD cuando se conocen); sin GPU, la línea
-/// histórica `no GPU detected`.
+/// S3c wording of an unusable GPU probe (tool present, no usable output);
+/// shared by the hardware block and [`cuda_unavailable_note`].
+const GPU_PROBE_FAILED: &str =
+    "GPU probe failed (nvidia-smi/rocm-smi present but no usable output)";
+
+/// `- VRAM:` line when no GPU was probed (S3c: a failed probe is never
+/// rendered as "no GPU detected").
+fn no_gpu_vram_line(facts: &crate::ports::HostFacts) -> String {
+    if facts.gpu_probe_failed() {
+        format!("- VRAM: {GPU_PROBE_FAILED}")
+    } else {
+        "- VRAM: no GPU detected".to_string()
+    }
+}
+
+/// Host Hardware (`💻 Hardware available:` from V-07/V-10/V-14): Figures
+/// measured by `HostProbe`, never estimates as promises (D8.1). ADR-028:
+/// a line `- VRAM:` per GPU detected (with its `(cc X.Y)` on NVIDIA or
+/// `({gfx})` on AMD when known); no GPU, the history line `no GPU
+/// detected`.
 #[must_use]
 pub fn hardware_lines(facts: &crate::ports::HostFacts) -> Vec<String> {
     use crate::ports::GpuVendor;
@@ -119,7 +142,7 @@ pub fn hardware_lines(facts: &crate::ports::HostFacts) -> Vec<String> {
         )
     )];
     if facts.gpus.is_empty() {
-        lines.push("- VRAM: no GPU detected".to_string());
+        lines.push(no_gpu_vram_line(facts));
     }
     for gpu in &facts.gpus {
         let detail = match gpu.vendor {
@@ -143,7 +166,30 @@ pub fn hardware_lines(facts: &crate::ports::HostFacts) -> Vec<String> {
     lines
 }
 
-/// Las mismas líneas de [`hardware_lines`], una por renglón.
+/// S3c annotation (ADR-020/023 Amendment 2026-12-29): a persisted `cuda*`
+/// device no probed GPU can back is annotated unavailable — display only,
+/// the persisted config is never rewritten and other modes stay choosable.
+/// `None` when the device is not `cuda*` or a GPU backs it: NVIDIA via
+/// CUDA, AMD via ROCm (ADR-028 persists `device = "cuda"`). A failed probe
+/// is reported as such, never as "no NVIDIA GPU detected".
+#[must_use]
+pub fn cuda_unavailable_note(device: &str, facts: &crate::ports::HostFacts) -> Option<String> {
+    use crate::ports::GpuVendor;
+    if !device.starts_with("cuda")
+        || facts.gpu_for(GpuVendor::Nvidia).is_some()
+        || facts.gpu_for(GpuVendor::Amd).is_some()
+    {
+        return None;
+    }
+    let reason = if facts.gpu_probe_failed() {
+        GPU_PROBE_FAILED
+    } else {
+        "no NVIDIA GPU detected"
+    };
+    Some(format!("{device} unavailable: {reason}"))
+}
+
+/// The same lines as [`hardware_lines`], one per line.
 #[must_use]
 pub fn hardware_block(facts: &crate::ports::HostFacts) -> String {
     let mut block = String::new();
@@ -154,12 +200,12 @@ pub fn hardware_block(facts: &crate::ports::HostFacts) -> String {
     block
 }
 
-/// V-01…V-04: el menú con el bloque común completo y las razones de filas
-/// bloqueadas en el cuerpo; el `Select` de `dialoguer` pinta las filas activas.
+/// V-01…V-04: the menu with the complete common block and the reasons for rows
+/// locked in the body; `Select` from `dialoguer` paints the active rows.
 #[must_use]
 pub fn menu_screen(view: &MenuView<'_>, body: String) -> Screen {
-    // Cabecera del menú sin modelo: el aviso largo de la guía (las demás
-    // pantallas conservan el detalle corto `not configured`).
+    // Menu header without model: the long guide notice (the other
+    // screens keep the short `not configured` detail).
     let embedder = if view.embedder == "not configured" {
         "⚠️ Not configured, select Change Embedder to set up a model for RAG embeddings".to_string()
     } else {
@@ -180,40 +226,45 @@ pub fn menu_screen(view: &MenuView<'_>, body: String) -> Screen {
     }
 }
 
-/// Una pantalla V-* ya resuelta (sin I/O): el llamador trae los hechos y el
-/// cuerpo; el render compone en el orden de la guía — cabecera · marco (si
-/// lo hay; sin marco va el separador) · teclas · `📂 vault [-> intro]` ·
-/// aviso · cuerpo · pie si aplica. Vive en el puerto (dato puro) para que
-/// `application` la construya sin importar `adapters/`.
+/// A V-* screen already resolved (no I/O): the caller brings the facts and
+/// the body; the render composes in the order of the guide — header · frame
+/// (if there is one; without a frame the separator goes) · keys · `📂 vault
+/// [-> intro]` · notice · body · footer if applicable. It lives on the port
+/// (pure data) so that `application` will build it regardless of
+/// `adapters/`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Screen {
-    /// Título que va en el marco decorativo (`❔ Confirmation ❔`, etc.).
+    /// Title that goes in the decorative frame (`❔ Confirmation ❔`,
+    /// etc.).
     pub title: String,
-    /// Versión del wizard.
+    /// Wizard version.
     pub wizard: String,
-    /// Versión instalada, leída solo de `.tepochcalli/pyproject.toml`.
+    /// Installed version, read only from
+    /// `.tepochcalli/pyproject.toml`.
     pub installed: Option<String>,
-    /// Estado del embedder, ya redactado por el llamador.
+    /// State of the embedder, already written by the
+    /// caller.
     pub embedder: String,
-    /// Ruta (absoluta) del vault, ya resuelta por el llamador.
+    /// Vault (absolute) path, already resolved by the caller.
     pub vault: String,
-    /// Ayuda de teclas de esta pantalla; `None` = sin línea de teclas (V-18).
+    /// Help keys for this screen; `None` = no key line (V-18).
     pub keys: Option<&'static str>,
-    /// Intro tras `📂 {vault} -> ` cuando la plantilla la trae en esa línea.
+    /// Enter after `📂 {vault} -> ` when the template brings it on that
+    /// line.
     pub intro: Option<String>,
-    /// Aviso de estado (backup, rollback…).
+    /// Status notice (backup, rollback...).
     pub notice: Option<String>,
     /// Marco decorativo.
     pub decoration: Decoration,
-    /// Pie de contacto: presente en menú y pantallas de selección/resumen;
-    /// ausente en operaciones y V-18, como la guía.
+    /// Contact footer: present in menu and selection/summary screens;
+    /// absent in operations and V-18, such as guidance.
     pub footer: bool,
-    /// Contenido propio de la pantalla.
+    /// Own content of the screen.
     pub body: String,
 }
 
 impl Screen {
-    /// Texto completo de la pantalla, listo para `Ui::screen_panel`.
+    /// Full screen text, ready for `Ui::screen_panel`.
     #[must_use]
     pub fn render(&self) -> String {
         let mut out = String::new();
@@ -260,8 +311,9 @@ impl Screen {
     }
 }
 
-/// Aviso de cancelación de las vistas de operación (V-06/V-09/V-13/V-15/V-16)
-/// con la versión instalada real (o la del wizard si aún no hay instalación).
+/// Cancellation notice of the operation views (V-06/V-09/V-13/V-15/V-16) with
+/// the current installed version (or that of the wizard if there is no
+/// installation yet).
 #[must_use]
 pub fn esc_rollback_warning(version: &str) -> String {
     format!(
@@ -271,10 +323,10 @@ pub fn esc_rollback_warning(version: &str) -> String {
     )
 }
 
-/// Pantalla de operación (V-06/V-09/V-13/V-15/V-16): bloque común sin pie,
-/// marco con el emoji de la operación, teclas de operación, intro por
-/// operación, scopes como cuerpo inicial, aviso ESC y zona de logs.
-/// La barra (`run_stages`) va debajo; el banner de verbo lo añade el spec.
+/// Operation screen (V-06/V-09/V-13/V-15/V-16): common block without foot,
+/// frame with the operation emoji, operation keys, enter per operation,
+/// scopes as initial body, ESC notice and log area. The bar (`run_stages`)
+/// goes below; the verb banner is added by the spec.
 #[must_use]
 #[allow(clippy::too_many_arguments)]
 pub fn operation_screen(
@@ -307,8 +359,8 @@ pub fn operation_screen(
     }
 }
 
-/// Pantalla V-18 (rollback): sin teclas ni pie (como la guía), intro de
-/// restauración, lista medida y aviso de corrupción en el cuerpo.
+/// V-18 screen (rollback): no keys or foot (like the guide), restore
+/// intro, measured list and body corruption warning.
 #[must_use]
 pub fn rollback_screen(
     wizard: &str,
@@ -344,43 +396,47 @@ pub fn rollback_screen(
     }
 }
 
-/// Etapas declaradas por el llamador para una operación con progreso real.
-/// `eta` solo se rellena con una estimación declarada: `None` ⇒ `ETA —`.
-/// `stage` es la etiqueta del trail del log (S7): `I`/`U`/`C`/`D`/`R` según
-/// la operación; el formateador la lee de la hebra que corre `run_stages`.
+/// Stages declared by the caller for an operation with current progress.
+/// `eta` is only populated with a declared estimate: `None` ⇒ `ETA —`.
+/// `stage` is the log trail label (S7): `I`/`U`/`C`/`D`/`R` depending on
+/// the operation; the formatter reads it from the thread running
+/// `run_stages`.
 #[derive(Debug, Clone)]
 pub struct ProgressSpec {
-    /// Título de la pantalla.
+    /// Screen title.
     pub title: String,
-    /// Número de hitos; la barra avanza de 0 a `steps`.
+    /// Number of milestones; the bar advances from 0 to
+    /// `steps`.
     pub steps: usize,
-    /// Estimación declarada por el llamador (nunca calculada por la UI).
+    /// Estimate declared by the caller (never calculated by the UI).
     pub eta: Option<Duration>,
-    /// Etiqueta de etapa para el trail (`I` install, `U` update, `C` change,
-    /// `D` delete, `R` remove); `None` ⇒ el trail marca `—`.
+    /// Stage label for the trail (`I` install, `U` update, `C` change, `D`
+    /// delete, `R` remove); `None` ⇒ the trail marks `—`.
     pub stage: Option<&'static str>,
-    /// Cabecera persistente de la vista de operación: el texto completo de
-    /// una [`Screen`] de operación (`operation_screen(...).render()`),
-    /// impreso UNA vez sobre la barra al entrar en `run_stages` y repintado
-    /// tras las gates V-19/V-20. `None` ⇒ sin cabecera de pantalla.
+    /// Persistent operation view header: the full text of an operation
+    /// [`Screen`] (`operation_screen(...).render()`), printed ONCE on the
+    /// bar when entering `run_stages` and repainted after gates V-19/V-20.
+    /// `None` ⇒ no screen header.
     pub header: Option<String>,
-    /// Verbo de la operación para la línea banner sobre la barra
-    /// (`Updating`, `Downloading`, …); vacío ⇒ sin banner.
+    /// Verb of the operation for the banner line above the bar
+    /// (`Updating`, `Downloading`, …); empty ⇒ no banner.
     pub banner: &'static str,
 }
 
-/// Predicado puro del clear (F5): una transición V-* borra la pantalla
-/// anterior solo en sesión interactiva. Exige stdout Y stderr TTY porque
-/// los prompts de `dialoguer` escriben en stdout y el `clear` en stderr:
-/// si uno está redirigido, la sesión no es interactiva. `NO_COLOR` NO
-/// entra: gatea el color de los paneles, no el borrado (beta.13).
+/// Pure clear predicate (F5): a V-* transition clears the previous
+/// screen only in an interactive session. Requires stdout AND stderr TTY
+/// because the `dialoguer` prompts write to stdout and the `clear` to
+/// stderr: if one is redirected, the session is not interactive.
+/// `NO_COLOR` DOES NOT enter: it sets the color of the panels, not the
+/// deletion (beta.13).
 fn clears_on(stdout_tty: bool, stderr_tty: bool) -> bool {
     stdout_tty && stderr_tty
 }
 
-/// `true` si [`clear_screen`] borrará la pantalla (la misma sesión
-/// interactiva del predicado F5). La usa también la cabecera para saber
-/// si hay un clear que compensar tras una gate: en pipe no se repinta.
+/// `true` if [`clear_screen`] will clear the screen (the same
+/// interactive session as the F5 predicate). It is also used by the
+/// header to know if there is a clear to compensate after a gate: in
+/// pipe it is not repainted.
 #[must_use]
 pub fn clears_on_screen() -> bool {
     clears_on(
@@ -389,36 +445,38 @@ pub fn clears_on_screen() -> bool {
     )
 }
 
-/// Borra la pantalla anterior ANTES de pintar la siguiente. Es `clear` sobre
-/// la misma terminal —no alternate-screen— y no-op en pipes, donde la
-/// salida sigue siendo texto plano y parseable. Vive en el puerto para
-/// que `application` pueda pedirlo sin importar `adapters/` (gates V-19/V-20).
+/// Clears the previous screen BEFORE painting the next one. It is `clear` on
+/// the same terminal—not alternate-screen—and no-op in pipes, where the output
+/// is still plain, parseable text. It lives on the port so that `application`
+/// can request it regardless of `adapters/` (gates V-19/V-20).
 pub fn clear_screen() {
     if clears_on_screen() {
         let mut stderr = std::io::stderr().lock();
-        // CSI H (home) + 2J (pantalla) + 3J (scrollback): sin log acumulado.
+        // CSI H (home) + 2J (screen) + 3J (scrollback): no accumulated log.
         let _ = stderr.write_all(b"\x1b[H\x1b[2J\x1b[3J");
         let _ = stderr.flush();
     }
 }
 
-/// Contador de hitos que lee la barra de progreso (sin pantalla ni teclas).
-/// `advance()` es el único mutador del contador; la UI solo lee (`SeqCst`) y
-/// acota al total. `live`/`stage` los escribe la salida viva del hijo
-/// ([`LiveOutput`]) y los lee el dibujante. La cancelación no vive aquí: SIGINT
-/// la traduce el composition root al token.
+/// Milestone counter that reads the progress bar (without screen or keys).
+/// `advance()` is the only counter mutator; the UI just reads (`SeqCst`) and
+/// bounds to the total. `live`/`stage` are written by the child's live output
+/// ([`LiveOutput`]) and read by the artist. Cancellation does not live here:
+/// SIGINT is translated by the composition root to the token.
 #[derive(Debug, Clone)]
 pub struct Progress {
     done: Arc<AtomicUsize>,
     total: usize,
-    /// Última línea tqdm del hijo (bytes/%); `None` ⇒ se dibuja el hito.
+    /// Last child tqdm line (bytes/%); `None` ⇒ the landmark is drawn.
     live: Arc<Mutex<Option<String>>>,
-    /// Sub-hito en curso (`Installing packages`, …); `None` ⇒ sin nombre.
+    /// Sub-milestone in progress (`Installing packages`, …); `None` ⇒
+    /// without name.
     stage: Arc<Mutex<Option<String>>>,
 }
 
 impl Progress {
-    /// Contador en cero para `total` hitos.
+    /// Counter at zero for `total`
+    /// milestones.
     #[must_use]
     pub fn new(total: usize) -> Self {
         Self {
@@ -429,23 +487,23 @@ impl Progress {
         }
     }
 
-    /// Fija o limpia la línea tqdm en vivo.
+    /// Fix or clear the live tqdm line.
     pub fn set_live(&self, message: Option<String>) {
         if let Ok(mut live) = self.live.lock() {
             *live = message;
         }
     }
 
-    /// Línea tqdm en vivo, si la hay.
+    /// Live tqdm line, if any.
     #[must_use]
     pub fn live(&self) -> Option<String> {
         self.live.lock().ok().and_then(|live| live.clone())
     }
 
-    /// Fija o limpia el nombre del sub-hito en curso. Una etapa nueva manda
-    /// sobre la línea tqdm del anterior (misma semántica que
-    /// `LiveOutput::stage`): sin esto, el sufijo vivo quedaba congelado
-    /// tras cambiar de hito (beta.12: «Fetching 100%» tras C2).
+    /// Sets or clears the name of the current sub-milestone. A new stage
+    /// commands the tqdm line of the previous one (same semantics as
+    /// `LiveOutput::stage`): without this, the live suffix was frozen after
+    /// changing the milestone (beta.12: "Fetching 100%" after C2).
     pub fn set_stage(&self, label: Option<&str>) {
         if let Ok(mut stage) = self.stage.lock() {
             *stage = label.map(ToString::to_string);
@@ -453,15 +511,17 @@ impl Progress {
         self.set_live(None);
     }
 
-    /// Sub-hito en curso, si lo hay.
+    /// Sub-milestone in progress, if
+    /// any.
     #[must_use]
     pub fn stage(&self) -> Option<String> {
         self.stage.lock().ok().and_then(|stage| stage.clone())
     }
 
-    /// Marca un hito completado; el acote al total ocurre al escribir, en el
-    /// único mutador (el `min` de [`Progress::done`] sigue como defensa).
-    /// Avanzar cierra el hito: su línea tqdm deja de anexarse a la barra.
+    /// Marks a completed milestone; the bound to the total occurs on
+    /// writing, in the only mutator (the `min` of [`Progress::done`] follows
+    /// as a defense). Moving forward closes the milestone: your tqdm line
+    /// stops attaching to the bar.
     pub fn advance(&self) {
         let _ = self
             .done
@@ -471,53 +531,55 @@ impl Progress {
         self.set_live(None);
     }
 
-    /// Hitos completados, nunca más de los declarados.
+    /// Milestones completed, never more than declared.
     #[must_use]
     pub fn done(&self) -> usize {
         self.done.load(Ordering::SeqCst).min(self.total)
     }
 }
 
-/// Máximo de columnas visibles de una línea de log del hijo.
+/// Maximum visible columns of a child log line.
 pub const MAX_LOG_COLS: usize = 100;
 
-/// Salida viva de la pantalla de progreso activa. La instala `run_stages` en la
-/// hebra del trabajo; cada lector del hijo recibe una copia `Arc` al arrancar,
-/// así el stderr (tqdm incluido) llega mientras el proceso corre.
+/// Active progress screen live output. It is installed by `run_stages` on the
+/// job thread; each child reader receives a copy of `Arc` at startup, so the
+/// stderr (tqdm included) arrives while the process is running.
 pub trait LiveOutput: Send + Sync {
-    /// Línea de log (stderr que no es tqdm): se imprime encima de la barra.
+    /// Log line (non-tqdm stderr): printed above the bar.
     fn log(&self, line: &str);
-    /// Línea de log del hijo COMPLETA (sin truncar): el archivo la guarda
-    /// entera y la pantalla la ve truncada a [`MAX_LOG_COLS`]. El default
-    /// entrega solo la copia de pantalla (los fakes no distinguen capas).
+    /// Child log line COMPLETE (without truncating): the file saves it in
+    /// its entirety and the screen sees it truncated to [`MAX_LOG_COLS`].
+    /// The default delivers only the screen copy (the fakes do not
+    /// distinguish layers).
     fn log_full(&self, full: &str) {
         if let Some(screen) = normalize_line(full) {
             self.log(&screen);
         }
     }
-    /// Línea tqdm: se ANEXA al mensaje de estado como sufijo `· {live}`
-    /// (nunca lo sustituye: la etapa y el contador se leen siempre).
+    /// tqdm line: APPENDED to the status message as a suffix `· {live}`
+    /// (never replaces it: the stage and counter are always read).
     fn progress(&self, line: &str);
-    /// Suspende el redibujado de la barra (target oculto y watcher en
-    /// pausa) mientras un prompt interactivo ocupa la terminal; al
-    /// reanudar, redibuja encima. Las llamadas pueden anidarse (una gate
-    /// sostiene la suspensión sobre su `select`): solo la más externa
-    /// reanuda. Default: no-op (fakes y salidas sin barra no dibujan
-    /// nada que suspender).
+    /// Suspends the redrawing of the bar (target hidden and watcher
+    /// paused) while an interactive prompt occupies the terminal; on
+    /// resume, redraw on top. Calls can be nested (a gate holds
+    /// suspension above its `select`): only the outermost one resumes.
+    /// Default: no-op (fakes and barless outputs do not draw anything to
+    /// suspend).
     fn set_suspended(&self, _suspended: bool) {}
-    /// Repinta la cabecera de la operación tras limpiar una gate (V-19/V-20):
-    /// la pantalla vuelve a ser cabecera + barra, sin restos de la gate.
-    /// Default: no-op (sin barra no hay cabecera que repintar).
+    /// Repaints the operation header after cleaning a gate (V-19/V-20): the
+    /// screen returns to header + bar, without remains of the gate. Default:
+    /// no-op (without a bar there is no header to repaint).
     fn repaint_header(&self) {}
-    /// Pinta un bloque completo (panel) SIN limpiar la pantalla mientras la
-    /// barra está activa: el texto queda en el scrollback y la barra se
-    /// redibuja debajo. Default: stderr redactado, a pelo.
+    /// Paints an entire block (panel) WITHOUT clearing the screen while the
+    /// bar is active: the text remains on the scrollback and the bar is
+    /// redrawn below. Default: redacted stderr, bareback.
     fn suspended_print(&self, text: &str) {
         eprintln!("{}", crate::domain::failure::scrub_now(text));
     }
-    /// Sub-hito en curso: la barra lo muestra hasta que se complete.
+    /// Sub-milestone in progress: the bar shows it until it is
+    /// completed.
     fn stage(&self, label: Option<&str>);
-    /// Sub-hito completado: `✔ label (Ns)` encima de la barra.
+    /// Sub-milestone completed: `✔ label (Ns)` above the bar.
     fn milestone(&self, label: &str, elapsed: Duration);
 }
 
@@ -525,24 +587,26 @@ thread_local! {
     static LIVE_OUTPUT: RefCell<Option<Arc<dyn LiveOutput>>> = const { RefCell::new(None) };
 }
 
-/// Publica (o retira) la salida viva de la pantalla en esta hebra.
+/// Publish (or remove) the screen's live output to this thread.
 pub fn set_live_output(output: Option<Arc<dyn LiveOutput>>) {
     LIVE_OUTPUT.with(|cell| *cell.borrow_mut() = output);
 }
 
-/// Copia de la salida viva activa; `None` sin pantalla de progreso.
+/// Copy of active live output; `None` with no progress screen.
 #[must_use]
 pub fn current_live_output() -> Option<Arc<dyn LiveOutput>> {
     LIVE_OUTPUT.with(|cell| cell.borrow().clone())
 }
 
-/// Texto único de un sub-hito completado (mismo en TTY y sin TTY).
+/// Single text of a completed sub-milestone (same in TTY and
+/// without TTY).
 #[must_use]
 pub fn milestone_line(label: &str, elapsed: Duration) -> String {
     format!("✔ {label} ({:.1}s)", elapsed.as_secs_f64())
 }
 
-/// Cierra un sub-hito en la salida viva; sin pantalla, va como texto plano.
+/// Closes a sub-milestone in the live output; without a screen, it goes as
+/// plain text.
 pub fn emit_milestone(label: &str, elapsed: Duration) {
     match current_live_output() {
         Some(live) => live.milestone(label, elapsed),
@@ -553,10 +617,10 @@ pub fn emit_milestone(label: &str, elapsed: Duration) {
     }
 }
 
-/// Publica una línea de log del llamador por la salida viva (encima de la
-/// barrera, vía trail); sin pantalla, va como texto plano redactado. Es el
-/// seam para que ningún `writeln!(stderr)` de las capas de operación pelee
-/// con el redibujado de indicatif sobre el mismo stderr.
+/// Publish a log line of the caller through the live exit (above the
+/// barrier, via trail); without a screen, it goes as plain written text.
+/// It is designed so that no `writeln!(stderr)` of the operation layers
+/// fights with the redrawing of indicatif on the same stderr.
 pub fn emit_log(line: &str) {
     match current_live_output() {
         Some(live) => live.log(line),
@@ -564,8 +628,17 @@ pub fn emit_log(line: &str) {
     }
 }
 
-/// Publica una línea de avance de un trabajo en proceso (lotes de borrado):
-/// mensaje vivo de la barra con salida viva, texto plano sin TTY.
+/// WARN-level line: tracing when the subscriber is active, else [`emit_log`].
+pub fn emit_warn(line: &str) {
+    if crate::adapters::logging::logging_active() {
+        crate::adapters::logging::warn_event(line);
+    } else {
+        emit_log(line);
+    }
+}
+
+/// Publishes a progress line of a work in process (delete batches): live
+/// bar message with live output, plain text without TTY.
 pub fn emit_progress(line: &str) {
     match current_live_output() {
         Some(live) => live.progress(line),
@@ -573,9 +646,10 @@ pub fn emit_progress(line: &str) {
     }
 }
 
-/// Corre un sub-hito de trabajo EN PROCESO (sin hijo que observar): la barra
-/// muestra `label` mientras corre y, si termina bien, se cierra con
-/// `✔ label (Ns)` y avanza un hito. Un fallo o cancelación no lo da por hecho.
+/// Runs a work sub-milestone IN PROGRESS (no child to watch): the bar displays
+/// `label` as it runs and, if it finishes well, closes with `✔ label (Ns)` and
+/// advances one milestone. A failure or cancellation does not take it for
+/// granted.
 pub fn run_stage<T>(
     progress: &Progress,
     label: &str,
@@ -592,8 +666,9 @@ pub fn run_stage<T>(
     outcome
 }
 
-/// Línea COMPLETA para el archivo: quita ANSI y espacios de borde, sin
-/// truncar (S2: el log guarda la línea entera del hijo). `None` si vacía.
+/// COMPLETE line for the file: removes ANSI and border spaces, without
+/// truncating (S2: the log saves the entire line of the child). `None` if
+/// empty.
 #[must_use]
 pub fn full_line(raw: &str) -> Option<String> {
     let text = strip_ansi(raw);
@@ -605,7 +680,8 @@ pub fn full_line(raw: &str) -> Option<String> {
     }
 }
 
-/// Trunca a `cols` columnas con `…` final si sobra (el corte de pantalla).
+/// Truncates to `cols` columns with trailing `…` if left over (the screen
+/// break).
 #[must_use]
 pub fn truncate_to_cols(text: &str, cols: usize) -> String {
     let mut chars = text.chars();
@@ -617,17 +693,18 @@ pub fn truncate_to_cols(text: &str, cols: usize) -> String {
     out
 }
 
-/// Normaliza una línea de stderr para la PANTALLA: la completa de
-/// [`full_line`] truncada a [`MAX_LOG_COLS`]. `None` ⇒ nada que mostrar.
+/// Normalizes a stderr line for the DISPLAY: the full one from
+/// [`full_line`] truncated to [`MAX_LOG_COLS`]. `None` ⇒ nothing to
+/// show.
 #[must_use]
 pub fn normalize_line(raw: &str) -> Option<String> {
     full_line(raw).map(|full| truncate_to_cols(&full, MAX_LOG_COLS))
 }
 
-/// Copia de pantalla de una línea del trail ya formateada
-/// (`[HH:MM:SS.mmm LEVEL etapa] mensaje`): conserva el prefijo y trunca
-/// solo el mensaje a [`MAX_LOG_COLS`]; el archivo recibe la línea completa
-/// por su propia capa. Sin prefijo reconocible, trunca la línea entera.
+/// Screenshot of an already formatted trail line (`[HH:MM:SS.mmm LEVEL
+/// stage] message`): keeps the prefix and truncates only the message to
+/// [`MAX_LOG_COLS`]; the file receives the entire line for its own layer.
+/// Without a recognizable prefix, it truncates the entire line.
 #[must_use]
 pub fn screen_line(formatted: &str) -> String {
     match formatted.find("] ") {
@@ -639,7 +716,8 @@ pub fn screen_line(formatted: &str) -> String {
     }
 }
 
-/// `true` si la línea parece una barra tqdm (lleva `%` y `n/total`).
+/// `true` if the line looks like a tqdm bar (takes `%` and
+/// `n/total`).
 #[must_use]
 pub fn is_progress_line(line: &str) -> bool {
     line.contains('%') && line.contains('/')
@@ -667,20 +745,22 @@ fn strip_ansi(input: &str) -> String {
 }
 
 thread_local! {
-    /// Barra activa en esta hebra: el código anidado bajo `run_stages`
-    /// (gate de descarga, scopes de desinstall) marca hitos sin cambiar
-    /// firmas; sin barra activa todo es no-op.
+    /// Active bar in this thread: code nested under `run_stages`
+    /// (unload gate, uninstall scopes) marks milestones without
+    /// changing signatures; Without an active bar everything is no-op.
     static ACTIVE_PROGRESS: RefCell<Option<Progress>> = const { RefCell::new(None) };
 }
 
-/// Publica el contador de la pantalla de hitos en curso.
+/// Publish the counter for the milestones in progress
+/// screen.
 pub fn set_active_progress(progress: Option<&Progress>) {
     ACTIVE_PROGRESS.with(|cell| *cell.borrow_mut() = progress.cloned());
 }
 
-/// Fija (o limpia) la nomenclatura de la etapa en curso en la barra activa
-/// (`I2 Downloading embedding model…`); sin barra, no-op. La lee el
-/// dibujante en cada repintado: la etapa se ve durante TODO el trabajo.
+/// Sets (or clears) the nomenclature of the current stage in the active
+/// bar (`I2 Downloading embedding model…`); no bar, no-op. It is read by
+/// the draftsman at each repainting: the stage is seen throughout the
+/// ENTIRE job.
 pub fn set_active_stage_label(label: Option<&str>) {
     ACTIVE_PROGRESS.with(|cell| {
         if let Some(progress) = cell.borrow().as_ref() {
@@ -689,7 +769,7 @@ pub fn set_active_stage_label(label: Option<&str>) {
     });
 }
 
-/// Marca un hito en la barra activa; sin barra, no-op.
+/// Marks a milestone on the active bar; no bar, no-op.
 pub fn advance_active_stage() {
     ACTIVE_PROGRESS.with(|cell| {
         if let Some(progress) = cell.borrow().as_ref() {
@@ -698,15 +778,15 @@ pub fn advance_active_stage() {
     });
 }
 
-/// `true` mientras haya una pantalla de hitos en esta hebra.
+/// `true` while there is a milestone screen on this thread.
 #[must_use]
 pub fn has_active_progress() -> bool {
     ACTIVE_PROGRESS.with(|cell| cell.borrow().is_some())
 }
 
-/// `Ui::select` centinela: ninguna fila se ofrece como preseleccionada
-/// (ADR-020 §4.1). El adapter interactivo no fija `.default()` en ese caso;
-/// los fakes lo capturan para verificar el contrato.
+/// `Ui::select` sentinel: no row is offered as preselected (ADR-020 §4.1).
+/// The interactive adapter does not set `.default()` in that case; The
+/// fakes capture it to verify the contract.
 pub const NO_DEFAULT: usize = usize::MAX;
 
 /// Installer dialogue. `panel` only renders (errors surface via `Result`
@@ -714,8 +794,8 @@ pub const NO_DEFAULT: usize = usize::MAX;
 /// guessing when input is missing.
 pub trait Ui {
     /// Single-choice menu; `default_index` is the preselected row, or
-    /// [`NO_DEFAULT`] when the caller offers no preselection.
-    /// Returns the chosen index into `options`.
+    /// [`NO_DEFAULT`] when the caller offers no preselection. Returns
+    /// the chosen index into `options`.
     fn select(
         &self,
         prompt: &str,
@@ -729,10 +809,10 @@ pub trait Ui {
     fn input_secret(&self, prompt: &str) -> Result<String, WizardError>;
     /// Informational/error block (failure UX panel in T15).
     fn panel(&self, title: &str, body: &str);
-    /// Una [`Screen`] ya renderizada (bloque común incluido): se pinta
-    /// tal cual, **sin** la envoltura `== {title} ==` de `panel`.
-    /// Default: delega en `panel` con título vacío (los adapters lo
-    /// reconocen y no anteponen marco alguno).
+    /// An already rendered [`Screen`] (common block included): it is
+    /// painted as is, **without** the `== {title} ==` wrapper of
+    /// `panel`. Default: delegates to `panel` with empty title (the
+    /// adapters recognize it and do not prefix any frame).
     fn screen_panel(&self, text: &str) {
         self.panel("", text);
     }
@@ -740,17 +820,17 @@ pub trait Ui {
     /// action; a button disabled in the spec is never returned (typed abort
     /// instead).
     fn menu(&self, view: &MenuView<'_>) -> Result<MenuAction, WizardError>;
-    /// R-offline-2: ejecuta `work` con el token compartido del composition
-    /// root. No hay botón Cancelar ni teclas: SIGINT (único disparador) lo
-    /// traduce el root a `cancel.cancel()`; la UI no decide el resultado.
-    /// Default (sin TTY): `work()` en línea, sin pantalla.
+    /// R-offline-2: run `work` with the composition root shared token.
+    /// There is no Cancel button or keys: SIGINT (single trigger) is
+    /// translated by root to `cancel.cancel()`; the UI does not decide the
+    /// outcome. Default (no TTY): `work()` inline, no screen.
     fn run_cancellable(&self, title: &str, cancel: &CancelToken, work: &mut dyn FnMut()) {
         let _ = (title, cancel);
         work();
     }
-    /// Progreso por hitos: la UI dibuja la barra y el spinner mientras `work`
-    /// avanza [`Progress`]. Default (sin TTY): `work` en línea,
-    /// sin pantalla ni escritura — igual que `run_cancellable`.
+    /// Milestone Progress: The UI draws the bar and spinner while `work`
+    /// progresses [`Progress`]. Default (no TTY): `work` online, no screen or
+    /// writing — same as `run_cancellable`.
     fn run_stages(
         &self,
         spec: &ProgressSpec,
@@ -769,11 +849,11 @@ mod tests {
 
     #[test]
     fn normaliza_separa_ansi_y_descarta_vacias() {
-        assert_eq!(normalize_line("  \r"), None, "una vacía no se muestra");
+        assert_eq!(normalize_line("  \r"), None, "an empty one is not shown");
         assert_eq!(
             normalize_line("\u{1b}[32mok\u{1b}[0m"),
             Some("ok".to_string()),
-            "sin ANSI y sin espacios de borde"
+            "no ANSI and no edge spaces"
         );
         assert_eq!(
             normalize_line("  descargando 43% 1/2  "),
@@ -784,23 +864,23 @@ mod tests {
     #[test]
     fn normaliza_trunca_a_cien_columnas_con_elipsis() {
         let long = "x".repeat(150);
-        let line = normalize_line(&long).expect("una línea larga no es vacía");
+        let line = normalize_line(&long).expect("a long line is not empty");
         assert_eq!(line.chars().count(), MAX_LOG_COLS);
-        assert!(line.ends_with('…'), "el corte se ve: {line}");
+        assert!(line.ends_with('…'), "the cut is visible: {line}");
         let exact = "y".repeat(MAX_LOG_COLS);
         assert_eq!(normalize_line(&exact), Some(exact), "cien caben enteras");
     }
 
-    /// S2: la línea completa (archivo) no se corta; la de pantalla sí.
+    /// S2: the full line (file) is not cut; the screen one is.
     #[test]
     fn la_linea_completa_no_se_corta_y_la_de_pantalla_si() {
         let long = "x".repeat(150);
-        let full = full_line(&long).expect("no vacía");
-        assert_eq!(full.chars().count(), 150, "el archivo guarda entera");
-        let screen = normalize_line(&long).expect("no vacía");
+        let full = full_line(&long).expect("non-empty");
+        assert_eq!(full.chars().count(), 150, "the file keeps it whole");
+        let screen = normalize_line(&long).expect("non-empty");
         assert_eq!(screen.chars().count(), MAX_LOG_COLS);
         assert!(screen.ends_with('…'));
-        // screen_line conserva el prefijo del trail y corta solo el mensaje.
+        // screen_line keeps the trail prefix and only cuts the message.
         let formatted = format!("[12:34:56.789 INFO I] {long}");
         let shown = screen_line(&formatted);
         assert!(shown.starts_with("[12:34:56.789 INFO I] "), "{shown}");
@@ -813,7 +893,7 @@ mod tests {
         );
     }
 
-    /// El default de `log_full` entrega a `log` la copia truncada.
+    /// `log_full`'s default delivers the truncated copy to `log`.
     #[test]
     fn log_full_por_defecto_entrega_la_copia_de_pantalla() {
         #[derive(Default)]
@@ -822,7 +902,7 @@ mod tests {
         }
         impl LiveOutput for Capture {
             fn log(&self, line: &str) {
-                self.lines.lock().expect("líneas").push(line.to_string());
+                self.lines.lock().expect("lines").push(line.to_string());
             }
             fn progress(&self, _line: &str) {}
             fn stage(&self, _label: Option<&str>) {}
@@ -830,7 +910,7 @@ mod tests {
         }
         let capture = Capture::default();
         capture.log_full(&"x".repeat(150));
-        let lines = capture.lines.lock().expect("líneas");
+        let lines = capture.lines.lock().expect("lines");
         assert_eq!(lines.len(), 1);
         assert_eq!(lines[0].chars().count(), MAX_LOG_COLS, "pantalla cortada");
     }
@@ -852,25 +932,19 @@ mod tests {
         );
     }
 
-    #[test]
-    fn sin_salida_viva_el_sub_hito_no_toca_ninguna_barra() {
-        set_live_output(None);
-        assert!(current_live_output().is_none());
-    }
-
-    /// F1 (beta.13): avanzar un hito o fijar una etapa nueva cierra la
-    /// línea tqdm del anterior — sin esto «Fetching 100%» sobrevivía a C2
-    /// y se anexaba congelada durante el gate (síntoma del dueño).
+    /// F1 (beta.13): advancing a milestone or setting a new stage closes the
+    /// previous one's tqdm line — without this "Fetching 100%" survived C2
+    /// and appended frozen during the gate (owner's symptom).
     #[test]
     fn avanzar_o_cambiar_etapa_limpia_la_linea_viva() {
         let progress = Progress::new(3);
         progress.set_live(Some("Fetching 20 files: 100% 20/20".to_string()));
         progress.advance();
-        assert_eq!(progress.live(), None, "advance cierra el hito");
+        assert_eq!(progress.live(), None, "advance closes the milestone");
 
         progress.set_live(Some("Fetching 20 files: 100% 20/20".to_string()));
         progress.set_stage(Some("C3 Writing configuration…"));
-        assert_eq!(progress.live(), None, "set_stage manda sobre el tqdm");
+        assert_eq!(progress.live(), None, "set_stage rules over the tqdm");
         assert_eq!(
             progress.stage().as_deref(),
             Some("C3 Writing configuration…")
@@ -878,19 +952,25 @@ mod tests {
 
         progress.set_live(Some("Fetching 20 files: 100% 20/20".to_string()));
         progress.set_stage(None);
-        assert_eq!(progress.live(), None, "limpiar la etapa también la limpia");
+        assert_eq!(progress.live(), None, "clearing the stage also clears it");
     }
 
-    /// F5 (beta.13): con `NO_COLOR` presente, una sesión TTY sí limpia —
-    /// el predicado puro no lee el entorno y el color se gatea aparte.
+    /// F5 (beta.13): with `NO_COLOR` present, a TTY session does clear —
+    /// the pure predicate does not read the environment and colour is gated separately.
     #[test]
     fn el_clear_no_depende_de_no_color() {
         std::env::set_var("NO_COLOR", "1");
         let allowed = clears_on(true, true);
         std::env::remove_var("NO_COLOR");
-        assert!(allowed, "TTY+TTY limpia aunque NO_COLOR exista");
-        assert!(!clears_on(true, false), "sin stderr TTY no hay sesión");
-        assert!(!clears_on(false, true), "sin stdout TTY no hay sesión");
-        assert!(!clears_on(false, false), "en pipe no se limpia");
+        assert!(allowed, "TTY+TTY clears even if NO_COLOR exists");
+        assert!(
+            !clears_on(true, false),
+            "with no TTY stderr there is no session"
+        );
+        assert!(
+            !clears_on(false, true),
+            "with no TTY stdout there is no session"
+        );
+        assert!(!clears_on(false, false), "in a pipe it does not clear");
     }
 }
