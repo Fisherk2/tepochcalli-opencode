@@ -138,7 +138,7 @@ rustfmt + wizard clippy, kebab specs, `adr-NNN-kebab` ADRs, Documentation in Eng
 > text artifacts, the 40 skills (tree hash identical to the baseline) and the `opencode.json` without
 > the global 313-rule array were installed and verified by the static gate and the install
 > e2e. **The D9 run (methodology e2e of the 9 commands) is deferred to the project-close QA**
-> — the runbook `tests/phase5-methodology-runbook.md` is delivered and the debt remains as TD-31. Phase 6
+> — the former runbook was deleted by the owner and the debt remains as TD-31. Phase 6
 > (E2E acceptance) is enabled.
 >
 > **Post-Phase 5 revisions (2026-11-10/11, [ADR-012](docs/adr/adr-012-formato-payload-revisado.md)):**
@@ -154,7 +154,7 @@ rustfmt + wizard clippy, kebab specs, `adr-NNN-kebab` ADRs, Documentation in Eng
 > `tepochcalli-mcp` with generic `INDEXER_DIR` (retires `anydoc`), `database-lookup/`
 > deleted (83 files, zero refs; 40 skills). **PHASE 5 COMPLETED 2026-11-12** with the
 > D-P5-10 caveat intact (TD-31 deferred); **PHASE 6 (E2E acceptance) READY to
-> be planned** (runbook `tests/phase5-methodology-runbook.md`).
+> be planned** (former runbook deleted by the owner; TD-31).
 >
 > **Evolution 2026-11-18 (/evolve over `docs/BACKLOG.md §2 «Wizard de instalación: flujo destino (2026-11-18)»`) — historical:** ADR-014/015 were born **Proposed** (single
 > `uvx` channel + explicit device in the wizard), with "Amendment 2026-11-18 — target flow

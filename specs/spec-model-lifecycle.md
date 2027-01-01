@@ -4,7 +4,7 @@
 * **Date:** 2026-12-23
 * **Author:** docs-writer (T00, Phase 6.14 / beta.26)
 * **Reviewers:** Product Owner (user, anticipated FTR)
-* **Traceability:** [ADR-034](../docs/adr/adr-034-model-swap-wipe-rebuild.md) (wipe-then-rebuild; preflight before wipe) · [ADR-005](../docs/adr/adr-005-mcp-ports-adapters.md) (MCP boundary) · [ADR-020](../docs/adr/adr-020-catalogo-embedders-sin-default.md) (no default embedder) · [ADR-030](../docs/adr/adr-030-techo-rag-status-extraction.md) (`rag_status` ceiling `<250`) · [docs/diagnosis/beta25-field-observations.md](../docs/diagnosis/beta25-field-observations.md) (field evidence) · [tasks/plan.md](../tasks/plan.md) §T00, decisions D-1..D-7 · [ADR-036](../docs/adr/adr-036-retune-vram-precision-fp16.md) (O2 weights/reserves retune + FP16 precision, CP-B26-6)
+* **Traceability:** [ADR-034](../docs/adr/adr-034-model-swap-wipe-rebuild.md) (wipe-then-rebuild; preflight before wipe) · [ADR-005](../docs/adr/adr-005-mcp-ports-adapters.md) (MCP boundary) · [ADR-020](../docs/adr/adr-020-catalogo-embedders-sin-default.md) (no default embedder) · [ADR-030](../docs/adr/adr-030-techo-rag-status-extraction.md) (`rag_status` ceiling `<250`) · [docs/diagnosis/fix16-beta25-field-observations.md](../docs/diagnosis/fix16-beta25-field-observations.md) (field evidence) · [tasks/plan.md](../tasks/plan.md) §T00, decisions D-1..D-7 · [ADR-036](../docs/adr/adr-036-retune-vram-precision-fp16.md) (O2 weights/reserves retune + FP16 precision, CP-B26-6)
 
 ## Summary
 
@@ -35,7 +35,7 @@ in preflight with a raw CUDA out-of-memory error because the parent still held
 the old model. ADR-034's safety held (no wipe; rows/sidecar intact), but the
 swap required terminating `tepochcalli-rag` by hand. Separately, four large
 PDFs were discarded as opaque `embed_failed` with the inner cause swallowed.
-Full evidence: [beta25-field-observations.md](../docs/diagnosis/beta25-field-observations.md) §S1–S3.
+Full evidence: [fix16-beta25-field-observations.md](../docs/diagnosis/fix16-beta25-field-observations.md) §S1–S3.
 
 ## Goals and Non-Goals
 
@@ -58,7 +58,7 @@ Full evidence: [beta25-field-observations.md](../docs/diagnosis/beta25-field-obs
   not adopted. FP16 dtype-at-load (A4b) **is** adopted by the CP-B26-6
   amendment below (§Precision), with the VRAM weights retune (§VRAM estimate);
   both rest on the T11 measurements recorded in
-  [beta25-field-observations.md](../docs/diagnosis/beta25-field-observations.md) §T11.
+  [fix16-beta25-field-observations.md](../docs/diagnosis/fix16-beta25-field-observations.md) §T11.
 * No new dependency, no new MCP server, no Rust change (D-3). The flow CLI gain
   (§`refresh --root`) is optional, so the wizard's no-argument invocation stays
   valid.
@@ -107,7 +107,7 @@ Release seam semantics (one seam in the MCP layer):
 * **Lazy reload:** the next `search` rebuilds the reader and the read embedder
   on demand. The first query after a release, a write, or the 300 s idle TTL
   **reloads the model** — measured **14 372 ms cold vs 55 ms warm** for granite on
-  the reference GTX 1050 (`docs/diagnosis/beta25-field-observations.md` §T10); the
+  the reference GTX 1050 (`docs/diagnosis/fix16-beta25-field-observations.md` §T10); the
   **500 ms criterion excludes the cold start** (TRD §6).
 
 Single-model residency rule: on a small card there is **one** local model at a
@@ -136,7 +136,7 @@ deltas) and the criterion-2 status:
   <30 s. **Owner decision 2026-12-25:** the cold-start deviation is **accepted**
   and the criterion-2 protocol is amended in the TRD like criterion 3 —
   steady-state p95 **25 281 ms** (n=16), cold-inclusive **38 351 ms** recorded
-  in [docs/diagnosis/beta26-criterion2-bench.md](../docs/diagnosis/beta26-criterion2-bench.md);
+  in [docs/diagnosis/fix17-beta26-criterion2-bench.md](../docs/diagnosis/fix17-beta26-criterion2-bench.md);
   [TD-106](../docs/TECH_DEBT.md) tracks the acceleration options (a new ADR
   would be required). Deviation recorded in
   [ADR-035](../docs/adr/adr-035-model-lifecycle-vram-y-modelo.md) Amendment
@@ -385,7 +385,7 @@ Internal: [ADR-035](../docs/adr/adr-035-model-lifecycle-vram-y-modelo.md) ·
 [ADR-034](../docs/adr/adr-034-model-swap-wipe-rebuild.md) ·
 [spec-mcp-server](spec-mcp-server.md) · [spec-rag-engine](spec-rag-engine.md) ·
 [spec-embeddings](spec-embeddings.md) ·
-[beta25-field-observations.md](../docs/diagnosis/beta25-field-observations.md) ·
+[fix16-beta25-field-observations.md](../docs/diagnosis/fix16-beta25-field-observations.md) ·
 [tasks/plan.md](../tasks/plan.md) §T00/D-1..D-7.
 
 Official (verified for this phase; pinned `cocoindex 1.4.0`,

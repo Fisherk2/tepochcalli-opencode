@@ -403,7 +403,7 @@ flow is not rewritten; Δ<30 s, documents Δ separate (D51) and M1 benches intac
 
 ## Amendment beta.17 — contract freeze
 
-**Status: decision note 2026-12-14** (report [beta16](../docs/diagnosis/beta16-field-report.md) §4/§6-F3/§7.5) — **minimal and with no new contract**: no layout dependency is decided without the published `just python-bench-pdf-heading --phase report` bench (heading fraction + cost); only with that figure is it reopened, and a new dependency would require an ADR against ADR-011. This note's "D54 intact" is replaced by S9 below.
+**Status: decision note 2026-12-14** (report [beta16](../docs/diagnosis/fix07-beta16-field-report.md) §4/§6-F3/§7.5) — **minimal and with no new contract**: no layout dependency is decided without the published `just python-bench-pdf-heading --phase report` bench (heading fraction + cost); only with that figure is it reopened, and a new dependency would require an ADR against ADR-011. This note's "D54 intact" is replaced by S9 below.
 
 ## Amendment S9 (beta.17) — F3.1/F5.3 implementation
 
@@ -433,14 +433,14 @@ heading even lifting D54; synthetic docx 3/4 with heading if lifted). No new dep
 
 ## Amendment beta.19 — per-attempt bounded gate and core classification (D-GATE2/D-FILE2)
 
-**Status: documentation freeze 2026-12-15** — beta.18 field ([beta18](../docs/diagnosis/beta18-field-report.md) §3/§4). Replaces beta.18's mechanism of §Incremental Δ semantics; full contract in [spec-mcp-server](spec-mcp-server.md) §Amendment beta.19.
+**Status: documentation freeze 2026-12-15** — beta.18 field ([beta18](../docs/diagnosis/fix09-beta18-field-report.md) §3/§4). Replaces beta.18's mechanism of §Incremental Δ semantics; full contract in [spec-mcp-server](spec-mcp-server.md) §Amendment beta.19.
 
 * **Gate pipeline:** after the lock and before the walk, only `litellm`. The gate op is built **once per refresh** and reused over up to 3 sequential attempts of `embed("test")` with `perf_counter` around, with no own waits; its construction `timeout` = threshold (10000 ms; expiring it, incl. `DeadlineExceededError`, counts as slow and bounds the op's internal retries): one attempt = one bounded call, not a 600 s pass. First `<=10000` ⇒ continue; 3 slow ⇒ `E_PROVIDER_LATENCY` without touching the index; non-deadline failure ⇒ current classification, never `E_PROVIDER_LATENCY`. No memo per attempt: real call (declared residual if the pin does not allow otherwise). Write/read: 120 s deadline (D-ATTEMPTS addendum below).
 * **Core and `ms`:** extraction (markitdown/UTF-8) → chunking → embed → path sealing. `extraction_failed` only if extraction fails; **`embed_failed`** if the embedder fails in the core (a rate-limit is no longer disguised). `files[].ms` = core + sealing (on error, up to the failure) and `cause` only on `error` entries, from the `provider_cause_token` vocabulary (spec-mcp-server §Amendment beta.19). No new backoff or OCR (no layer ⇒ `extraction_failed`); `max_inflight_requests` outside beta.19.
 
 ## Amendment beta.19 (addendum D-ATTEMPTS) — where the breaker and the write op's deadline live
 
-**Status: freeze addendum 2026-12-15 (owner's decision)** — observable contract in [spec-mcp-server](spec-mcp-server.md) §Amendment beta.19 (addendum D-ATTEMPTS); field evidence in [beta.18 diagnosis](../docs/diagnosis/beta18-field-report.md) §8.3. Editorial contraction to stay <500 lines: only manual line breaks were removed from §Incremental Δ semantics and the previous §Amendment beta.19 (full text, except the corrected deadline); no current norm is lost. The pin (`cocoindex 1.0.25` / `litellm 1.110.4`) exposes no attempt cap or cross-cancellation: the op deadline is the only per-call bound (120 s = max. 8 layer attempts; detail in the MCP spec).
+**Status: freeze addendum 2026-12-15 (owner's decision)** — observable contract in [spec-mcp-server](spec-mcp-server.md) §Amendment beta.19 (addendum D-ATTEMPTS); field evidence in [beta.18 diagnosis](../docs/diagnosis/fix09-beta18-field-report.md) §8.3. Editorial contraction to stay <500 lines: only manual line breaks were removed from §Incremental Δ semantics and the previous §Amendment beta.19 (full text, except the corrected deadline); no current norm is lost. The pin (`cocoindex 1.0.25` / `litellm 1.110.4`) exposes no attempt cap or cross-cancellation: the op deadline is the only per-call bound (120 s = max. 8 layer attempts; detail in the MCP spec).
 
 * **Write op deadline (N1):** the write lifespan builds the `litellm` op with `timeout=EMBED_TIMEOUT_SECONDS` (120, existing constant, no other created); the local branch receives no `timeout`. The gate op is another construction, with its `timeout` = threshold (10000 ms) intact; write and read share the value 120 (the read one lives in the MCP layer, N1b).
 * **Breaker state (per pass, in memory):** at the start of each refresh pass a consecutive counter, latch flag and last `cause` are created; it does not persist across passes. It arms after passing the gate (no network at start ⇒ gate abort at 30 s, zero files, breaker never armed) and applies to any provider, also to `add_source`'s internal pass (`latency_gate=False`).
@@ -451,7 +451,7 @@ heading even lifting D54; synthetic docx 3/4 with heading if lifted). No new dep
 
 ## Amendment beta.20 — embeddings batch on write over the op's internal batcher (FZ-2)
 
-**Status: amendment beta.20 (T07/FZ-2)** — beta.19 field ([beta19](../docs/diagnosis/beta19-field-report.md) §B); prior editorial contraction: only manual line breaks joined in §Sources and §Incremental Δ semantics (full text, no current norm lost).
+**Status: amendment beta.20 (T07/FZ-2)** — beta.19 field ([beta19](../docs/diagnosis/fix10-beta19-field-report.md) §B); prior editorial contraction: only manual line breaks joined in §Sources and §Incremental Δ semantics (full text, no current norm lost).
 
 * **Batch on write:** `_extract_and_embed` launches the document's `embed()` calls **without immediate await** and harvests the results **in chunk order**, over the pinned op's internal batcher. Measured SP4 fact: in `cocoindex 1.4.0` batching is internal and fixed (`@coco.fn.as_async(batching=True, max_batch_size=64)` in `ops/litellm.py:530`; the public constructor **does not expose** `max_batch_size`) ⇒ the effective batch size is the op's (**64**) **with no new parameter** in our code; on a provider rejection the op splits the batch (behavior already present in the pin). Per-document serialization (owner's decision) is preserved by launching in windows of the op's batch size (64): one in-flight batch per document.
 * **SP1 evidence (context):** the field OpenCode GO gateway accepts batches of 64 and 128 via `curl` with UA `httpx` (200, dims 1536); the batched `litellm` path is covered by `test-engine` with fakes in the implementation, not by more live probes. OpenRouter free remains as a per-requests/day quota case the batch reduces ~64×.

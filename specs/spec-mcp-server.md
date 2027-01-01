@@ -338,7 +338,7 @@ Config correction, without rewriting the previous Accepted text: the managed ent
 
 ## Amendment beta.17 — contract freeze
 
-**Status: freeze 2026-12-14** — decisions closed by the owner on 2026-12-14 (report [../docs/diagnosis/beta16-field-report.md](../docs/diagnosis/beta16-field-report.md) §3/§6/§7, citations reused with no new external ones added). Everything in this amendment is **additive** except blocking conversion, which reverts the S4min abandonment ([spec-markitdown](spec-markitdown.md) §Amendment beta.17): the 7 tools and the closed taxonomy (D39) **do not grow** — no new code.
+**Status: freeze 2026-12-14** — decisions closed by the owner on 2026-12-14 (report [../docs/diagnosis/fix07-beta16-field-report.md](../docs/diagnosis/fix07-beta16-field-report.md) §3/§6/§7, citations reused with no new external ones added). Everything in this amendment is **additive** except blocking conversion, which reverts the S4min abandonment ([spec-markitdown](spec-markitdown.md) §Amendment beta.17): the 7 tools and the closed taxonomy (D39) **do not grow** — no new code.
 
 ### Provider errors: same taxonomy, cause in `details.cause`
 
@@ -374,7 +374,7 @@ Config correction, without rewriting the previous Accepted text: the managed ent
 
 ## Amendment beta.19 — per-attempt bounded gate and per-file classification (D-GATE2/D-FILE2)
 
-**Status: documentation freeze 2026-12-15** — beta.18 field ([../docs/diagnosis/beta18-field-report.md](../docs/diagnosis/beta18-field-report.md) §3/§4). **Replaces beta.18's mechanism** (1 call) and extends beta.17's `files[]`; shapes intact. Current from beta.18: only `litellm`, after lock, `add_source` `latency_gate=False`, failure classification, `fix_hint`, `LATENCY_GATE_THRESHOLD_MS = 10_000`. Engine: [spec-rag-engine](spec-rag-engine.md) §Amendment beta.19.
+**Status: documentation freeze 2026-12-15** — beta.18 field ([../docs/diagnosis/fix09-beta18-field-report.md](../docs/diagnosis/fix09-beta18-field-report.md) §3/§4). **Replaces beta.18's mechanism** (1 call) and extends beta.17's `files[]`; shapes intact. Current from beta.18: only `litellm`, after lock, `add_source` `latency_gate=False`, failure classification, `fix_hint`, `LATENCY_GATE_THRESHOLD_MS = 10_000`. Engine: [spec-rag-engine](spec-rag-engine.md) §Amendment beta.19.
 
 ### D-GATE2 — up to 3 bounded attempts of the probe measurement (only `litellm`)
 
@@ -408,7 +408,7 @@ Config correction, without rewriting the previous Accepted text: the managed ent
 
 ## Amendment beta.19 (addendum D-ATTEMPTS) — external embedder attempt policy
 
-**Status: freeze addendum 2026-12-15 (owner's decision)** — closed field-log evidence in [beta.18 diagnosis](../docs/diagnosis/beta18-field-report.md) §8.3. Replaces only §Amendment beta.19's "write/read keep their default deadline" (600 s); D-GATE2, D-FILE2, shapes, `E_*` taxonomy and budget intact. Editorial contraction to stay <500 lines: only manual line breaks were removed from the previous beta.19 prose (full text); no current norm is lost.
+**Status: freeze addendum 2026-12-15 (owner's decision)** — closed field-log evidence in [beta.18 diagnosis](../docs/diagnosis/fix09-beta18-field-report.md) §8.3. Replaces only §Amendment beta.19's "write/read keep their default deadline" (600 s); D-GATE2, D-FILE2, shapes, `E_*` taxonomy and budget intact. Editorial contraction to stay <500 lines: only manual line breaks were removed from the previous beta.19 prose (full text); no current norm is lost.
 
 ### Pin facts (cocoindex 1.0.25 / litellm 1.110.4)
 

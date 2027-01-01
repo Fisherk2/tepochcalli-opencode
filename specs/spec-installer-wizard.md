@@ -336,7 +336,7 @@ The current visual guide is `docs/backlog/wizard-cli-vistas.md` (V-01…V-20); t
 ## Amendment beta.17 — contract freeze
 
 **Status: freeze 2026-12-14** — decisions closed by the owner on 2026-12-14 (report
-[../docs/diagnosis/beta16-field-report.md](../docs/diagnosis/beta16-field-report.md) §3/§6/§7).
+[../docs/diagnosis/fix07-beta16-field-report.md](../docs/diagnosis/fix07-beta16-field-report.md) §3/§6/§7).
 It only freezes the API screen **V-12** and its probe; stages I/U/C/D/R, the V-01…V-20 visual guide and the
 local `test-embed` gate stay intact. Contract of the `api_base` field and of the construction:
 [spec-embeddings](spec-embeddings.md) §Amendment beta.17. The guide `docs/backlog/wizard-cli-vistas.md`
@@ -390,7 +390,7 @@ until that one picks it up.
 ## Amendment beta.18 — V-12 with no duplicated prompt and probe with progress
 
 **Status: documentation freeze 2026-12-15** — owner's beta.17 field report
-([../docs/diagnosis/beta17-field-report.md](../docs/diagnosis/beta17-field-report.md)).
+([../docs/diagnosis/fix08-beta17-field-report.md](../docs/diagnosis/fix08-beta17-field-report.md)).
 Refines §Amendment beta.17 (V-12 and its probe) without touching stages I/U/C/D/R or the local gate.
 
 ### D-UI1 — V-12: one prompt per field, no duplication
@@ -441,7 +441,7 @@ Refines §Amendment beta.17 (V-12 and its probe) without touching stages I/U/C/D
 
 ## Amendment beta.20 — Preserved effective extra, honest V-19 and stage observability
 
-**Status: amendment beta.20 (FZ-4)** — closes beta.19 §A field gap ([../docs/diagnosis/beta19-field-report.md](../docs/diagnosis/beta19-field-report.md) §A): an Update charged 392.9 s for a deferred `cu126 → cpu` flip no previous command had synced. Owner's decisions: Update preserves the effective `extra`/`device` and `config embedder` never syncs the `venv`.
+**Status: amendment beta.20 (FZ-4)** — closes beta.19 §A field gap ([../docs/diagnosis/fix10-beta19-field-report.md](../docs/diagnosis/fix10-beta19-field-report.md) §A): an Update charged 392.9 s for a deferred `cu126 → cpu` flip no previous command had synced. Owner's decisions: Update preserves the effective `extra`/`device` and `config embedder` never syncs the `venv`.
 
 ### Preserved effective extra (marker + reuse in U5)
 

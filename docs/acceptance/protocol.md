@@ -68,10 +68,9 @@ of the table of 7 BACKLOG.md criteria (they are not renumbered nor is a 'criteri
 
 * **Content:** e2e methodology of the 9 commands (`/rubric → /update`) over a golden corpus,
   with D9.2 trays, D9.3 permission fixtures and asserted frontmatters (`docs/WORKFLOW.md:266`).
-* **Starting state:** **not executed**. The run was deferred in Phase 5 (D-P5-10, TD-31) and
-  the runbook `tests/phase5-methodology-runbook.md` is written against the format **prior** to
-  the canonical wave of 2026-11-12 (`tests/phase6-methodology-runbook.md:3`; formerly `tasks/plan.md:76`).
-* **Who runs it:** human QA (D-P6-2, `tests/phase6-methodology-runbook.md:3`; formerly `tasks/plan.md:44`); it is not automatable. Phase 6
+* **Starting state:** **not executed**. The run was deferred in Phase 5 (D-P5-10, TD-31); its
+  former runbooks were deleted by the owner, so the TD-31 deferral is the current pointer.
+* **Who runs it:** human QA (D-P6-2); it is not automatable. Phase 6
   delivers scaffolding and mechanical verification (T14) and the run is T15's. With no run it is
   declared **NOT EXECUTED**, never green.
 
@@ -89,7 +88,7 @@ Paths verified with `ls`/`grep` on 2026-11-12. `n` and method: nearest-rank over
 | 5. Precise citations | `tests/e2e/test_mcp_journey.py` (recorded **golden**: real `source_path`, md slice == `text`, `heading is None` on PDF, `offsets_ref` `source`/`extract`) · re-verification against the live file: `does not exist` (TD-13) | recorded e2e green; **no post-indexing re-verification** and **no labelled recall** (TD-15) | **T7** (with **T3**'s recall) |
 | 6. 10k notes + 1k PDFs | `tests/benchmarks/bench_delta_scale.py` (10 000 md + 1 000 PDF, 20 Δ + walk-only, `--dir`/`--keep`) | btrfs **26 967 ms** PASS (90 % of the budget) · NTFS-3G **39 501 ms** FAIL · walk-only 7,2 s vs **17,6 s** (`docs/TECH_DEBT.md:200-201`, P-02 bench). **No hash manifest** of the corpus | **T5** (with **T1**'s corpus) |
 | 7. Multi-format | Converter tested per tool (`tests/integration/test_mcp_convert_document.py`, `tests/unit/test_formats.py`), catalog of 8 formats · **matrix** docx/xlsx/html/url → indexable: `does not exist` | "8 formats" declared, **no executable matrix** | **T8** |
-| D9 gate (not criterion 8) | `tests/phase5-methodology-runbook.md` (runbook, pre-2026-11-12 format) · mechanical verifier: delivered by T14 | **not executed** (TD-31, D-P5-10) | **T14** (scaffolding) + **T15** (QA run) |
+| D9 gate (not criterion 8) | former runbook deleted by the owner · mechanical verifier: delivered by T14 | **not executed** (TD-31, D-P5-10) | **T14** (scaffolding) + **T15** (QA run) |
 
 **Protocol deviations the FTR must see written (drift detected at T0):**
 

@@ -17,9 +17,9 @@ here**: it is published in [`docs/acceptance/`](../acceptance/README.md).
 | File | Issue | Date | Severity |
 | --- | --- | --- | --- |
 | [fix01-conversor-satura-contexto-llm.md](fix01-conversor-satura-contexto-llm.md) | The converter saturates the LLM context | 2026-10-30 | — |
-| [beta25-field-observations.md](beta25-field-observations.md) | Field observations on beta.25: large-PDF `embed_failed` and swap blocked by parent VRAM on a 2 GiB GPU | 2026-12-23 | high |
-| [beta26-criterion2-bench.md](beta26-criterion2-bench.md) | Acceptance criterion 2 under child-owned writes: cold-inclusive p95 38 351 ms vs 30 000 ms limit; steady state passes | 2026-12-24 | medium |
-| [beta26-field-observations.md](beta26-field-observations.md) | Field observations on beta.26: first-open MCP timeout, `E_MODEL_INVALID` on mismatch, Change Embedder menu gap, large-PDF OOM, permissions and CHANGELOG debt | 2026-12-29 | high |
+| [fix16-beta25-field-observations.md](fix16-beta25-field-observations.md) | Field observations on beta.25: large-PDF `embed_failed` and swap blocked by parent VRAM on a 2 GiB GPU | 2026-12-23 | high |
+| [fix17-beta26-criterion2-bench.md](fix17-beta26-criterion2-bench.md) | Acceptance criterion 2 under child-owned writes: cold-inclusive p95 38 351 ms vs 30 000 ms limit; steady state passes | 2026-12-24 | medium |
+| [fix18-beta26-field-observations.md](fix18-beta26-field-observations.md) | Field observations on beta.26: first-open MCP timeout, `E_MODEL_INVALID` on mismatch, Change Embedder menu gap, large-PDF OOM, permissions and CHANGELOG debt | 2026-12-29 | high |
 
 <!-- Add entries here as diagnoses are created. Acceptance evidence
      (Phase 6: criteria 1-7) does not live here: it is published in `docs/acceptance/`. -->

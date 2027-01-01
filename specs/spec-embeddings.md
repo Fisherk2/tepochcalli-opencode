@@ -366,7 +366,7 @@ the flow's re-entry verifier/materializer; the wizard no longer uses it to downl
 ## Amendment beta.17 — contract freeze
 
 **Status: freeze 2026-12-14** — decisions closed by the owner on 2026-12-14 after the
-beta.16 field report ([../docs/diagnosis/beta16-field-report.md](../docs/diagnosis/beta16-field-report.md)
+beta.16 field report ([../docs/diagnosis/fix07-beta16-field-report.md](../docs/diagnosis/fix07-beta16-field-report.md)
 §3/§6/§7; its official citations are reused with no new external ones added). It freezes contract
 before code; **no new ADR**: it replaces no D1-D8 decision (embeddings with no default,
 selection at installation and boundaries intact) — it only adds the additive `api_base` field, the
@@ -446,7 +446,7 @@ single construction and the manual probe. The wizard is detailed in
 
 **Status: conditional** — with no ADR-029 *Accepted* (CP-B20-2) none of the pins below is touched.
 Versions verified on 2026-12-16 against PyPI/crates.io/PyTorch indexes
-([beta.19 diagnosis](../docs/diagnosis/beta19-field-report.md) §D; SP3/SP4/SP5). **Prevails**
+([beta.19 diagnosis](../docs/diagnosis/fix10-beta19-field-report.md) §D; SP3/SP4/SP5). **Prevails**
 over §Model cache's and §Amendment 2026-12-07's `huggingface_hub==1.33.0` pin, and over ADR-018/027/028's
 version ranges only in what the table pins; the rest of this spec (no
 default, `test-embed` gate, `MODEL_DIR`) stays intact.

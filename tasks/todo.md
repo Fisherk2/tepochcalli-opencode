@@ -2,7 +2,7 @@
 
 > **Phase:** 6.15 — beta.26 field fixes and 0.1.0 release prep (branch `release/v0.1.0`).
 > **Plan:** [`tasks/plan.md`](plan.md) §3 (calpullis S1–S6) · **Source:**
-> [`docs/diagnosis/beta26-field-observations.md`](../docs/diagnosis/beta26-field-observations.md).
+> [`docs/diagnosis/fix18-beta26-field-observations.md`](../docs/diagnosis/fix18-beta26-field-observations.md).
 > **Owner seals (2026-12-29):** scope = S1–S6 **+ the `rag_status` device signal** · `timeout.startup` and
 > `timeout.catalog` = 180 000 ms · local-CUDA window **8** with down-shift 4/2/1 **and a GTX 1050
 > measurement checkpoint** · assignment **by layer** · **no tag, no Release, no PyPI, no `just ci`**.

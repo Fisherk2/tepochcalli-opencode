@@ -162,7 +162,7 @@ See §Channel security; central policy in docs/SECURITY.md (no ingestion of untr
 ## Amendment beta.17 — contract freeze
 
 **Status: freeze 2026-12-14** — owner's decision of 2026-12-14 (report
-[../docs/diagnosis/beta16-field-report.md](../docs/diagnosis/beta16-field-report.md) §1-R4/§2.2/§6-F2.3).
+[../docs/diagnosis/fix07-beta16-field-report.md](../docs/diagnosis/fix07-beta16-field-report.md) §1-R4/§2.2/§6-F2.3).
 **Reverts S4min at its root**: the historical text of §Channel security ("120 s wall guard… the parse thread
 is not cancelled and keeps running in the background") is **superseded by
 this amendment** without being rewritten. The rest of the spec (5-key summary, B′ boundary,

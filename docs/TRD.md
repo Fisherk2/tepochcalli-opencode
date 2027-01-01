@@ -108,7 +108,7 @@ definition in spec-mcp-server §latency).
 
 **Criterion-2 note (child-seam measurement, 2026-12-24; owner decision 2026-12-25).**
 With child-owned local writes (ADR-035) the reference run
-([docs/diagnosis/beta26-criterion2-bench.md](diagnosis/beta26-criterion2-bench.md))
+([docs/diagnosis/fix17-beta26-criterion2-bench.md](diagnosis/fix17-beta26-criterion2-bench.md))
 measured p95 `elapsed_ms` **38 351 ms** cold-inclusive against the 30 000 ms limit,
 while the median (21 697 ms) and steady-state rounds 5–20 (18 657–25 281 ms) are
 below 30 s. **Owner decision 2026-12-25:** the cold-start deviation is accepted — the
@@ -123,7 +123,7 @@ the cold start: `tests/benchmarks/bench_search.py:17-20` runs one warm-up call b
 the samples. Every local write releases the read model (ADR-035) and the 300 s idle
 TTL unloads it, so the first `search` afterwards reloads the model — measured
 **14 372 ms cold vs 55 ms warm** (granite, GTX 1050;
-`docs/diagnosis/beta25-field-observations.md` §T10). The **<500 ms p95** applies to
+`docs/diagnosis/fix16-beta25-field-observations.md` §T10). The **<500 ms p95** applies to
 warm queries.
 
 Relevance of non-numeric criteria: 1 (non-interference) → e2e checklist of

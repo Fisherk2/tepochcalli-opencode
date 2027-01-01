@@ -284,7 +284,7 @@ trees** change, already documented in §Canonical tree and §gitignore strategy.
 ## Amendment beta.17 — contract freeze
 
 **Status: freeze 2026-12-14** — owner's decision of 2026-12-14 (report
-[../docs/diagnosis/beta16-field-report.md](../docs/diagnosis/beta16-field-report.md) §1-R4/R5/§6-F4.1).
+[../docs/diagnosis/fix07-beta16-field-report.md](../docs/diagnosis/fix07-beta16-field-report.md) §1-R4/R5/§6-F4.1).
 Adds **a single** directory to the D2 layout, without touching the rest: the MCP's persistent log.
 
 * **Layout:** `.tepochcalli/logs/` inside the runtime, with the `tepochcalli-rag` server's

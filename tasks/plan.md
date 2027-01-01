@@ -1,7 +1,7 @@
 # tasks/plan.md — beta.27 (Phase 6.15)
 
 > **Phase:** 6.15 — beta.26 field fixes and 0.1.0 release prep (branch `release/v0.1.0`).
-> **Source of truth:** [`docs/diagnosis/beta26-field-observations.md`](../docs/diagnosis/beta26-field-observations.md)
+> **Source of truth:** [`docs/diagnosis/fix18-beta26-field-observations.md`](../docs/diagnosis/fix18-beta26-field-observations.md)
 > (455 lines) · phase row **6.15** in [`docs/WORKFLOW.md`](../docs/WORKFLOW.md) §1 (L30), pending row §2 (L97)
 > and the slice table §2 (L101–L110).
 >
@@ -270,7 +270,7 @@ Acceptance criteria:
 
 **Goal.** Replace the window-8 assumption with a measurement, or declare the omne honestly.
 
-**Files.** `docs/diagnosis/beta26-field-observations.md` (addendum) — a new file only if the owner
+**Files.** `docs/diagnosis/fix18-beta26-field-observations.md` (addendum) — a new file only if the owner
 prefers it.
 
 Acceptance criteria:
@@ -288,7 +288,7 @@ Acceptance criteria:
 
 | Subagent | Skills | Tools / MCPs | External resources |
 | --- | --- | --- | --- |
-| `performance-benchmarker` | `performance-optimization`, `observability-and-instrumentation` | shell (`just …`), codebase-memory-mcp | the field log (`tepochcalli-rag.log`, gitignored) and `docs/diagnosis/beta25-field-observations.md` |
+| `performance-benchmarker` | `performance-optimization`, `observability-and-instrumentation` | shell (`just …`), codebase-memory-mcp | the field log (`tepochcalli-rag.log`, gitignored) and `docs/diagnosis/fix16-beta25-field-observations.md` |
 
 ### S3 — Wizard: Change Embedder snapshot selection, C3 key preservation, honest weight and probe
 
@@ -647,7 +647,7 @@ Acceptance criteria:
 | HuggingFace Hub download guide — `github.com/huggingface/huggingface_hub/blob/v1.33.0/docs/source/en/guides/download.md` | S4b lazy-import boundary | repository (AGENTS.md §R3) |
 | `docs.rs/dialoguer/0.12.1` | S3b prompt/select API | HTTP fetch (page exists) |
 
-Internal sources of truth: `docs/diagnosis/beta26-field-observations.md`, `docs/WORKFLOW.md` §1–§3,
+Internal sources of truth: `docs/diagnosis/fix18-beta26-field-observations.md`, `docs/WORKFLOW.md` §1–§3,
 `SPEC.md`, `specs/spec-{mcp-server,rag-engine,embeddings,installer-wizard,model-lifecycle,payload-permissions,payload-agents,payload-vault}.md`,
 ADR-012/020/023/024/030/034/035/036, `docs/CODE_STYLE.md`, `docs/SECURITY.md`, `CONTRIBUTING.md`,
 `AGENTS.md`, `docs/TECH_DEBT.md` (TD-92/106/107/108).
