@@ -94,9 +94,32 @@ class ConvertWorkerError(RuntimeError):
         self.limit_chars = limit_chars
 
 
+_PROTOCOL_PREFIX_BY_EXIT: Final = {
+    1: "ERROR:",
+    2: "ERROR:",
+    3: "UNSUPPORTED:",
+    4: "VAULTPATH:",
+    5: "LIMIT:",
+}
+"""Child exit code ⇒ its protocol line prefix (convert_worker.main)."""
+
+_PROTOCOL_PREFIXES: Final = ("UNSUPPORTED:", "VAULTPATH:", "LIMIT:", "ERROR:")
+
+
 def _worker_error(stderr_text: str, returncode: int | None) -> ConvertWorkerError:
-    """First stderr line of the child ⇒ typed error for the parent."""
-    line = next((item.strip() for item in stderr_text.splitlines() if item.strip()), "")
+    """Child's protocol line in stderr ⇒ typed error for the parent.
+
+    Library noise can precede it (field: onnxruntime's PCI warning on GitHub
+    runners, emitted while importing markitdown), so scan for the line whose
+    prefix matches the child's exit code before falling back to the first line.
+    """
+    lines = [item.strip() for item in stderr_text.splitlines() if item.strip()]
+    prefix = _PROTOCOL_PREFIX_BY_EXIT.get(returncode) if returncode is not None else None
+    line = next((item for item in lines if prefix and item.startswith(prefix)), "")
+    if not line:
+        line = next((item for item in lines if item.startswith(_PROTOCOL_PREFIXES)), "")
+    if not line and lines:
+        line = lines[0]
     if line.startswith("UNSUPPORTED:"):
         return ConvertWorkerError("UnsupportedFormatError", line.partition(":")[2][:300])
     if line.startswith("VAULTPATH:"):

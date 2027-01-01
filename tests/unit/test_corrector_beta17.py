@@ -399,6 +399,19 @@ def test_l3_worker_rejects_source_uri_outside_the_vault(
     assert exc_info.value.kind == "VaultPathError"
 
 
+def test_l3_worker_protocol_survives_library_stderr_noise() -> None:
+    """L3: onnxruntime's PCI warning on CI runners must not mask `VAULTPATH:`."""
+    stderr = (
+        "[W:onnxruntime:Default, device_discovery.cc:95 GetPciBusId] Skipping pci_bus_id\n"
+        "VAULTPATH:path outside the vault root\n"
+    )
+
+    error = convert_worker._worker_error(stderr, 4)
+
+    assert error.kind == "VaultPathError"
+    assert error.message == "path outside the vault root"
+
+
 def test_l3_worker_spawn_env_excludes_parent_sentinel(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
