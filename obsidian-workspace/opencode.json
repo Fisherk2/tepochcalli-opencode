@@ -148,7 +148,7 @@
       }
     }
   },
-"permissions": [
+  "permissions": [
   {
     "action": "subagent",
     "resource": "*",
@@ -752,6 +752,21 @@
   {
     "action": "shell",
     "resource": "* ./.env.*",
+    "effect": "deny"
+  },
+  {
+    "action": "shell",
+    "resource": "*.env",
+    "effect": "deny"
+  },
+  {
+    "action": "shell",
+    "resource": "* .env",
+    "effect": "deny"
+  },
+  {
+    "action": "shell",
+    "resource": "*.env *",
     "effect": "deny"
   },
   {
@@ -1415,21 +1430,6 @@
     "effect": "deny"
   },
   {
-    "action": "shell",
-    "resource": "*.env",
-    "effect": "deny"
-  },
-  {
-    "action": "shell",
-    "resource": "* .env",
-    "effect": "deny"
-  },
-  {
-    "action": "shell",
-    "resource": "*.env *",
-    "effect": "deny"
-  },
-  {
     "action": "read",
     "resource": "*",
     "effect": "allow"
@@ -1639,5 +1639,5 @@
     "resource": "*docker/config.json*",
     "effect": "deny"
   }
-]
+  ]
 }
